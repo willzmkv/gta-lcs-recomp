@@ -100,6 +100,7 @@ private:
     uint64_t m_fire_hit_end = 0;
     uint64_t m_scratch_start_va = 0;
     uint64_t m_car_scratch_va = 0;
+    uint64_t m_ped_mouse_flag_va = 0;  // byte read by the Process_FollowPed_SA detours (mouse look this frame)
 
     uint64_t get_player_ped() const;
     uint64_t get_active_cam() const;

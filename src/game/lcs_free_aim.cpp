@@ -221,6 +221,11 @@ bool LCSFreeAim::install(const lcs::cpu::ElfImage& image_game, lcs::cpu::Dynarmi
     std::memset(base + cursor, 0, 16);
     cursor += 16;
 
+    // Reserve 16 bytes for the FollowPed_SA mouse-look flag (byte 0), see hook 8b.
+    m_ped_mouse_flag_va = base_addr + cursor;
+    std::memset(base + cursor, 0, 16);
+    cursor += 16;
+
     auto patch_bytes = [&](uint64_t guest_va, const void* data, size_t sz) {
         auto* dst = reinterpret_cast<void*>(guest_va);
 #if defined(_WIN32)
@@ -655,6 +660,7 @@ bool LCSFreeAim::install(const lcs::cpu::ElfImage& image_game, lcs::cpu::Dynarmi
         "__aim_cam_pre",
         [this, exit_free_aim](const uint64_t*) -> uint64_t {
             m_forced_mouse_3rd = false;
+            if (m_ped_mouse_flag_va) *reinterpret_cast<uint8_t*>(m_ped_mouse_flag_va) = 0;
             const uint64_t cam = get_active_cam();
             if (!cam) return 0;
 
@@ -700,6 +706,12 @@ bool LCSFreeAim::install(const lcs::cpu::ElfImage& image_game, lcs::cpu::Dynarmi
             if (is_follow_ped && m_mouse_look_mode && !using_right_stick) {
                 *reinterpret_cast<uint8_t*>(m_load_bias + kCamUseMouse3rdRva) = 1;
                 m_forced_mouse_3rd = true;
+                // Mouse look: no console auto-centering inside Process_FollowPed_SA (hook 8b).
+                static const bool s_ped_mouse_cam = [] {
+                    const char* e = std::getenv("LCS_PED_MOUSE_CAM");
+                    return !(e && e[0] == '0');
+                }();
+                if (s_ped_mouse_cam && m_ped_mouse_flag_va) *reinterpret_cast<uint8_t*>(m_ped_mouse_flag_va) = 1;
             } else if (!is_follow_ped) {
                 m_ped_wall_tail_timer = 0.0f;
             }
@@ -786,6 +798,7 @@ bool LCSFreeAim::install(const lcs::cpu::ElfImage& image_game, lcs::cpu::Dynarmi
                 *reinterpret_cast<uint8_t*>(m_load_bias + kCamUseMouse3rdRva) = 0;
                 m_forced_mouse_3rd = false;
             }
+            if (m_ped_mouse_flag_va) *reinterpret_cast<uint8_t*>(m_ped_mouse_flag_va) = 0;
             const uint64_t cam = get_active_cam();
             if (!cam) return 0;
 
@@ -1027,6 +1040,78 @@ bool LCSFreeAim::install(const lcs::cpu::ElfImage& image_game, lcs::cpu::Dynarmi
             patch_bytes(patch_va, &detour, sizeof(detour));
         } else {
             std::cerr << "  [WARN] FollowCar_SA patch signature mismatch; vehicle mouse hold hook skipped.\n";
+        }
+    }
+
+    // 8b. CCam::Process_FollowPed_SA() is the console/touch camera: every frame it springs the pitch
+    //     back toward a target taken from the previous frame's Front vector (0x319764..0x319978) and,
+    //     while the player moves, swings the yaw behind him (the BetaSpeed term at 0x31983c). Mouse
+    //     deltas applied in __aim_cam_pre were pulled back each frame ("push up, it pulls down").
+    //     While the mouse drives the on-foot camera (flag byte set by __aim_cam_pre), both automatic
+    //     terms are dropped, as in GTA SA's PC mouse camera. A right stick keeps the console behaviour.
+    //     LCS_PED_MOUSE_CAM=0 disables this for A/B tests.
+    {
+        struct Detour {
+            uint64_t rva;
+            uint64_t ret_rva;
+            uint32_t expected[4];
+            uint32_t stub[12];
+        };
+        const Detour detours[2] = {
+            // Pitch spring: Alpha = Alpha + step  ->  Alpha unchanged with the mouse
+            {0x319974ULL, 0x319984ULL, {0xbd40be62u, 0x1e2229c9u, 0xbd4083e2u, 0x1e222120u},
+             {
+                 0xbd40be62u,               // 0x00: ldr s2, [x19, #0xbc]
+                 ldr_x_rel(16, 0x04, 0x30), // 0x04: ldr x16, flag
+                 0x39400210u,               // 0x08: ldrb w16, [x16]
+                 0x35000070u,               // 0x0c: cbnz w16, 0x18
+                 0x1e2229c9u,               // 0x10: fadd s9, s14, s2
+                 0x14000002u,               // 0x14: b 0x1c
+                 0x1e204049u,               // 0x18: fmov s9, s2
+                 0xbd4083e2u,               // 0x1c: ldr s2, [sp, #0x80]
+                 0x1e222120u,               // 0x20: fcmp s9, s2
+                 ldr_x_rel(16, 0x24, 0x38), // 0x24: ldr x16, ret
+                 0xd61f0200u,               // 0x28: br x16
+                 0xd503201fu,               // 0x2c: nop
+             }},
+            // Yaw swing: BetaSpeed target = auto + stick  ->  stick only with the mouse
+            {0x31983cULL, 0x31984cULL, {0x1e2f2981u, 0xbd40268cu, 0x1e204009u, 0x1e204180u},
+             {
+                 ldr_x_rel(16, 0x00, 0x30), // 0x00: ldr x16, flag
+                 0x39400210u,               // 0x04: ldrb w16, [x16]
+                 0x35000070u,               // 0x08: cbnz w16, 0x14
+                 0x1e2f2981u,               // 0x0c: fadd s1, s12, s15
+                 0x14000002u,               // 0x10: b 0x18
+                 0x1e2041e1u,               // 0x14: fmov s1, s15
+                 0xbd40268cu,               // 0x18: ldr s12, [x20, #0x24]
+                 0x1e204009u,               // 0x1c: fmov s9, s0
+                 0x1e204180u,               // 0x20: fmov s0, s12
+                 ldr_x_rel(16, 0x24, 0x38), // 0x24: ldr x16, ret
+                 0xd61f0200u,               // 0x28: br x16
+                 0xd503201fu,               // 0x2c: nop
+             }},
+        };
+        int patched = 0;
+        for (const Detour& dt : detours) {
+            const uint64_t patch_va = m_load_bias + dt.rva;
+            if (std::memcmp(reinterpret_cast<const void*>(patch_va), dt.expected, sizeof(dt.expected)) != 0) continue;
+            const uint64_t stub_va = base_addr + cursor;
+            std::memcpy(base + cursor, dt.stub, sizeof(dt.stub));
+            auto* lits = reinterpret_cast<uint64_t*>(base + cursor + sizeof(dt.stub));
+            lits[0] = m_ped_mouse_flag_va;
+            lits[1] = m_load_bias + dt.ret_rva;
+            cursor += sizeof(dt.stub) + 16;
+            cursor = (cursor + 15) & ~size_t(15);
+            struct {
+                uint32_t ldr_x16;
+                uint32_t br_x16;
+                uint64_t target;
+            } detour{0x58000050u, 0xd61f0200u, stub_va};
+            patch_bytes(patch_va, &detour, sizeof(detour));
+            ++patched;
+        }
+        if (patched != 2) {
+            std::cerr << "  [WARN] FollowPed_SA mouse-look patch: " << patched << "/2 signatures matched.\n";
         }
     }
 
