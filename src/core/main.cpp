@@ -2960,6 +2960,35 @@ int main(int argc, char* argv[]) {
                                 if (const char* e = std::getenv("LCS_DIAG_WANTED"); e && *e) {
                                     tr.set_wanted_level(std::atoi(e));
                                 }
+                                // LCS_DIAG_SHOT_HOUR=h: game hour of the captures (default 12)
+                                if (const char* e = std::getenv("LCS_DIAG_SHOT_HOUR"); e && *e) {
+                                    tr.set_time_of_day(std::atoi(e));
+                                }
+                                // LCS_DIAG_SET="ps2_pipeline=0;color_grading=0": post-processing settings
+                                // for this run only (never saved; no apply_live, which could show the window)
+                                if (const char* e = std::getenv("LCS_DIAG_SET"); e && *e) {
+                                    auto& cs = lcs::settings::get();
+                                    const std::pair<const char*, int*> kFields[] = {
+                                        {"ps2_pipeline", &cs.ps2_pipeline}, {"ps2_radiosity", &cs.ps2_radiosity},
+                                        {"ps2_color_filter", &cs.ps2_color_filter}, {"ps2_trails", &cs.ps2_trails},
+                                        {"ps2_timecycle", &cs.ps2_timecycle}, {"color_grading", &cs.color_grading},
+                                    };
+                                    const std::string spec = e;
+                                    for (size_t p = 0; p < spec.size();) {
+                                        size_t q = spec.find(';', p);
+                                        if (q == std::string::npos) q = spec.size();
+                                        const std::string kv = spec.substr(p, q - p);
+                                        const size_t eq = kv.find('=');
+                                        for (const auto& [name, field] : kFields) {
+                                            if (eq != std::string::npos && kv.compare(0, eq, name) == 0) {
+                                                *field = std::atoi(kv.c_str() + eq + 1);
+                                                std::cout << "  [DiagSet] " << name << "=" << *field << "\n";
+                                            }
+                                        }
+                                        p = q + 1;
+                                    }
+                                    if (!cs.color_grading) lcs::graphics::RenderBridge::instance().set_color_grading(1.0f, 1.0f, 1.0f);
+                                }
                                 // The HUD elements of the mobile layout (Touchscreen buttons 24-26 and 48,
                                 // the timer): normalized rects and the screen / virtual scales.
                                 if (std::getenv("LCS_DIAG_HUDTIMER")) {
@@ -3299,8 +3328,13 @@ int main(int argc, char* argv[]) {
                                 return (m[4] * v[0] + m[5] * v[1] + m[6] * v[2]) * 50.0f * 3.6f;
                             };
                             if (s_vframes == 1) {
-                                tr.set_time_of_day(12);
-                                tr.set_weather(0);
+                                const char* hour_env = std::getenv("LCS_DIAG_DRIVE_HOUR");
+                                const char* weather_env = std::getenv("LCS_DIAG_DRIVE_WEATHER");
+                                tr.set_time_of_day(hour_env ? std::atoi(hour_env) : 12);
+                                tr.set_weather(weather_env ? std::atoi(weather_env) : 0);
+                                if (const char* e = std::getenv("LCS_DIAG_SET"); e && std::strstr(e, "ps2_speed_blur=0")) {
+                                    lcs::settings::get().ps2_speed_blur = 0;  // this run only, never saved
+                                }
                                 if (const char* e = std::getenv("LCS_DIAG_DRIVE_FPS"); e && std::atoi(e) > 0) {
                                     lcs::core::g_config.max_fps = std::atoi(e);
                                 }
@@ -3398,6 +3432,8 @@ int main(int argc, char* argv[]) {
                                     if (s_time_scale > 0.0f && s_tscale_a) *reinterpret_cast<float*>(s_tscale_a) = 1.0f;
                                     std::cout << "  [DriveResult] max_fps=" << lcs::core::g_config.max_fps
                                               << " time_scale=" << s_time_scale
+                                              << " whd_swap_filter_skips="
+                                              << lcs::game::LcsWorldHd::instance().get_stats().swap_filter_skips
                                               << " t0_60=" << s_t60 << " t0_100=" << s_t100 << " vmax=" << s_vmax
                                               << " accel_dist=" << s_accel_dist
                                               << " brake_from=" << s_brake_v << " brake_t=" << (game_ms() - s_gb) / 1000.0
@@ -4028,7 +4064,9 @@ int main(int argc, char* argv[]) {
                                 std::cout << "  [VerifyDone] Cruise complete. peak_ms=" << s_peak_ms
                                           << " min_ms=" << s_min_ms << " cell_caps=" << s_cap_idx
                                           << " whd_visibility_rebuilds="
-                                          << lcs::game::LcsWorldHd::instance().get_stats().visibility_rebuilds << "\n" << std::flush;
+                                          << lcs::game::LcsWorldHd::instance().get_stats().visibility_rebuilds
+                                          << " whd_swap_filter_skips="
+                                          << lcs::game::LcsWorldHd::instance().get_stats().swap_filter_skips << "\n" << std::flush;
                                 break;
                             }
                         } else if (s_vstage == 102 || s_vstage == 103 || s_vstage == 104) {
