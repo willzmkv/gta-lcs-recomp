@@ -2850,7 +2850,8 @@ int main(int argc, char* argv[]) {
                             } else if (s_vframes == 45) {
                                 send_vk(VK_ESCAPE, false);
                                 const int rslot = tr.get_recent_save_slot();
-                                const int load_slot = (rslot >= 0) ? rslot : 0;
+                                int load_slot = (rslot >= 0) ? rslot : 0;
+                                if (const char* e = std::getenv("LCS_DIAG_LOAD_SLOT"); e && *e) load_slot = std::clamp(std::atoi(e), 0, 8);
                                 std::cout << "  [VerifyHD] Loading read-only save slot " << load_slot << "...\n" << std::flush;
                                 tr.request_load_slot(load_slot);
                                 s_vstage = 101; s_vframes = 0;
@@ -2859,7 +2860,12 @@ int main(int argc, char* argv[]) {
                             const uint64_t gp = image_game.find_symbol("_ZN4CPad6GetPadEi");
                             const uint64_t pad0 = gp ? cpu.call(gp, {0}) : 0;
                             const uint16_t dis = pad0 ? *reinterpret_cast<const uint16_t*>(pad0 + 0xa2ULL) : 0;
-                            if (!s_in_cutscene_ctx && tr.is_in_gameplay() && s_last_frame_draws >= 50 && dis == 0) {
+                            const bool ready101 = !s_in_cutscene_ctx && tr.is_in_gameplay() && s_last_frame_draws >= 50 && dis == 0;
+                            if (ready101 && std::getenv("LCS_DIAG_INTERIOR")) {
+                                // Interior probe: stay where the save put the player (the St Mark's
+                                // safehouse for a save made there) instead of the cruise teleport.
+                                s_vstage = 680; s_vframes = 0;
+                            } else if (ready101) {
                                 static int s_ready_cnt = 0;
                                 ++s_ready_cnt;
                                 if (s_ready_cnt == 40) {
@@ -2979,14 +2985,42 @@ int main(int argc, char* argv[]) {
                             if (s_vframes <= 240) {
                                 // Face the heading every frame (GTA: 0 = north, counter-clockwise)
                                 tr.set_player_heading(sv[3]);
+                                // LCS_DIAG_SHOT_PITCH=a: camera pitch (FollowPed Alpha, + looks down) for the capture
+                                if (const char* pe = std::getenv("LCS_DIAG_SHOT_PITCH"); pe && *pe && s_vframes > 150) {
+                                    static const uint64_t s_cam_a = image_game.find_symbol("TheCamera");
+                                    const uint8_t idx = s_cam_a ? *reinterpret_cast<const uint8_t*>(s_cam_a + 0x8fULL) : 2;
+                                    if (idx <= 1) {
+                                        lcs::game::LCSPrompts::instance().notify_keyboard_mouse();
+                                        *reinterpret_cast<float*>(s_cam_a + 0x1a0ULL + idx * 0x298ULL + 0xbcULL) =
+                                            static_cast<float>(std::atof(pe));
+                                    }
+                                }
                             }
                             if (s_vframes == 236) {
                                 lcs::game::LcsWorldHd::instance().request_dump(shot);
                                 const auto ps = tr.read_snapshot();
                                 std::cout << "  [Shot] " << shot << " pos=(" << ps.pos[0] << "," << ps.pos[1] << ","
-                                          << ps.pos[2] << ")\n" << std::flush;
-                                // Visible entities near the player (CRenderer::ms_aVisibleEntityPtrs)
+                                          << ps.pos[2] << ") area=" << ps.curr_area << " whd_visibility_rebuilds="
+                                          << lcs::game::LcsWorldHd::instance().get_stats().visibility_rebuilds << "\n" << std::flush;
                                 const uint64_t lb = image_game.get_load_bias();
+                                // Dynamic objects (CPools::ms_pObjectPool, stride 0x270) within 4 m: an invisible
+                                // prop still has collision and still casts a dynamic shadow.
+                                if (const uint64_t opool = *reinterpret_cast<const uint64_t*>(*reinterpret_cast<const uint64_t*>(lb + 0x7f9a40ULL))) {
+                                    const uint64_t objs = *reinterpret_cast<const uint64_t*>(opool);
+                                    const uint64_t bmap = *reinterpret_cast<const uint64_t*>(opool + 0x08ULL);
+                                    const int32_t size = *reinterpret_cast<const int32_t*>(opool + 0x10ULL);
+                                    for (int32_t oi = 0; objs && bmap && oi < size && oi < 8192; ++oi) {
+                                        if (*reinterpret_cast<const int8_t*>(bmap + static_cast<uint64_t>(oi)) < 0) continue;
+                                        const uint64_t ob = objs + static_cast<uint64_t>(oi) * 0x270ULL;
+                                        const float* op = reinterpret_cast<const float*>(ob + 0x40ULL);
+                                        if (std::hypot(op[0] - ps.pos[0], op[1] - ps.pos[1]) > 4.0f) continue;
+                                        std::cout << "  [ShotObj] " << shot << " model=" << *reinterpret_cast<const int16_t*>(ob + 0x7cULL)
+                                                  << " pos=(" << op[0] << "," << op[1] << "," << op[2] << ") flags=0x" << std::hex
+                                                  << *reinterpret_cast<const uint64_t*>(ob + 0x58ULL) << std::dec << "\n";
+                                    }
+                                    std::cout << std::flush;
+                                }
+                                // Visible entities near the player (CRenderer::ms_aVisibleEntityPtrs)
                                 const int32_t nvis = std::min(*reinterpret_cast<const int32_t*>(lb + 0x85ad6cULL), 4000);
                                 const auto* vis = reinterpret_cast<const uint64_t*>(lb + 0x85ad80ULL);
                                 for (int32_t vi = 0; vi < nvis; ++vi) {
@@ -3009,6 +3043,489 @@ int main(int argc, char* argv[]) {
                                 cap_frame(pbuf);
                             }
                             if (s_vframes == 243) { ++s_vstage; s_vframes = 0; }
+                        } else if (s_vstage == 680) {
+                            // Interior probe (LCS_DIAG_INTERIOR + LCS_DIAG_LOAD_SLOT): face the heading
+                            // LCS_DIAG_INTERIOR_HEADING (default the St Mark's safehouse window), capture.
+                            if (s_vframes == 1) {
+                                if (const char* e = std::getenv("LCS_DIAG_INTERIOR_RADIUS"); e && *e) {
+                                    lcs::game::LcsWorldHd::instance().set_radius(std::atoi(e));
+                                }
+                            }
+                            if (s_vframes <= 280) {
+                                const char* he = std::getenv("LCS_DIAG_INTERIOR_HEADING");
+                                tr.set_player_heading(he && *he ? static_cast<float>(std::atof(he)) : 159.5f);
+                            }
+                            if (s_vframes == 300) {
+                                const auto ps = tr.read_snapshot();
+                                const auto whd = lcs::game::LcsWorldHd::instance().get_stats();
+                                std::cout << "  [Interior] pos=(" << ps.pos[0] << "," << ps.pos[1] << "," << ps.pos[2]
+                                          << ") area=" << ps.curr_area << " whd_radius=" << lcs::game::LcsWorldHd::instance().radius()
+                                          << " instances=" << whd.combined_instances
+                                          << " visibility_rebuilds=" << whd.visibility_rebuilds
+                                          << " draws=" << s_last_frame_draws << "\n" << std::flush;
+                                // The game's own lists: cWorldStream current/previous chunk vectors
+                                const uint64_t lb = image_game.get_load_bias();
+                                if (const uint64_t ws = *reinterpret_cast<const uint64_t*>(*reinterpret_cast<const uint64_t*>(lb + 0x7f9a30ULL))) {
+                                    auto chunk_count = [](uint64_t chunk) -> uint64_t {
+                                        const auto* b = reinterpret_cast<const uint64_t*>(chunk + 0x10ULL);
+                                        return (b[7] - b[0]) / 0x78ULL;
+                                    };
+                                    for (const char* nm : {"cur", "prev"}) {
+                                        const bool cur = (nm[0] == 'c');
+                                        const uint64_t beg = *reinterpret_cast<const uint64_t*>(ws + (cur ? 0x38ULL : 0x80ULL));
+                                        const uint64_t end = *reinterpret_cast<const uint64_t*>(ws + (cur ? 0x40ULL : 0x88ULL));
+                                        std::cout << "  [InteriorWs] " << nm << " chunks=" << ((end > beg) ? (end - beg) / 8 : 0);
+                                        for (uint64_t p = beg; p < end && p < beg + 8 * 8; p += 8) {
+                                            const uint64_t ch = *reinterpret_cast<const uint64_t*>(p);
+                                            std::cout << " [0x" << std::hex << ch << std::dec << " n=" << (ch ? chunk_count(ch) : 0) << "]";
+                                        }
+                                        std::cout << "\n";
+                                    }
+                                    std::cout << "  [InteriorWs] cell=(" << *reinterpret_cast<const int32_t*>(ws + 0x50ULL) << ","
+                                              << *reinterpret_cast<const int32_t*>(ws + 0x54ULL) << ") level="
+                                              << *reinterpret_cast<const int32_t*>(ws + 0x14ULL) << " fade="
+                                              << *reinterpret_cast<const int32_t*>(ws + 0x70ULL) << "\n" << std::flush;
+                                }
+                                cap_frame("scratch/interior.bmp");
+                            }
+                            if (s_vframes >= 320) {
+                                std::cout << "  [VerifyDone] Interior probe complete.\n" << std::flush;
+                                break;
+                            }
+                        } else if (s_vstage == 102 && std::getenv("LCS_DIAG_PADMAP")) {
+                            s_vstage = 690; s_vframes = 0;
+                        } else if (s_vstage == 690) {
+                            // Controller layout probe: physical-pad button masks go through
+                            // InputSystem::remap_physical_pad exactly like the SDL3 / XInput drivers, with
+                            // the player in a Kuruma on Portland Blvd; logs the CPad fields every phase
+                            // raises and how far the car moved during it.
+                            auto& inp = lcs::input::InputSystem::instance();
+                            static uint32_t s_sent = 0;
+                            static uint64_t s_veh = 0;
+                            static float s_p0[3] = {};
+                            static int s_phase = -1;
+                            struct Phase { const char* name; int start; uint32_t mask; float l2, r2; };
+                            static constexpr Phase kPhases[] = {
+                                {"idle", 120, 0u, 0.0f, 0.0f},
+                                {"cross", 150, 1u << 0, 0.0f, 0.0f},
+                                {"r2", 250, 0u, 0.0f, 1.0f},
+                                {"square", 350, 1u << 2, 0.0f, 0.0f},
+                                {"l2", 420, 0u, 1.0f, 0.0f},
+                                {"l3", 490, 1u << 12, 0.0f, 0.0f},
+                                {"r3", 530, 1u << 13, 0.0f, 0.0f},
+                                {"select", 570, 1u << 5, 0.0f, 0.0f},
+                                {"circle", 610, 1u << 1, 0.0f, 0.0f},
+                                {"end", 650, 0u, 0.0f, 0.0f},
+                            };
+                            const uint64_t pad0 = *reinterpret_cast<const uint64_t*>(image_game.get_load_bias() + 0x7f9280ULL);
+                            auto pad_u16 = [pad0](uint64_t off) -> int {
+                                return pad0 ? *reinterpret_cast<const uint16_t*>(pad0 + off) : -1;
+                            };
+                            if (s_vframes == 1) {
+                                tr.set_time_of_day(12);
+                                tr.set_weather(0);
+                                std::cout << "  [PadMap] classic_ps2=" << (inp.classic_ps2_triggers() ? 1 : 0) << "\n" << std::flush;
+                            }
+                            if (s_vframes == 10) tr.spawn_vehicle("kuruma", 152);
+                            if (s_vframes == 70) {
+                                s_veh = tr.nearest_vehicle(60.0f);
+                                const uint64_t fn_ped  = image_game.find_symbol("_Z13FindPlayerPedv");
+                                const uint64_t fn_warp = image_game.find_symbol("_ZN4CPed14WarpPedIntoCarEP8CVehicle");
+                                const uint64_t fn_tp   = image_game.find_symbol("_ZN11CAutomobile8TeleportE7CVector");
+                                const uint64_t veh = s_veh;
+                                tr.enqueue_cpu_action([&cpu, veh, fn_ped, fn_warp, fn_tp]() {
+                                    const uint64_t ped = fn_ped ? cpu.call_nested(fn_ped, {}) : 0;
+                                    if (!ped || !veh || !fn_warp) return;
+                                    *reinterpret_cast<uint32_t*>(ped + 0x270ULL) = 18; // OBJECTIVE_ENTER_CAR_AS_DRIVER
+                                    cpu.call_nested(fn_warp, {ped, veh});
+                                    alignas(16) static float s_tp_vec[4] = {1046.5f, -430.0f, 15.0f, 0.0f};
+                                    if (fn_tp) cpu.call_nested(fn_tp, {veh, reinterpret_cast<uint64_t>(s_tp_vec)});
+                                    float* mat = reinterpret_cast<float*>(veh + 0x10ULL);
+                                    mat[0] = -1.0f; mat[1] = 0.0f;  mat[2] = 0.0f;
+                                    mat[4] = 0.0f;  mat[5] = -1.0f; mat[6] = 0.0f;
+                                    mat[8] = 0.0f;  mat[9] = 0.0f;  mat[10] = 1.0f;
+                                });
+                            }
+                            if (s_vframes == 110) {
+                                std::cout << "  [PadMap] veh=0x" << std::hex << s_veh << std::dec
+                                          << " in_vehicle=" << (s_in_vehicle_ctx ? 1 : 0) << "\n" << std::flush;
+                                if (!s_veh || !s_in_vehicle_ctx) {
+                                    std::cout << "  [VerifyDone] PadMap probe: not in a vehicle.\n" << std::flush;
+                                    break;
+                                }
+                            }
+                            for (int i = 0; i < static_cast<int>(std::size(kPhases)); ++i) {
+                                if (s_vframes != kPhases[i].start) continue;
+                                const float* cp = reinterpret_cast<const float*>(s_veh + 0x40ULL);
+                                if (s_phase >= 0) {
+                                    const float dx = cp[0] - s_p0[0], dy = cp[1] - s_p0[1];
+                                    std::cout << "  [PadMapMove] phase=" << kPhases[s_phase].name
+                                              << " moved=" << std::sqrt(dx * dx + dy * dy) << "\n" << std::flush;
+                                }
+                                std::memcpy(s_p0, cp, sizeof(s_p0));
+                                s_phase = i;
+                                lcs::game::LCSPrompts::instance().notify_gamepad();
+                                const uint32_t m = inp.remap_physical_pad(kPhases[i].mask);
+                                for (int b = 0; b < 16; ++b) {
+                                    const bool now = (m >> b) & 1u, was = (s_sent >> b) & 1u;
+                                    if (now && !was) inp.queue_joy_button_down(0, b);
+                                    if (!now && was) inp.queue_joy_button_up(0, b);
+                                }
+                                s_sent = m;
+                                inp.queue_joy_axis(0, 4, kPhases[i].l2);
+                                inp.queue_joy_axis(0, 5, kPhases[i].r2);
+                            }
+                            if (s_phase >= 0) {
+                                // The real drivers remap every frame (with no controller they report an
+                                // empty mask), so the probe re-asserts its mask each frame too.
+                                inp.remap_physical_pad(kPhases[s_phase].mask);
+                            }
+                            if (s_phase >= 0 && s_vframes == kPhases[s_phase].start + 15) {
+                                std::cout << "  [PadMap] phase=" << kPhases[s_phase].name
+                                          << " sent=0x" << std::hex << s_sent << std::dec
+                                          << " look_behind=" << (inp.pad_look_behind() ? 1 : 0)
+                                          << " L2=" << pad_u16(0x0c) << " R2=" << pad_u16(0x10)
+                                          << " DUp=" << pad_u16(0x12) << " DDown=" << pad_u16(0x14)
+                                          << " Select=" << pad_u16(0x24) << " Square=" << pad_u16(0x26)
+                                          << " Cross=" << pad_u16(0x2a) << " Circle=" << pad_u16(0x2c)
+                                          << " L3=" << pad_u16(0x2e) << " R3=" << pad_u16(0x30) << "\n" << std::flush;
+                            }
+                            if (s_phase >= 0 && !std::strcmp(kPhases[s_phase].name, "end")) {
+                                std::cout << "  [VerifyDone] PadMap probe complete.\n" << std::flush;
+                                break;
+                            }
+                        } else if (s_vstage == 102 && std::getenv("LCS_DIAG_DRIVE")) {
+                            s_vstage = 695; s_vframes = 0;
+                        } else if (s_vstage == 695) {
+                            // Vehicle dynamics probe: a Kuruma (or LCS_DIAG_DRIVE_MODEL=name:id) placed on
+                            // Portland Blvd facing north with traffic off, full throttle (Cross) up to
+                            // LCS_DIAG_DRIVE_BRAKE_AT km/h (default 100; or 230 m / 9 s), then full brake
+                            // (Square) until the car stops moving forward. Logs speed against game and wall
+                            // time so runs with LCS_DIAG_DRIVE_FPS=30 / 60 / uncapped can be compared.
+                            auto& inp = lcs::input::InputSystem::instance();
+                            static uint64_t s_veh = 0;
+                            static float s_p0[3] = {}, s_brake_p[3] = {};
+                            static int s_state = 0; // 0 setup, 1 accelerating, 2 braking
+                            static std::chrono::steady_clock::time_point s_t0, s_tb;
+                            static uint32_t s_g0 = 0, s_gb = 0, s_f0 = 0;
+                            static float s_vmax = 0.0f, s_brake_v = 0.0f, s_accel_dist = 0.0f;
+                            static double s_t60 = -1.0, s_t100 = -1.0;
+                            static int s_last_q = -1;
+                            static const uint64_t s_ms_a = image_game.find_symbol("_ZN6CTimer22m_snTimeInMillisecondsE");
+                            static const uint64_t s_ts_a = image_game.find_symbol("_ZN6CTimer12ms_fTimeStepE");
+                            auto game_ms = []() -> uint32_t { return s_ms_a ? *reinterpret_cast<const uint32_t*>(s_ms_a) : 0u; };
+                            auto speed_kmh = []() -> float {
+                                if (!s_veh) return 0.0f;
+                                const float* v = reinterpret_cast<const float*>(s_veh + 0x90ULL); // m_vecMoveSpeed, units per 1/50 s
+                                return std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]) * 50.0f * 3.6f;
+                            };
+                            auto dist_from = [](const float* p) -> float {
+                                const float* cp = reinterpret_cast<const float*>(s_veh + 0x40ULL);
+                                const float dx = cp[0] - p[0], dy = cp[1] - p[1];
+                                return std::sqrt(dx * dx + dy * dy);
+                            };
+                            static float s_brake_at = 100.0f;
+                            // LCS_DIAG_DRIVE_TIMESCALE=0.25 at ~60 fps steps the game 1/240 s a frame: the
+                            // physics of 240 fps, which the hidden window cannot reach (times are game time).
+                            static const float s_time_scale = [] {
+                                const char* e = std::getenv("LCS_DIAG_DRIVE_TIMESCALE");
+                                return (e && std::atof(e) > 0.0) ? static_cast<float>(std::atof(e)) : 0.0f;
+                            }();
+                            static const uint64_t s_tscale_a = image_game.find_symbol("_ZN6CTimer13ms_fTimeScaleE");
+                            if (s_time_scale > 0.0f && s_tscale_a) *reinterpret_cast<float*>(s_tscale_a) = s_time_scale;
+                            auto fwd_kmh = []() -> float {
+                                const float* m = reinterpret_cast<const float*>(s_veh + 0x10ULL);
+                                const float* v = reinterpret_cast<const float*>(s_veh + 0x90ULL);
+                                return (m[4] * v[0] + m[5] * v[1] + m[6] * v[2]) * 50.0f * 3.6f;
+                            };
+                            if (s_vframes == 1) {
+                                tr.set_time_of_day(12);
+                                tr.set_weather(0);
+                                if (const char* e = std::getenv("LCS_DIAG_DRIVE_FPS"); e && std::atoi(e) > 0) {
+                                    lcs::core::g_config.max_fps = std::atoi(e);
+                                }
+                                if (const char* e = std::getenv("LCS_DIAG_DRIVE_BRAKE_AT"); e && std::atof(e) > 0.0) {
+                                    s_brake_at = static_cast<float>(std::atof(e));
+                                }
+                                if (const uint64_t dens = image_game.find_symbol("_ZN8CCarCtrl20CarDensityMultiplierE")) {
+                                    *reinterpret_cast<float*>(dens) = 0.0f; // no new traffic on the test road
+                                }
+                                std::string model = "kuruma";
+                                int model_id = 152;
+                                if (const char* e = std::getenv("LCS_DIAG_DRIVE_MODEL"); e && std::strchr(e, ':')) {
+                                    model.assign(e, std::strchr(e, ':'));
+                                    model_id = std::atoi(std::strchr(e, ':') + 1);
+                                }
+                                tr.spawn_vehicle(model.c_str(), model_id);
+                                std::cout << "  [Drive] model=" << model << ":" << model_id
+                                          << " max_fps=" << lcs::core::g_config.max_fps << "\n" << std::flush;
+                            }
+                            if (s_vframes == 60) {
+                                s_veh = tr.nearest_vehicle(60.0f);
+                                const uint64_t fn_ped  = image_game.find_symbol("_Z13FindPlayerPedv");
+                                const uint64_t fn_warp = image_game.find_symbol("_ZN4CPed14WarpPedIntoCarEP8CVehicle");
+                                const uint64_t fn_tp   = image_game.find_symbol("_ZN11CAutomobile8TeleportE7CVector");
+                                const uint64_t veh = s_veh;
+                                tr.enqueue_cpu_action([&cpu, veh, fn_ped, fn_warp, fn_tp]() {
+                                    const uint64_t ped = fn_ped ? cpu.call_nested(fn_ped, {}) : 0;
+                                    if (!ped || !veh || !fn_warp) return;
+                                    *reinterpret_cast<uint32_t*>(ped + 0x270ULL) = 18; // OBJECTIVE_ENTER_CAR_AS_DRIVER
+                                    cpu.call_nested(fn_warp, {ped, veh});
+                                    alignas(16) static float s_tp_vec[4] = {1046.5f, -492.0f, 15.5f, 0.0f};
+                                    if (fn_tp) cpu.call_nested(fn_tp, {veh, reinterpret_cast<uint64_t>(s_tp_vec)});
+                                    float* mat = reinterpret_cast<float*>(veh + 0x10ULL); // facing north (+Y)
+                                    mat[0] = 1.0f; mat[1] = 0.0f; mat[2] = 0.0f;
+                                    mat[4] = 0.0f; mat[5] = 1.0f; mat[6] = 0.0f;
+                                    mat[8] = 0.0f; mat[9] = 0.0f; mat[10] = 1.0f;
+                                    float* vel = reinterpret_cast<float*>(veh + 0x90ULL);
+                                    vel[0] = vel[1] = vel[2] = 0.0f;
+                                });
+                            }
+                            if (s_vframes == 150) {
+                                if (!s_veh || !s_in_vehicle_ctx) {
+                                    std::cout << "  [VerifyDone] Drive probe: not in a vehicle.\n" << std::flush;
+                                    break;
+                                }
+                                std::memcpy(s_p0, reinterpret_cast<const void*>(s_veh + 0x40ULL), sizeof(s_p0));
+                                inp.queue_joy_button_down(0, 0);
+                                s_state = 1;
+                                s_t0 = std::chrono::steady_clock::now();
+                                s_g0 = game_ms();
+                                s_f0 = s_vframes;
+                            }
+                            if (s_state > 0) {
+                                const double wall = std::chrono::duration<double>(std::chrono::steady_clock::now() - s_t0).count();
+                                const double gt = (game_ms() - s_g0) / 1000.0;
+                                const float v = speed_kmh();
+                                s_vmax = std::max(s_vmax, v);
+                                if (s_state == 1) {
+                                    if (s_t60 < 0.0 && v >= 60.0f) s_t60 = gt;
+                                    if (s_t100 < 0.0 && v >= 100.0f) s_t100 = gt;
+                                    static bool s_fast_shot = false;
+                                    if (!s_fast_shot && v >= 125.0f) {  // speed blur / speed camera check
+                                        s_fast_shot = true;
+                                        cap_frame("scratch/drive_fast.bmp");
+                                    }
+                                }
+                                const int q = static_cast<int>(gt * 4.0);
+                                if (q != s_last_q) {
+                                    s_last_q = q;
+                                    static const uint64_t s_cam_a = image_game.find_symbol("TheCamera");
+                                    static const uint64_t s_fov_a = image_game.find_symbol("_ZN5CDraw7ms_fFOVE");
+                                    int cam_mode = -1;
+                                    if (s_cam_a) {
+                                        const uint8_t idx = *reinterpret_cast<const uint8_t*>(s_cam_a + 0x8fULL);
+                                        if (idx <= 1) cam_mode = *reinterpret_cast<const int16_t*>(s_cam_a + 0x1a0ULL + idx * 0x298ULL + 0x1cULL);
+                                    }
+                                    std::cout << "  [Drive] state=" << s_state << " game_t=" << gt << " wall_t=" << wall
+                                              << " fps=" << ((s_vframes - s_f0) / std::max(wall, 1e-3))
+                                              << " timestep=" << (s_ts_a ? *reinterpret_cast<const float*>(s_ts_a) : -1.0f)
+                                              << " kmh=" << v << " dist=" << dist_from(s_p0)
+                                              << " cam_mode=" << cam_mode
+                                              << " fov=" << (s_fov_a ? *reinterpret_cast<const float*>(s_fov_a) : -1.0f) << "\n" << std::flush;
+                                }
+                                if (s_state == 1 && (v >= s_brake_at || dist_from(s_p0) >= 230.0f || gt >= 9.0)) {
+                                    inp.queue_joy_button_up(0, 0);
+                                    inp.queue_joy_button_down(0, 2);
+                                    s_state = 2;
+                                    s_brake_v = v;
+                                    s_accel_dist = dist_from(s_p0);
+                                    s_tb = std::chrono::steady_clock::now();
+                                    s_gb = game_ms();
+                                    std::memcpy(s_brake_p, reinterpret_cast<const void*>(s_veh + 0x40ULL), sizeof(s_brake_p));
+                                } else if (s_state == 2 && (fwd_kmh() < 0.5f || (game_ms() - s_gb) > 8000u)) {
+                                    inp.queue_joy_button_up(0, 2);
+                                    if (s_time_scale > 0.0f && s_tscale_a) *reinterpret_cast<float*>(s_tscale_a) = 1.0f;
+                                    std::cout << "  [DriveResult] max_fps=" << lcs::core::g_config.max_fps
+                                              << " time_scale=" << s_time_scale
+                                              << " t0_60=" << s_t60 << " t0_100=" << s_t100 << " vmax=" << s_vmax
+                                              << " accel_dist=" << s_accel_dist
+                                              << " brake_from=" << s_brake_v << " brake_t=" << (game_ms() - s_gb) / 1000.0
+                                              << " brake_dist=" << dist_from(s_brake_p) << "\n";
+                                    std::cout << "  [VerifyDone] Drive probe complete.\n" << std::flush;
+                                    break;
+                                }
+                            }
+                        } else if (s_vstage == 102 && std::getenv("LCS_DIAG_PUSH")) {
+                            s_vstage = 670; s_vframes = 0;
+                        } else if (s_vstage == 670) {
+                            // Ped -> car push probe: spawn a Kuruma in front of the player, sprint into it
+                            // for 6 s of wall time and log how far it moved (LCS_DIAG_PUSH_FPS caps FPS).
+                            static const uint64_t s_cam_a = image_game.find_symbol("TheCamera");
+                            static uint64_t s_veh = 0;
+                            static float s_veh0[3] = {};
+                            static std::chrono::steady_clock::time_point s_t0;
+                            static int s_last_half = -1;
+                            static uint32_t s_f0 = 0;
+                            if (s_vframes == 1) {
+                                tr.set_time_of_day(12);
+                                tr.set_weather(0);
+                                if (const char* e = std::getenv("LCS_DIAG_PUSH_FPS"); e && std::atoi(e) > 0) {
+                                    lcs::core::g_config.max_fps = std::atoi(e);
+                                }
+                            }
+                            if (s_vframes == 10) tr.spawn_vehicle("kuruma", 152);
+                            if (s_vframes == 70) {
+                                s_veh = tr.nearest_vehicle(60.0f);
+                                if (s_veh) std::memcpy(s_veh0, reinterpret_cast<const void*>(s_veh + 0x40ULL), sizeof(s_veh0));
+                                const auto sn = tr.read_snapshot();
+                                std::cout << "  [Push] veh=0x" << std::hex << s_veh << std::dec
+                                          << " car=(" << s_veh0[0] << "," << s_veh0[1] << "," << s_veh0[2] << ")"
+                                          << " player=(" << sn.pos[0] << "," << sn.pos[1] << "," << sn.pos[2] << ")"
+                                          << " max_fps=" << lcs::core::g_config.max_fps << "\n" << std::flush;
+                                if (!s_veh) { std::cout << "  [VerifyDone] Push probe: no vehicle.\n" << std::flush; break; }
+                                lcs::game::LCSPrompts::instance().notify_keyboard_mouse();
+                                set_hold_vk('W', true);
+                                set_hold_vk(VK_SHIFT, true);
+                                s_t0 = std::chrono::steady_clock::now();
+                                s_f0 = s_vframes;
+                            }
+                            if (s_veh && s_vframes > 70) {
+                                // Keep the camera (and so the walking direction) aimed at the car.
+                                const auto sn = tr.read_snapshot();
+                                const float* cp = reinterpret_cast<const float*>(s_veh + 0x40ULL);
+                                if (s_cam_a) {
+                                    const uint8_t idx = *reinterpret_cast<const uint8_t*>(s_cam_a + 0x8fULL);
+                                    if (idx <= 1) {
+                                        const uint64_t cam = s_cam_a + 0x1a0ULL + idx * 0x298ULL;
+                                        *reinterpret_cast<float*>(cam + 0xccULL) = std::atan2(-(cp[1] - sn.pos[1]), -(cp[0] - sn.pos[0]));
+                                        *reinterpret_cast<float*>(cam + 0xd0ULL) = 0.0f;
+                                    }
+                                }
+                                const double el = std::chrono::duration<double>(std::chrono::steady_clock::now() - s_t0).count();
+                                const int half = static_cast<int>(el * 2.0);
+                                if (half != s_last_half) {
+                                    s_last_half = half;
+                                    const float dx = cp[0] - s_veh0[0], dy = cp[1] - s_veh0[1];
+                                    const float px = cp[0] - sn.pos[0], py = cp[1] - sn.pos[1];
+                                    static const uint64_t s_ts_a = image_game.find_symbol("_ZN6CTimer12ms_fTimeStepE");
+                                    std::cout << "  [Push] t=" << el << " fps=" << ((s_vframes - s_f0) / std::max(el, 1e-3))
+                                              << " timestep=" << (s_ts_a ? *reinterpret_cast<const float*>(s_ts_a) : -1.0f)
+                                              << " car_moved=" << std::sqrt(dx * dx + dy * dy)
+                                              << " gap=" << std::sqrt(px * px + py * py) << "\n" << std::flush;
+                                }
+                                if (el >= 6.0) {
+                                    set_hold_vk('W', false);
+                                    set_hold_vk(VK_SHIFT, false);
+                                    const float dx = cp[0] - s_veh0[0], dy = cp[1] - s_veh0[1];
+                                    std::cout << "  [PushResult] fps_cap=" << lcs::core::g_config.max_fps
+                                              << " car_moved_6s=" << std::sqrt(dx * dx + dy * dy) << "\n";
+                                    std::cout << "  [VerifyDone] Push probe complete.\n" << std::flush;
+                                    break;
+                                }
+                            }
+                        } else if (s_vstage == 102 && std::getenv("LCS_DIAG_MOUSECAM")) {
+                            s_vstage = 650; s_vframes = 0;
+                        } else if (s_vstage == 650) {
+                            // On-foot mouse camera probe: synthetic mouse pitch then yaw, released, then
+                            // walking forward; logs the active camera's pitch (Alpha) and yaw (Beta).
+                            static const uint64_t s_cam_a = image_game.find_symbol("TheCamera");
+                            auto cam_angles = [](float& alpha, float& beta, int& mode) {
+                                alpha = beta = 0.0f; mode = -1;
+                                if (!s_cam_a) return;
+                                const uint8_t idx = *reinterpret_cast<const uint8_t*>(s_cam_a + 0x8fULL);
+                                if (idx > 1) return;
+                                const uint64_t cam = s_cam_a + 0x1a0ULL + idx * 0x298ULL;
+                                alpha = *reinterpret_cast<const float*>(cam + 0xbcULL);
+                                beta = *reinterpret_cast<const float*>(cam + 0xccULL);
+                                mode = *reinterpret_cast<const int16_t*>(cam + 0x1cULL);
+                            };
+                            if (s_vframes >= 20 && s_vframes < 40) {
+                                lcs::game::LCSPrompts::instance().notify_keyboard_mouse();
+                                lcs::input::MouseAim::instance().add_delta(0, -10);
+                            }
+                            if (s_vframes >= 140 && s_vframes < 160) {
+                                lcs::game::LCSPrompts::instance().notify_keyboard_mouse();
+                                lcs::input::MouseAim::instance().add_delta(20, 0);
+                            }
+                            if (s_vframes == 260) set_hold_vk('W', true);
+                            if (s_vframes == 420) set_hold_vk('W', false);
+                            if (s_vframes % 10 == 0) {
+                                float a, b; int m;
+                                cam_angles(a, b, m);
+                                std::cout << "  [MouseCam] f=" << s_vframes << " mode=" << m
+                                          << " alpha=" << a << " beta=" << b << "\n" << std::flush;
+                            }
+                            if (s_vframes >= 440) {
+                                std::cout << "  [VerifyDone] Mouse camera probe complete.\n" << std::flush;
+                                break;
+                            }
+                        } else if (s_vstage == 102 && std::getenv("LCS_DIAG_SAVEMENU")) {
+                            s_vstage = 600; s_vframes = 0;
+                        } else if (s_vstage == 600) {
+                            // Save menu probe: raise the request the save pickup's script raises
+                            // (ACTIVATE_SAVE_MENU: FrontEndMenuManager+0x17), log the menu state and
+                            // navigate with Down / Escape only. Never confirms: no save is written.
+                            const uint64_t femm_a = image_game.find_symbol("FrontEndMenuManager");
+                            const uint64_t lb = image_game.get_load_bias();
+                            auto got_u8 = [lb](uint64_t got_rva) -> int {
+                                const uint64_t p = *reinterpret_cast<const uint64_t*>(lb + got_rva);
+                                return p ? *reinterpret_cast<const uint8_t*>(p) : -1;
+                            };
+                            const uint64_t gtt = *reinterpret_cast<const uint64_t*>(lb + 0x7fd6f8ULL);
+                            // Through the real window procedure (ImGui overlay, then PCControls),
+                            // which also works while the window is hidden.
+                            auto send_vk = [](WPARAM vk, bool down, bool extended = false) {
+                                HWND hw = static_cast<HWND>(lcs::graphics::get_native_window_handle());
+                                if (!hw) return;
+                                const UINT sc = MapVirtualKeyA(static_cast<UINT>(vk), MAPVK_VK_TO_VSC);
+                                LPARAM lp = 1 | (static_cast<LPARAM>(sc) << 16);
+                                if (extended) lp |= (1LL << 24);
+                                if (!down) lp |= (1LL << 30) | (1LL << 31);
+                                SendMessageA(hw, down ? WM_KEYDOWN : WM_KEYUP, vk, lp);
+                            };
+                            const uint64_t legal_a = image_game.find_symbol("shownLegalScreen");
+                            const uint64_t radar_a = image_game.find_symbol("GRadarMap");
+                            if (s_vframes == 1 && femm_a) {
+                                *reinterpret_cast<uint8_t*>(femm_a + 0x17ULL) = 1;
+                            }
+                            if (femm_a && (s_vframes <= 10 || s_vframes % 20 == 0)) {
+                                const uint64_t rm = radar_a ? *reinterpret_cast<const uint64_t*>(radar_a) : 0;
+                                std::cout << "  [SaveMenuUI] f=" << s_vframes
+                                          << " legal=" << (legal_a ? int(*reinterpret_cast<const uint8_t*>(legal_a)) : -1)
+                                          << " radar=" << (rm ? 1 : 0)
+                                          << " map50=" << (rm ? int(*reinterpret_cast<const uint8_t*>(rm + 0x50)) : -1)
+                                          << " map52=" << (rm ? int(*reinterpret_cast<const uint8_t*>(rm + 0x52)) : -1)
+                                          << " sel=" << *reinterpret_cast<const int32_t*>(femm_a + 0xcULL) << "\n" << std::flush;
+                            }
+                            if (femm_a && (s_vframes <= 10 || s_vframes % 20 == 0)) {
+                                const uint64_t up_a = image_game.find_symbol("_ZN6CTimer11m_UserPauseE");
+                                std::cout << "  [SaveMenu] f=" << s_vframes
+                                          << " active=" << int(*reinterpret_cast<const uint8_t*>(femm_a + 0x14ULL))
+                                          << " req=" << int(*reinterpret_cast<const uint8_t*>(femm_a + 0x17ULL))
+                                          << " page=" << *reinterpret_cast<const int32_t*>(femm_a + 0x110ULL)
+                                          << " savezone=" << got_u8(0x7fd5f0ULL)
+                                          << " startup=" << got_u8(0x7fd168ULL)
+                                          << " gtt_should=" << got_u8(0x7fd700ULL)
+                                          << " gtt_pending=" << got_u8(0x7fd710ULL)
+                                          << " gtt_run=" << (gtt ? int(*reinterpret_cast<const uint8_t*>(gtt + 0xe0ULL)) : -1)
+                                          << " upause=" << (up_a ? int(*reinterpret_cast<const uint8_t*>(up_a)) : -1)
+                                          << " gs=" << *reinterpret_cast<const uint32_t*>(image_game.find_symbol("gGameState"))
+                                          << " pc_menu=" << pc_controls.in_menu()
+                                          << " gmenu=" << ui::globalMenuOpen()
+                                          << " draws=" << s_last_frame_draws << "\n" << std::flush;
+                            }
+                            if (s_vframes == 5) cap_frame("scratch/savemenu_f5.bmp");
+                            if (s_vframes == 60) cap_frame("scratch/savemenu_f60.bmp");
+                            if (s_vframes == 180) cap_frame("scratch/savemenu_f180.bmp");
+                            if (s_vframes == 360) cap_frame("scratch/savemenu_f360.bmp");
+                            if (s_vframes == 540) cap_frame("scratch/savemenu_f540.bmp");
+                            if (s_vframes == 600) send_vk(VK_DOWN, true, true);
+                            if (s_vframes == 603) send_vk(VK_DOWN, false, true);
+                            if (s_vframes == 640) cap_frame("scratch/savemenu_down.bmp");
+                            if (s_vframes == 700) send_vk(VK_UP, true, true);
+                            if (s_vframes == 703) send_vk(VK_UP, false, true);
+                            if (s_vframes == 740) cap_frame("scratch/savemenu_up.bmp");
+                            if (s_vframes == 800) send_vk(VK_ESCAPE, true);
+                            if (s_vframes == 803) send_vk(VK_ESCAPE, false);
+                            if (s_vframes == 860) cap_frame("scratch/savemenu_esc.bmp");
+                            if (s_vframes == 900) send_vk(VK_ESCAPE, true);
+                            if (s_vframes == 903) send_vk(VK_ESCAPE, false);
+                            if (s_vframes == 960) cap_frame("scratch/savemenu_esc2.bmp");
+                            if (s_vframes >= 1000) {
+                                std::cout << "  [VerifyDone] Save menu probe complete.\n" << std::flush;
+                                break;
+                            }
                         } else if (s_vstage == 102 && std::getenv("LCS_DIAG_POPIN")) {
                             s_vstage = 300; s_vframes = 0;
                         } else if (s_vstage >= 300 && s_vstage < 400) {
@@ -3449,7 +3966,9 @@ int main(int argc, char* argv[]) {
                                     lcs::game::PopinProbe::instance().report_visible();
                                 }
                                 std::cout << "  [VerifyDone] Cruise complete. peak_ms=" << s_peak_ms
-                                          << " min_ms=" << s_min_ms << " cell_caps=" << s_cap_idx << "\n" << std::flush;
+                                          << " min_ms=" << s_min_ms << " cell_caps=" << s_cap_idx
+                                          << " whd_visibility_rebuilds="
+                                          << lcs::game::LcsWorldHd::instance().get_stats().visibility_rebuilds << "\n" << std::flush;
                                 break;
                             }
                         } else if (s_vstage == 102 || s_vstage == 103 || s_vstage == 104) {

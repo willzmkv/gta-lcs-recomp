@@ -175,6 +175,8 @@ public:
     void set_player_heading(float heading_deg);
     bool teleport_to(float x, float y, float z, const char* label = nullptr);
     bool teleport_beside_nearest_vehicle(int preferred_model = -1);
+    // Closest live vehicle to the player within max_dist metres (0 if none); diagnostics.
+    uint64_t nearest_vehicle(float max_dist) const;
     bool has_saved_position() const { return m_has_saved_pos; }
 
     // World actions

@@ -1445,6 +1445,29 @@ bool LCSTrainer::teleport_beside_nearest_vehicle(int preferred_model) {
     return teleport_to(bx - rx * 1.45f, by - ry * 1.45f, bz + 0.25f, nullptr);
 }
 
+uint64_t LCSTrainer::nearest_vehicle(float max_dist) const {
+    if (!m_attached || !m_pool_veh_ptr_addr) return 0;
+    const uint64_t pool_va = *reinterpret_cast<const uint64_t*>(m_pool_veh_ptr_addr);
+    if (!pool_va || !is_readable_ptr(pool_va, 24)) return 0;
+    const uint64_t objs = *reinterpret_cast<const uint64_t*>(pool_va + 0x00ULL);
+    const uint64_t bmap = *reinterpret_cast<const uint64_t*>(pool_va + 0x08ULL);
+    const int32_t size  = *reinterpret_cast<const int32_t*>(pool_va + 0x10ULL);
+    if (!objs || !bmap || size <= 0 || size > 4096) return 0;
+    const auto snap = read_snapshot();
+    float best_d2 = max_dist * max_dist;
+    uint64_t best = 0;
+    for (int32_t i = 0; i < size; ++i) {
+        if (*reinterpret_cast<const int8_t*>(bmap + static_cast<uint64_t>(i)) < 0) continue;
+        const uint64_t veh = objs + static_cast<uint64_t>(i) * kVehPoolStride;
+        const float* pos = reinterpret_cast<const float*>(veh + kEntityPosOffset);
+        if (!std::isfinite(pos[0]) || !std::isfinite(pos[1]) || !std::isfinite(pos[2])) continue;
+        const float dx = pos[0] - snap.pos[0], dy = pos[1] - snap.pos[1], dz = pos[2] - snap.pos[2];
+        const float d2 = dx * dx + dy * dy + dz * dz;
+        if (d2 < best_d2) { best_d2 = d2; best = veh; }
+    }
+    return best;
+}
+
 void LCSTrainer::push_notice(const std::string& text, int category) {
     const double t = now_seconds();
     m_notices.push_back({text, t, category});
