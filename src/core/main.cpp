@@ -816,6 +816,36 @@ struct UltrawideScaleState {
     float hud_scale_x;
 };
 
+// The mobile HUD layout puts the onscreen timers and counters (Touchscreen button 48) to the left
+// of the HUD block (button 25: clock, weapon, bars, money), between the armour and health bars.
+// Move them below the block with their values right-aligned to its right edge, as on PS2 / PC.
+// Rects are in the 1280x720 reference space; CHud::Draw places the timer value's right edge at
+// x * sx + w * sx * 1.4286 / aspect (sx = Touchscreen+0x4bc) and its first line at
+// y * sy + 17 (sy = Touchscreen+0x4c0), so the HUD block's right edge maps the same way.
+// Recomputed every frame from the HUD block, so resolution changes follow. LCS_HUD_TIMERS=0 keeps
+// the mobile placement.
+static void place_hud_timers_below_hud(uint64_t touchscreen) {
+    static const bool s_enabled = [] {
+        const char* e = std::getenv("LCS_HUD_TIMERS");
+        return !(e && e[0] == '0');
+    }();
+    if (!s_enabled || !touchscreen) return;
+    constexpr uint64_t kButtons = 0x20, kHudBlock = 25, kTimers = 48;
+    const uint64_t hud_btn = *reinterpret_cast<const uint64_t*>(touchscreen + kButtons + kHudBlock * 8ULL);
+    const uint64_t timer_btn = *reinterpret_cast<const uint64_t*>(touchscreen + kButtons + kTimers * 8ULL);
+    if (!hud_btn || !timer_btn) return;
+    const auto* scale = reinterpret_cast<const float*>(touchscreen + 0x4b0ULL);  // screen / 1280x720, +0x4c0 sy
+    const float aspect = (scale[1] > 0.0f) ? (1280.0f * scale[0]) / (720.0f * scale[1]) : 16.0f / 9.0f;
+    const float sx = scale[3], sy = scale[4];
+    if (!(aspect > 0.5f && aspect < 8.0f) || !(sx > 0.05f && sx < 4.0f) || !(sy > 0.05f && sy < 4.0f)) return;
+    const auto* hud = reinterpret_cast<const float*>(hud_btn + 8ULL);  // x, y, w, h
+    auto* timer = reinterpret_cast<float*>(timer_btn + 8ULL);
+    // The block's drawn content (weapon box, money, stars) ends 7 virtual units inside its rect,
+    // and the wanted stars end 19 units above its bottom (measured at 16:9 and 21:9).
+    timer[0] = hud[0] + (hud[2] - timer[2]) * 1.4286f / aspect - 7.0f / sx;
+    timer[1] = hud[1] + hud[3] + (-19.0f - 17.0f) / sy;
+}
+
 static void update_pc_ultrawide_menu_scales(UltrawideScaleState* state,
                                             uint32_t guest_width,
                                             uint32_t guest_height) {
@@ -2345,6 +2375,10 @@ int main(int argc, char* argv[]) {
                     // (CMenuManager::ProcessButtonPresses 0x530664), leaving the player stuck.
                     static uint64_t s_legal_addr = image_game.find_symbol("shownLegalScreen");
                     if (gstate == 9 && s_legal_addr) *reinterpret_cast<uint8_t*>(s_legal_addr) = 1;
+                    static const uint64_t s_touchscreen_var = image_game.find_symbol("GTouchscreen");  // Touchscreen*
+                    if (gstate == 9 && s_touchscreen_var) {
+                        place_hud_timers_below_hud(*reinterpret_cast<const uint64_t*>(s_touchscreen_var));
+                    }
                     s_in_vehicle_ctx = (gstate == 9 && s_find_veh && !in_cutscene && !menu_active && !in_main_menu)
                         ? (cpu.call(s_find_veh) != 0)
                         : false;
