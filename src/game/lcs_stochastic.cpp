@@ -61,8 +61,9 @@ const char* const kDefaultWhitelist[] = {
     "concretebigc256128", "concretenewb32", "deadgrass_64hv", "dirt64", "dirt64b", "dirt64b_lod",
     "dirt_64hv", "dirtmix_128", "grass_deadmix_64hv", "metalox32", "mud", "mud_64hv",
     "mud_wet_128hv", "rockwall03_64hv", "sand", "sandfloor", "sandfloorgrey", "sandlod",
-    "sandy_64hv", "sandymix_64hv", "tar_mix128hv", "tar_mix256hv", "tarmac_128h", "tarmac_64hv",
-    "tarmacplain_128h",
+    "sandy_64hv", "sandymix_64hv", "tarmac_128h", "tarmac_64hv", "tarmacplain_128h",
+    // Not tar_mix128hv / tar_mix256hv: they carry lane-line pieces and cracks, which the random
+    // offsets scattered as yellow dashes across the road (St Mark's, 1197,-151).
 };
 
 std::vector<std::string> g_exact;    // sorted, for binary search
