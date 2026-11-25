@@ -1,0 +1,161 @@
+# Handoff — rodada 4 de feedback (2026-11-25, tarde)
+
+Continuação de [HANDOFF.md](HANDOFF.md) (leia as regras de isolamento de lá primeiro). Este arquivo
+registra o trabalho em andamento quando a sessão parou: o que está no working tree sem commit, o
+que foi descoberto por análise estática e o que falta fazer.
+
+## 0. Regras do momento
+
+- **O usuário está testando o jogo.** Pediu: "Não fique dando build ainda… Pode ir corrigindo, mas
+  sem build". Não compile nem rode o rig até ele liberar. Antes de qualquer build, confira que não
+  há `lcs.exe` aberto (o deploy falha e você atrapalha o teste dele). Nunca mate processos dele.
+- Testes do rig sempre com `LCS_HIDDEN_WINDOW=1` (a janela nunca pode aparecer).
+- Commits locais autorizados, etapa por etapa (inglês, terminando com
+  `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`). **Push não autorizado** — perguntar.
+- Último build deployado = commit `0b48015`. Nele: setas inclinam a moto (testado no rig:
+  `LCS_DIAG_DRIVE_LEAN=40` empina, `38` abaixa a frente) e roda do mouse dá zoom nas miras em 1ª
+  pessoa (commit `4ed55b7`, **não testado** no rig ainda).
+
+## 1. Mudanças no working tree, sem commit e sem compilar
+
+Ícones das telas de ajuda. A caixa de ajuda do táxi mostrava um mouse com o botão direito: os
+textos do GXT pt-BR usam tokens `::BTNL1::`, `::BTNR1::`… desenhados pelo nosso overlay, e
+`BTNL1` estava fixo em RMB (agrupado com LOCKON).
+
+| Arquivo | Mudança |
+|---|---|
+| `src/ui/imgui_overlay.cpp` | `promptKeyForToken()` + `kbPromptKey()` substituem a lambda `normalize_gxt_token`: o token vira tecla/botão conforme contexto (a pé / veículo / menu via `PCControls`), layout moderno ou clássico (`InputSystem::classic_ps2_triggers`) e as teclas configuradas pelo usuário |
+| `src/ui/ui_assets.h` | declara `promptKeyForToken` (+ `#include <string>`) |
+| `src/ui/global_menu.h/.cpp` | `ui::keyDisplayName(vk)` (expõe `vkDisplayName`) para teclas sem PNG |
+| `src/game/lcs_subtitles.cpp` | `token_fallback_label` agora usa o mesmo resolvedor e devolve `std::string` (3 chamadas com `.c_str()`) |
+| `src/game/lcs_prompts.cpp` | caminho por sprite: `_L1` no teclado em veículo → buzina; pad moderno em veículo → `l3` (spec nova desenhada como "L3") |
+
+Mapeamento principal (teclado / pad):
+
+- `BTNL1`, `SUBMISSIONS`, `PHONE`, `BUY`, `SWAP` (L1 = ação/sub-missão): veículo → buzina (H) /
+  L3 no layout moderno; a pé → `sub_mission` (TAB) / L1.
+- `BTNR1`, `PILL`: veículo → freio de mão (Espaço / R1); a pé → mira (RMB / L2 moderno).
+  `LOCKON*`, `SHOOTCAM` → mira.
+- `BTNA`: menu → Enter; veículo → W (R2 moderno); a pé → Shift. `BTNX`: veículo → S (L2
+  moderno); a pé → Espaço. `BTNB`/`FIRE`/`EXPLOSION`… → LMB (R2 moderno a pé).
+- `BTNDUP`/`BTNDDOWN`: a pé → roda do mouse (zoom/câmera); `BTNDDOWN` em veículo → buzina.
+  `BTNDLEFT`/`BTNDRIGHT`: a pé → Q/E (armas); veículo → R (rádio) / L1 moderno.
+- `LOOKBEHIND`, `BTNR3`, `L3`, `CROUCH` → C. `HORN`/`SIREN` → H (L3 no pad).
+
+Como testar: entrar num táxi → caixa "As missões de Taxista … pressionando [H]". Conferir também
+com controle (layout moderno deve mostrar L3; clássico, L1).
+
+## 2. Ferramentas novas: `tools/scm/` (decompilação do main.scm)
+
+- `extract_main_scm.py` → `scratch/scm/main.scm` (lê o `data_main.wad` do usuário; o arquivo é
+  asset do jogo, fica em `scratch/`, que é ignorado pelo git).
+- `optable.py` (precisa `capstone`) → `scratch/scm/optable.json`: formato dos argumentos de cada
+  opcode, extraído dos `CRunningScript::ProcessCommandsXToY` do `libGame.so`.
+- `scmdis.py` (disassembler linear; `HELPER` = contagens dos comandos Locate*/InArea*) e
+  `dismission.py <n>` → `scratch/scm/m<n>.txt` (alvos negativos de GOTO já convertidos).
+- `lcs_elf.py`: símbolos/PLT/disassembly do `libGame.so` (base das outras).
+
+Formato do main.scm Android (para quem continuar):
+
+- No WAD: entrada em `0xb1e0787`, 1.348.488 bytes. WAD inteiro em XOR `0x66AF66AF` com fase = offset
+  absoluto & 3; algumas entradas são zlib.
+- Script space = arquivo + 8 (cabeçalho: tamanho do main `0x42f6a`, maior missão `0x5c40`).
+  118 missões, tabela de offsets em script `0x6490` (missão 10 = táxi `TAXIDR`).
+- Opcode de 2 bytes: bits 0–14 = número, bit 15 = NOT. Parâmetros tipados: 0 fim; 1 int 0;
+  2 float 0; 3/4/5 float com 1/2/3 bytes altos; 6 int32; 7 int8; 8 int16; 9 float32; `0x0a/0x0b`
+  TIMERA/B; `0x0c–0x6b` locais; `0x6c–0xcb` array local (+2 bytes); `0xcc–0xe5` globais
+  (`(t-0xcc)*256 + byte`); `≥0xe6` array global (+3 bytes). Texto = 8 bytes inline. GOTO com alvo
+  negativo = relativo ao início da missão.
+- Opcodes já identificados: `0x01` WAIT, `0x02` GOTO, `0x4d` GOTO_IF_FALSE, `0xdb` ANDOR, `0x50`
+  GOSUB, `0x51` RETURN, `0x5ae` GOSUB com parâmetros (int8 n, 1 byte, int8 shift, alvo, n valores),
+  `0x5ab` GET_PAD_STATE (chave → var), `0x572` DOES_CHAR_EXIST, `0x11d` IS_CHAR_DEAD, `0x2e2`
+  GET_RANDOM_CHAR_IN_ZONE, `0x1c2` GET_GAME_TIMER, `0x3c8` timer na tela, `0x3c9` contador na tela,
+  `0x0bc` PRINT_NOW, `0x3da` CLEAR_THIS_PRINT, `0x3ea` PRINT_HELP, `0x3eb` CLEAR_HELP, `0x3a9`
+  SCRIPT_NAME.
+- `GET_PAD_STATE` chaves: 0 = `CPad::GetOddJobTrigger` (L1 just-down; chama
+  `Touchscreen::SetMissionAvailable`), 12 = GetHorn, 13 = HornJustDown. **O script nunca lê 12/13.**
+
+## 3. Achados da rodada 4
+
+### 3.1 Pisca do texto e do minimapa ao iniciar o táxi — causa encontrada, correção por fazer
+
+Vídeo do usuário: `H:\Gravações OBS\2026-11-25 11-36-12.mp4` (4K, 60 fps; PyAV instalado). Quadro a
+quadro, o texto "Procure um passageiro." e um blip na borda do radar alternam a cada frame, sempre
+um sem o outro, e o blip alterna entre duas posições.
+
+Lógica da missão `TAXIDR` (script `0x4c0bb–0x4e26c`):
+
+1. Busca (loop `0x4c219`, WAIT 0): `GET_RANDOM_CHAR_IN_ZONE "IND_ZON"/"COM_ZON"/"SUB_ZON"` → L0.
+   Aceito → ADD_BLIP + `PRINT_NOW "TAXI1"`.
+2. Loop do candidato (`0x4c37a`): `NOT 0x102 G537, L0, 70.0, 70.0, 20.0, 0` (jogador fora de uma
+   caixa 70 × 70 × 20 m do ped) → GOSUB `0x4d034` (CLEAR_THIS_PRINT TAXI1, REMOVE_BLIP, libera o
+   ped) → volta à busca.
+3. O handler do `0x2e2` (`libGame` `0x3ebf70`) percorre o pool de peds do fim para o começo e
+   devolve o **primeiro** ped válido na zona com z ±5 m do jogador, pulando só o último devolvido
+   (global no GOT `0x7fb300`). Não há limite de distância.
+4. O port amplia a população (`src/game/lcs_distance.cpp`, ~linha 1431: `PopulationCullRange`
+   mínimo 140 m, até 340 m; `MaxPeds` ×1,4): existem peds a mais de 70 m, a busca escolhe um ped
+   distante, o loop o descarta no frame seguinte, a busca escolhe outro… Não é FPS: é a distância
+   de população. (O texto aparecer no frame "sem blip" é provavelmente o overlay de legendas
+   desenhando com 1 frame de atraso.)
+
+Só a missão do táxi usa `0x2e2` (3 ocorrências, todas em `TAXIDR`), então dá para restringi-lo sem
+efeito colateral. **Correção planejada** (em `LcsDistance::install`, junto dos patches de população,
+com comentário explicando):
+
+- Detour de 16 bytes em `0x3ec1a0` (início do caminho de aceite do `0x2e2`, logo após a checagem de
+  z). Palavras originais a conferir antes de aplicar: `ldr x8, [x27]`; `mov x11, #0xb587`;
+  `movk x11, #0x586f, lsl #16`; `movk x11, #0x86fb, lsl #32`.
+- Stub: salva q0–q2 na pilha (`stp q0, q1, [sp, #-48]!` + `str q2, [sp, #32]`), calcula
+  dx² + dy² com o ped em `[x29-0x70]`/`[x29-0x6c]` e o jogador em `[x29-0x60]`/`[x29-0x5c]`,
+  compara com R² (R = 60 m, abaixo dos 70 m da missão), restaura; se longe → `b 0x3ec0d4`
+  (rejeita: w8 = -1 e x11 já estão carregados nesse ponto); se perto → executa as 4 instruções
+  substituídas e volta para `0x3ec1b0`.
+- Teste: entrar num táxi com a população padrão e no máximo, ativar a missão e conferir que o blip
+  e o texto ficam estáveis; se não houver ped a menos de 60 m, o jogo mostra "TAXI1A" ("Não há
+  nenhum passageiro por aqui…") a cada segundo, como no original.
+
+### 3.2 "As missões só ativam com 3 toques na buzina" — não explicado
+
+- Lançador `TAXIM` (script `0x1df92`): em loop WAIT 0, se o jogador dirige um táxi (modelos 151,
+  166, 181), sem missão (G561 = 0, G2005 = 0), mostra a ajuda uma vez por 5 s e lê
+  `GET_PAD_STATE 0` (L1 just-down); se apertado, espera soltar e lança a missão 10.
+- No PC a buzina já levanta L1 (`pc_controls.cpp`: `horn → (1u << 9) | (1u << 6)` em veículo; no
+  pad, L3 → D-pad baixo + L1 em `input_system.cpp`). Pelo script, **um toque deveria bastar**.
+- Cancelar (GOSUB `0x4d05f`): 1º L1 mostra "CAN_CON" por 2,5 s; 2º L1 nesse prazo cancela.
+- Próximo passo: teste no rig segurando H dentro de um táxi, logando por frame `CPad` L1 NewState
+  (`+0x0a`) / OldState (`+0x3e`) e o retorno de `GetOddJobTrigger`, para ver se o just-down chega
+  ao script. A frase do usuário é ambígua ("funcionamento esperado original"); confirme com ele o
+  que espera antes de mudar comportamento.
+
+### 3.3 "Timer das missões acaba rápido demais" — sem dependência de FPS encontrada
+
+- `COnscreenTimerEntry::Process` (`0x3caac4`) desconta `fcvtzu(ms_fTimeStep / 50 * 1000)` por frame:
+  em FPS alto fica levemente **mais lento** (truncamento), não mais rápido. É chamado uma vez por
+  `CGame::Process` (via `CUserDisplay::Process`). O `CTimer::Update` HLE (`main.cpp` ~1205) é tempo
+  real; o script também roda uma vez por frame (sem limite de 30 Hz).
+- Táxi: tempo = 90 ms por metro da rota (fixo), teto de 150 s / 240 s, +10 s na primeira corrida.
+  Gorjeta "TIP": cai 4 por segundo (`GET_GAME_TIMER`, tempo real) e perde 20 % a cada dano no carro
+  (mais de 50 de saúde desde a última penalidade).
+- Hipóteses: (a) o usuário chama a gorjeta de timer e o dano de colisão por frame é maior em FPS
+  alto; (b) bombeiro/ambulância/vigilante têm lógica por frame (ainda não decodificadas — nomes das
+  missões pela 1ª instrução `SCRIPT_NAME`). Medir no rig: timer na tela × relógio real a 144 fps.
+
+## 4. Outras pendências da semana
+
+- Moto: frear em curva gira ~3× mais em FPS alto (em reta está ok).
+- Costura nas rodas (pedir screenshot ao usuário).
+- Gotas de chuva na tela ausentes.
+- Mundo sumindo (não reproduzido).
+- Tabela exata do SpeedFX do SA (o exe da Steam não tem símbolos).
+- Registrar as rodadas 3 e 4 em `HANDOFF.md` / `DIAGNOSTICO.md`.
+- Perguntar ao usuário sobre push.
+
+## 5. Ordem sugerida
+
+1. Quando o usuário liberar: `python tools/build.py --quick`; testar a ajuda do táxi (teclado e
+   controle) e o zoom da sniper pela roda; commit dos ícones.
+2. Implementar o filtro de raio do `0x2e2` (3.1), testar, commit.
+3. Investigar os "3 toques" (3.2) com log por frame.
+4. Medir timer/gorjeta (3.3) e decodificar as outras missões de veículo.
+5. Build LTO, atualizar os docs, perguntar sobre push.

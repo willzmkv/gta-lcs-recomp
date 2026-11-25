@@ -3,6 +3,10 @@
 Leia este arquivo antes de qualquer outra coisa. Ele registra onde o trabalho parou,
 o que está compilado agora, o que está aberto e a ordem recomendada para continuar.
 
+> **Trabalho em andamento:** a rodada 4 de feedback (ícones das telas de ajuda, pisca do táxi,
+> timer das missões, buzina × sub-missões) está em [HANDOFF_RODADA4.md](HANDOFF_RODADA4.md),
+> com mudanças ainda sem commit no working tree.
+
 Documentos relacionados:
 
 - [ARQUITETURA.md](ARQUITETURA.md) — como o executável funciona (ELF + Dynarmic + HLE + D3D12).
