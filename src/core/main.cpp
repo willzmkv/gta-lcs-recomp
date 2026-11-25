@@ -3135,6 +3135,14 @@ int main(int argc, char* argv[]) {
                                     }
                                 }
                             }
+                            // LCS_DIAG_SHOT_SPAWN=name:id: a vehicle spawned in front of the player once the
+                            // teleport settled (close-ups of car textures, e.g. the wheels)
+                            if (s_vframes == 60) {
+                                if (const char* e = std::getenv("LCS_DIAG_SHOT_SPAWN"); e && std::strchr(e, ':')) {
+                                    const std::string model(e, std::strchr(e, ':'));
+                                    tr.spawn_vehicle(model.c_str(), std::atoi(std::strchr(e, ':') + 1));
+                                }
+                            }
                             if (s_vframes == 240) {
                                 char pbuf[64];
                                 std::snprintf(pbuf, sizeof(pbuf), "scratch/shot_%d.bmp", shot);
@@ -3407,7 +3415,10 @@ int main(int argc, char* argv[]) {
                                 s_veh = tr.nearest_vehicle(60.0f);
                                 const uint64_t fn_ped  = image_game.find_symbol("_Z13FindPlayerPedv");
                                 const uint64_t fn_warp = image_game.find_symbol("_ZN4CPed14WarpPedIntoCarEP8CVehicle");
-                                const uint64_t fn_tp   = image_game.find_symbol("_ZN11CAutomobile8TeleportE7CVector");
+                                // LCS_DIAG_DRIVE_BIKE=1: the model is a bike (CBike::Teleport)
+                                const uint64_t fn_tp   = image_game.find_symbol(std::getenv("LCS_DIAG_DRIVE_BIKE")
+                                                                                    ? "_ZN5CBike8TeleportE7CVector"
+                                                                                    : "_ZN11CAutomobile8TeleportE7CVector");
                                 const uint64_t veh = s_veh;
                                 tr.enqueue_cpu_action([&cpu, veh, fn_ped, fn_warp, fn_tp]() {
                                     const uint64_t ped = fn_ped ? cpu.call_nested(fn_ped, {}) : 0;
@@ -3423,6 +3434,20 @@ int main(int argc, char* argv[]) {
                                     float* vel = reinterpret_cast<float*>(veh + 0x90ULL);
                                     vel[0] = vel[1] = vel[2] = 0.0f;
                                 });
+                            }
+                            // LCS_DIAG_DRIVE_SIDESHOT=beta: before driving, hold the car camera's heading
+                            // (Beta) and capture scratch/drive_side.bmp (close-ups of the wheels).
+                            if (const char* e = std::getenv("LCS_DIAG_DRIVE_SIDESHOT"); e && s_vframes >= 100 && s_vframes < 150) {
+                                static const uint64_t s_cam_side = image_game.find_symbol("TheCamera");
+                                if (s_cam_side) {
+                                    const uint8_t idx = *reinterpret_cast<const uint8_t*>(s_cam_side + 0x8fULL);
+                                    if (idx <= 1) {
+                                        const uint64_t cam = s_cam_side + 0x1a0ULL + idx * 0x298ULL;
+                                        *reinterpret_cast<float*>(cam + 0xccULL) = static_cast<float>(std::atof(e));
+                                        *reinterpret_cast<float*>(cam + 0xbcULL) = 0.12f;
+                                    }
+                                }
+                                if (s_vframes == 145) cap_frame("scratch/drive_side.bmp");
                             }
                             if (s_vframes == 150) {
                                 if (!s_veh || !s_in_vehicle_ctx) {
@@ -3473,14 +3498,37 @@ int main(int argc, char* argv[]) {
                                     s_state = 2;
                                     s_brake_v = v;
                                     s_accel_dist = dist_from(s_p0);
+                                    // LCS_DIAG_DRIVE_STEER=x: left stick x held while braking (braking in a turn)
+                                    if (const char* e = std::getenv("LCS_DIAG_DRIVE_STEER"); e && *e) {
+                                        inp.queue_joy_axis(0, 0, static_cast<float>(std::atof(e)));
+                                    }
                                     s_tb = std::chrono::steady_clock::now();
                                     s_gb = game_ms();
                                     std::memcpy(s_brake_p, reinterpret_cast<const void*>(s_veh + 0x40ULL), sizeof(s_brake_p));
-                                } else if (s_state == 2 && (fwd_kmh() < 0.5f || (game_ms() - s_gb) > 8000u)) {
+                                }
+                                // While braking: how far the heading swings from the one at brake start and
+                                // the largest sideways speed (bike slides at high frame rates).
+                                static float s_fwd0[2] = {0.0f, 1.0f}, s_swing_max = 0.0f, s_lat_max = 0.0f;
+                                {
+                                    const float* m = reinterpret_cast<const float*>(s_veh + 0x10ULL);
+                                    const float* vv = reinterpret_cast<const float*>(s_veh + 0x90ULL);
+                                    if (s_state == 2 && (game_ms() - s_gb) == 0u) { s_fwd0[0] = m[4]; s_fwd0[1] = m[5]; }
+                                    if (s_state == 2) {
+                                        const float cr = s_fwd0[0] * m[5] - s_fwd0[1] * m[4];
+                                        const float dt = s_fwd0[0] * m[4] + s_fwd0[1] * m[5];
+                                        s_swing_max = std::max(s_swing_max, std::fabs(std::atan2(cr, dt)) * 57.2958f);
+                                        const float lat = std::fabs(m[0] * vv[0] + m[1] * vv[1] + m[2] * vv[2]) * 50.0f * 3.6f;
+                                        s_lat_max = std::max(s_lat_max, lat);
+                                    }
+                                }
+                                if (s_state == 2 && (fwd_kmh() < 0.5f || (game_ms() - s_gb) > 8000u || !s_in_vehicle_ctx)) {
                                     inp.queue_joy_button_up(0, 2);
+                                    inp.queue_joy_axis(0, 0, 0.0f);
+                                    if (!s_in_vehicle_ctx) std::cout << "  [Drive] rider fell off while braking\n";
                                     if (s_time_scale > 0.0f && s_tscale_a) *reinterpret_cast<float*>(s_tscale_a) = 1.0f;
                                     std::cout << "  [DriveResult] max_fps=" << lcs::core::g_config.max_fps
                                               << " time_scale=" << s_time_scale
+                                              << " brake_swing_deg=" << s_swing_max << " brake_lat_kmh=" << s_lat_max
                                               << " whd_swap_filter_skips="
                                               << lcs::game::LcsWorldHd::instance().get_stats().swap_filter_skips
                                               << " t0_60=" << s_t60 << " t0_100=" << s_t100 << " vmax=" << s_vmax

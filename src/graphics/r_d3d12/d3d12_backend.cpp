@@ -3186,6 +3186,15 @@ void set_d3d12_texture_param(uint32_t tex_id, uint32_t pname, int32_t param) {
     if (tex_id == 0) return;
     // Create entry if glTexParameteri is called before glTexImage2D so wrap modes persist across upload.
     auto& tex = g_d3d.textures[tex_id];
+    // LCS_DIAG_WRAP=1: each texture's wrap mode changes (match ids with LCS_DIAG_TEXNAMES' gl=)
+    static const bool s_diag_wrap = std::getenv("LCS_DIAG_WRAP") != nullptr;
+    if (s_diag_wrap && (pname == 0x2802 || pname == 0x2803)) {
+        const uint32_t prev = (pname == 0x2802) ? tex.wrap_s : tex.wrap_t;
+        if (prev != static_cast<uint32_t>(param)) {
+            std::cout << "[TexWrap] gl=" << tex_id << (pname == 0x2802 ? " S=" : " T=") << std::hex << param
+                      << std::dec << "\n";
+        }
+    }
     if (pname == 0x2802) { // GL_TEXTURE_WRAP_S
         tex.wrap_s = static_cast<uint32_t>(param);
     } else if (pname == 0x2803) { // GL_TEXTURE_WRAP_T

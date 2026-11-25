@@ -145,7 +145,7 @@ void on_upload_post(uint64_t lgl) {
     if (g_diag_names) {
         std::lock_guard<std::mutex> lock(g_seen_mtx);
         if (g_seen.insert(std::string(path)).second) {
-            std::cout << "[TexName] " << path << (on ? " stochastic" : "") << "\n";
+            std::cout << "[TexName] " << path << (on ? " stochastic" : "") << " gl=" << gl_id << "\n";
         }
     }
 }
