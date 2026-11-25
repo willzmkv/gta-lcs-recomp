@@ -1086,10 +1086,21 @@ void RenderBridge::gl_shader_source(uint32_t shader, int32_t count,
         }
     }
     std::lock_guard<std::mutex> lock(m_mutex);
+    for (const auto& [from, to] : m_shader_rewrites) {
+        for (size_t pos = combined.find(from); pos != std::string::npos; pos = combined.find(from, pos + to.size())) {
+            combined.replace(pos, from.size(), to);
+        }
+    }
     auto it = m_shaders.find(shader);
     if (it != m_shaders.end()) {
         it->second.source = std::move(combined);
     }
+}
+
+void RenderBridge::add_shader_source_rewrite(std::string from, std::string to) {
+    if (from.empty()) return;
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_shader_rewrites.emplace_back(std::move(from), std::move(to));
 }
 
 void RenderBridge::gl_compile_shader(uint32_t shader) {

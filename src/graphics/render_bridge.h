@@ -185,6 +185,8 @@ public:
     uint32_t gl_create_shader(uint32_t type);
     void gl_delete_shader(uint32_t shader);
     void gl_shader_source(uint32_t shader, int32_t count, const char* const* strings, const int32_t* lengths);
+    // Replaces `from` with `to` in every shader source the game uploads from now on.
+    void add_shader_source_rewrite(std::string from, std::string to);
     void gl_compile_shader(uint32_t shader);
     uint32_t gl_create_program();
     void gl_delete_program(uint32_t program);
@@ -398,6 +400,7 @@ private:
     std::array<std::vector<uint8_t>, 16> m_vert_staging;
 
     std::unordered_map<uint32_t, GLShaderObject> m_shaders;
+    std::vector<std::pair<std::string, std::string>> m_shader_rewrites;
     std::unordered_map<uint32_t, GLProgramObject> m_programs;
     std::unordered_map<uint32_t, GLBufferObject> m_buffers;
     std::unordered_map<uint32_t, GLTextureObject> m_textures;
