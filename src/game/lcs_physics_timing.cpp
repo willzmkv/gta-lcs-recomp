@@ -596,6 +596,81 @@ void install_physics_timing_hooks(const lcs::cpu::ElfImage& image_game, lcs::cpu
         }
     }
 
+    // Rain at high frame rates (LCS_RAIN_30HZ=0 disables):
+    // - CWeather::AddRain (called by CWeather::Update through GOT 0x806fd0) spawns its splash and
+    //   drop particles in a loop every frame: it now runs on the 30 Hz tick only, like CScrollBar.
+    // - CWeather::RenderRainStreaks starts a streak in an idle slot when (Random() & 0xf00) == 0, a
+    //   1/16 chance a frame (the streaks' motion is already on the clock): 4.8x the streaks at
+    //   144 fps. The Random call and its test (0x4b72a4..0x4b72b0) jump to a stub whose chance is
+    //   1/16 scaled by the frame's timestep over the PS2's 1/30 s.
+    if (const char* e = std::getenv("LCS_RAIN_30HZ"); !(e && e[0] == '0') && g_scrollbar_tick) {
+        const uint64_t load_bias = image_game.get_load_bias();
+        if (auto* page = alloc_stub_page()) {
+            const uint64_t page_va = reinterpret_cast<uint64_t>(page);
+            const uint64_t orig = patch_got(cpu, load_bias, 0x806fd0ULL, page_va + 0x10, image_game,
+                                            "_ZN8CWeather7AddRainEv");
+            if (orig) {
+                *reinterpret_cast<uint64_t*>(page) = orig;
+                *reinterpret_cast<uint64_t*>(page + 8) = reinterpret_cast<uint64_t>(g_scrollbar_tick);
+                static constexpr uint32_t kStub[] = {
+                    0x10FFFF90u, // adr  x16, page
+                    0xF9400611u, // ldr  x17, [x16, #8]   &tick flag
+                    0xB9400231u, // ldr  w17, [x17]
+                    0x34000071u, // cbz  w17, ret
+                    0xF9400210u, // ldr  x16, [x16]       original
+                    0xD61F0200u, // br   x16
+                    0xD65F03C0u, // ret
+                };
+                std::memcpy(page + 0x10, kStub, sizeof(kStub));
+                cpu.invalidate_cache(page_va, 0x40);
+                std::cout << "  - Applied 30 Hz CWeather::AddRain (rain particles).\n";
+            }
+        }
+        constexpr uint64_t kStreakSpawnRva = 0x4b72a4ULL, kStreakSpawnRet = 0x4b72b4ULL, kStreakSkipRet = 0x4b7250ULL;
+        // bl Random; tst w0, #0xf00; b.ne 0x4b7250; ldr d0, [x22, #0x30]
+        static constexpr uint32_t kStreakExpected[4] = {0x940c4823u, 0x72180c1fu, 0x54fffd21u, 0xfd401ac0u};
+        const auto* site = reinterpret_cast<const uint32_t*>(load_bias + kStreakSpawnRva);
+        const bool layout_ok = std::memcmp(site, kStreakExpected, sizeof(kStreakExpected)) == 0;
+        uint8_t* spage = layout_ok ? alloc_stub_page() : nullptr;
+        if (!layout_ok) {
+            std::cerr << "  [PhysicsTiming] RenderRainStreaks layout differs; streak spawn rate left per frame.\n";
+        } else if (spage) {
+            const uint64_t ts_ptr_va = load_bias + kGotTimeStepRva;
+            const uint64_t cb_va = lcs::cpu::HLEManager::instance().register_function(
+                "__rain_streak_spawn", [ts_ptr_va](const uint64_t*) -> uint64_t {
+                    // 0 = start a streak in this slot, 1 = skip (the game's 1/16 a frame at 30 fps)
+                    static uint32_t s_rng = 0x2545F491u;
+                    s_rng ^= s_rng << 13; s_rng ^= s_rng >> 17; s_rng ^= s_rng << 5;
+                    const float chance = std::min(1.0f, compute_frame_scale(ts_ptr_va) / 16.0f);
+                    return (static_cast<float>(s_rng & 0xffffffu) / 16777216.0f < chance) ? 0u : 1u;
+                });
+            const uint64_t spage_va = reinterpret_cast<uint64_t>(spage);
+            const uint32_t stub[] = {
+                ldr_x_rel(16, 0x00, 0x20), // 0x00: ldr x16, =__rain_streak_spawn
+                0xd63f0200u,               // 0x04: blr x16 (clobbers what the Random call did)
+                0xb5000080u,               // 0x08: cbnz x0, 0x18 (skip)
+                0xfd401ac0u,               // 0x0c: ldr d0, [x22, #0x30] (replaced instruction)
+                ldr_x_rel(16, 0x10, 0x28), // 0x10: ldr x16, =0x4b72b4
+                0xd61f0200u,               // 0x14: br x16
+                ldr_x_rel(16, 0x18, 0x30), // 0x18: ldr x16, =0x4b7250
+                0xd61f0200u,               // 0x1c: br x16
+            };
+            std::memcpy(spage, stub, sizeof(stub));
+            auto* lits = reinterpret_cast<uint64_t*>(spage + 0x20);
+            lits[0] = cb_va;
+            lits[1] = load_bias + kStreakSpawnRet;
+            lits[2] = load_bias + kStreakSkipRet;
+            cpu.invalidate_cache(spage_va, 0x40);
+            struct {
+                uint32_t ldr_x16;
+                uint32_t br_x16;
+                uint64_t target;
+            } detour{0x58000050u, 0xd61f0200u, spage_va};
+            patch_bytes(cpu, load_bias + kStreakSpawnRva, &detour, sizeof(detour));
+            std::cout << "  - Applied frame-rate independent rain streak spawning.\n";
+        }
+    }
+
     // CClouds::Update, tuned for 30 fps (timestep 1.667) and applied every frame:
     //   CloudRotation      += sin(camera heading - 0.85) * 0.001 * Wind           (clouds orbit)
     //   IndividualRotation += 60 * (Wind * timestep * 0.5 + 0.3)                  (sprites spin)
