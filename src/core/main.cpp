@@ -840,10 +840,15 @@ static void place_hud_timers_below_hud(uint64_t touchscreen) {
     if (!(aspect > 0.5f && aspect < 8.0f) || !(sx > 0.05f && sx < 4.0f) || !(sy > 0.05f && sy < 4.0f)) return;
     const auto* hud = reinterpret_cast<const float*>(hud_btn + 8ULL);  // x, y, w, h
     auto* timer = reinterpret_cast<float*>(timer_btn + 8ULL);
+    // Touchscreen::GetTimerScaleX / Y are the element's size over 270 x 75 and scale the timer font,
+    // its rows (15 units apart) and the bars: 1.45x of the mobile size, readable as on PS2.
+    constexpr float kTimerScale = 1.45f;
+    timer[2] = 270.0f * kTimerScale;
+    timer[3] = 75.0f * kTimerScale;
     // The block's drawn content (weapon box, money, stars) ends 7 virtual units inside its rect,
     // and the wanted stars end 19 units above its bottom (measured at 16:9 and 21:9).
     timer[0] = hud[0] + (hud[2] - timer[2]) * 1.4286f / aspect - 7.0f / sx;
-    timer[1] = hud[1] + hud[3] + (-19.0f - 17.0f) / sy;
+    timer[1] = hud[1] + hud[3] + (-19.0f - 17.0f * kTimerScale) / sy;
 }
 
 static void update_pc_ultrawide_menu_scales(UltrawideScaleState* state,

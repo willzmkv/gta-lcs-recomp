@@ -81,8 +81,15 @@ struct HudText {
     float shadow = 0.0f;  // drop shadow offset (virtual px)
     ImU32 shadow_color = 0;
     std::string raw_tagged;
+    uint64_t ra = 0;      // CFont::PrintString return address (classify_hud_ra)
 };
 std::vector<HudText> g_hud_queue;
+
+// COnscreenTimer labels (clock, counter, bar counter): right-aligned by the game at the value's
+// left edge measured in its bitmap font, so with Oswald they sit at ragged x. Drawn in one column.
+bool is_timer_label_ra(uint64_t ra_rva) {
+    return ra_rva == 0x480a08ULL || ra_rva == 0x480b44ULL || ra_rva == 0x4806d8ULL;
+}
 
 // CFont::PrintString return addresses of those texts, found with the rig
 // (LCS_DIAG_HUDTIMER: COnscreenTimer::AddClock / AddCounter and CMessages::AddBigMessage).
@@ -550,6 +557,7 @@ uint64_t handle_print_string(const uint64_t* args) {
         ht.alpha = static_cast<uint8_t>(std::clamp(det[3] / 255.0f * a_fade, 0.0f, 1.0f) * 255.0f + 0.5f);
         ht.shadow = shadow;
         ht.shadow_color = IM_COL32(det[0x44], det[0x45], det[0x46], det[0x47]);
+        ht.ra = ra_rva;
         std::lock_guard<std::mutex> lk(g_sub_mutex);
         if (g_hud_queue.size() < 24) g_hud_queue.push_back(std::move(ht));
         return 1;  // Suppress the native CFont bitmap draw
@@ -846,6 +854,10 @@ void draw_overlay(ImDrawList* dl, float display_w, float display_h) {
 
     // CHud texts (timers, counters, mission title, side-mission messages) where the game puts them
     const float vx = display_w / 640.0f, vy = display_h / 448.0f;
+    float timer_label_col = FLT_MAX;  // right edge of the timer labels' column (virtual x)
+    for (const auto& h : hud_items) {
+        if (h.alpha != 0 && h.align == 2 && is_timer_label_ra(h.ra)) timer_label_col = std::min(timer_label_col, h.x);
+    }
     for (const auto& h : hud_items) {
         if (h.alpha == 0) continue;
         // Oswald (Pricedown for style 2) at the bitmap font's glyph height; style 0, the title
@@ -865,7 +877,8 @@ void draw_overlay(ImDrawList* dl, float display_w, float display_h) {
         for (const auto& ln : lines) {
             float lw = 0.0f;
             for (const auto& r : ln) lw += r.width;
-            float cx = h.x * vx - (h.align == 2 ? lw : h.align == 1 ? lw * 0.5f : 0.0f);
+            const float hx = (h.align == 2 && is_timer_label_ra(h.ra) && timer_label_col < FLT_MAX) ? timer_label_col : h.x;
+            float cx = hx * vx - (h.align == 2 ? lw : h.align == 1 ? lw * 0.5f : 0.0f);
             for (const auto& r : ln) {
                 if (r.kind == ColorSeg::Kind::Token) {
                     draw_inline_token(dl, hf, font_sz, ImVec2(cx, cy), r.width, r.text, r.plat, h.alpha);
