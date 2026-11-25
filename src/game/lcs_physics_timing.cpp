@@ -363,35 +363,42 @@ void install_physics_timing_hooks(const lcs::cpu::ElfImage& image_game, lcs::cpu
         if (std::memcmp(actual, kExpected, sizeof(kExpected)) == 0) {
             const uint64_t stub_va = base_addr + cursor;
             auto* code = reinterpret_cast<uint32_t*>(base + cursor);
+            // Only a driven car gets the clamp. Without a driver (parked or abandoned) the wheels keep
+            // the game's unclamped locked-wheel impulse: the clamp let parked cars slide when a ped ran
+            // into them (cruise rig, Kuruma pushed 3.6 m at 30 fps vs 0.04 m with the game's impulse).
             // Re-checked branch offsets explicitly:
-            const uint32_t car_words[24] = {
+            const uint32_t car_words[28] = {
                 0x1e204160u, // 0x00: fmov s0, s11
                 0x52800068u, // 0x04: mov w8, #3
                 0xb9000388u, // 0x08: str w8, [x28]
-                ldr_x_rel(9, 0x0c, 0x60), // 0x0c: ldr x9, =phys_state_va
-                0x394b3688u, // 0x10: ldrb w8, [x20, #0x2cd]
-                0x362800a8u, // 0x14: tbz w8, #5, +0x14 (0x28 not handbrake)
-                0x36000097u, // 0x18: tbz w23, #0, +0x10 (0x28 front wheel)
-                0xbd401123u, // 0x1c: ldr s3, [x9, #0x10] (handbrake_lim_car = 1.28f)
-                0x14000009u, // 0x20: b +0x24 (0x44)
-                0xd503201fu, // 0x24: nop
-                0xbd42c282u, // 0x28: ldr s2, [x20, #0x2c0] (m_fSteerAngle)
-                0x1e20c042u, // 0x2c: fabs s2, s2
-                0xbd401523u, // 0x30: ldr s3, [x9, #0x14] (steer_thresh = 0.005f)
-                0x1e232040u, // 0x34: fcmp s2, s3
-                0xbd400d22u, // 0x38: ldr s2, [x9, #0x0c] (straight = 1.00f)
-                0xbd400923u, // 0x3c: ldr s3, [x9, #0x08] (steer = 0.80f)
-                0x1e22cc63u, // 0x40: fcsel s3, s3, s2, gt
-                0x1e290863u, // 0x44: fmul s3, s3, s9 (cap = factor * s9)
-                0x1e235902u, // 0x48: fmin s2, s8, s3 (lim = min(s8, cap))
-                0x1e214043u, // 0x4c: fneg s3, s2
-                0x1e225830u, // 0x50: fmin s16, s1, s2
-                0x1e234a10u, // 0x54: fmax s16, s16, s3
-                ldr_x_rel(16, 0x58, 0x68),
-                0xd61f0200u, // 0x5c: br x16 -> kWheelLockRetRva
+                0xf9412688u, // 0x0c: ldr x8, [x20, #0x248] (m_pDriver)
+                0xb5000068u, // 0x10: cbnz x8, +0x0c (0x1c)
+                0x1e204030u, // 0x14: fmov s16, s1 (the game's impulse)
+                0x14000014u, // 0x18: b +0x50 (0x68)
+                ldr_x_rel(9, 0x1c, 0x70), // 0x1c: ldr x9, =phys_state_va
+                0x394b3688u, // 0x20: ldrb w8, [x20, #0x2cd]
+                0x362800a8u, // 0x24: tbz w8, #5, +0x14 (0x38 not handbrake)
+                0x36000097u, // 0x28: tbz w23, #0, +0x10 (0x38 front wheel)
+                0xbd401123u, // 0x2c: ldr s3, [x9, #0x10] (handbrake_lim_car = 1.28f)
+                0x14000009u, // 0x30: b +0x24 (0x54)
+                0xd503201fu, // 0x34: nop
+                0xbd42c282u, // 0x38: ldr s2, [x20, #0x2c0] (m_fSteerAngle)
+                0x1e20c042u, // 0x3c: fabs s2, s2
+                0xbd401523u, // 0x40: ldr s3, [x9, #0x14] (steer_thresh = 0.005f)
+                0x1e232040u, // 0x44: fcmp s2, s3
+                0xbd400d22u, // 0x48: ldr s2, [x9, #0x0c] (straight = 1.00f)
+                0xbd400923u, // 0x4c: ldr s3, [x9, #0x08] (steer = 0.80f)
+                0x1e22cc63u, // 0x50: fcsel s3, s3, s2, gt
+                0x1e290863u, // 0x54: fmul s3, s3, s9 (cap = factor * s9)
+                0x1e235902u, // 0x58: fmin s2, s8, s3 (lim = min(s8, cap))
+                0x1e214043u, // 0x5c: fneg s3, s2
+                0x1e225830u, // 0x60: fmin s16, s1, s2
+                0x1e234a10u, // 0x64: fmax s16, s16, s3
+                ldr_x_rel(16, 0x68, 0x78),
+                0xd61f0200u, // 0x6c: br x16 -> kWheelLockRetRva
             };
             std::memcpy(code, car_words, sizeof(car_words));
-            auto* lits = reinterpret_cast<uint64_t*>(code + 24);
+            auto* lits = reinterpret_cast<uint64_t*>(code + 28);
             lits[0] = phys_state_va;
             lits[1] = load_bias + kWheelLockRetRva;
             cursor += sizeof(car_words) + 16;
@@ -499,10 +506,13 @@ void install_physics_timing_hooks(const lcs::cpu::ElfImage& image_game, lcs::cpu
     }
 
     // Peds pushing cars: CPhysical::ApplyCollision gives a ped (A) a mass factor (s9: 10, or about
-    // 1 for the player against a vehicle) and every frame of contact moves the vehicle by an
-    // impulse of that size - 4x as many pushes per second at 120 fps, so Toni could shove cars
-    // while running into them. Where A's factor is final (+0x34e604), a vehicle B scales it by
-    // min(1, timestep * 0.6): the same at 30 fps, the 30 fps impulse per second above it.
+    // 1 for the player against an abandoned vehicle) and every frame of contact nudges the vehicle,
+    // 4x as often per second at 120 fps: a parked car's locked wheels hold at 30 fps but slide
+    // above it. Measured with LCS_DIAG_PUSH (sprinting into a parked Kuruma): 0.04 m at 30 fps,
+    // 7.7 m at ~115 fps. A smaller factor pushes harder (a version that multiplied it by
+    // min(1, timestep * 0.6) pushed 3.6 m even at 30 fps), so where A's factor is final
+    // (+0x34e604) a vehicle B divides it by max(0.125, min(1, timestep * 0.6)): unchanged at
+    // 30 fps, the ped weighs more against the car's per-frame response above it.
     // LCS_PED_PUSH_FIX=0 leaves it alone.
     if (const char* e = std::getenv("LCS_PED_PUSH_FIX"); !(e && e[0] == '0')) {
         const uint64_t lb = image_game.get_load_bias();
@@ -515,36 +525,40 @@ void install_physics_timing_hooks(const lcs::cpu::ElfImage& image_game, lcs::cpu
         uint8_t* page = (layout_ok && ts_va) ? alloc_stub_page() : nullptr;
         if (page) {
             static constexpr uint32_t kPushStub[] = {
-                0xadbf07e0u, // stp   q0, q1, [sp, #-32]!
-                0xf9402e68u, // ldr   x8, [x19, #0x58]     B's flags
-                0x927f0908u, // and   x8, x8, #0xe
-                0xf100111fu, // cmp   x8, #4               vehicle
-                0x54000101u, // b.ne  restore
-                0x58000230u, // ldr   x16, ts_ptr
-                0xbd400200u, // ldr   s0, [x16]            CTimer::ms_fTimeStep
-                0x1c0002a1u, // ldr   s1, k                0.6
-                0x1e210800u, // fmul  s0, s0, s1
-                0x1e2e1001u, // fmov  s1, #1.0
-                0x1e215800u, // fmin  s0, s0, s1
-                0x1e200929u, // fmul  s9, s9, s0           A's mass factor
-                0xacc107e0u, // restore: ldp q0, q1, [sp], #32
-                0xf9402e88u, // ldr   x8, [x20, #0x58]     (the replaced instructions)
-                0x927f0908u, // and   x8, x8, #0xe
-                0xf100191fu, // cmp   x8, #6
-                0x54000061u, // b.ne  not_ped
-                0x580000f0u, // ldr   x16, cont            +0x34e614
-                0xd61f0200u, // br    x16
-                0x580000f0u, // not_ped: ldr x16, not_ped_va   +0x34e648
-                0xd61f0200u, // br    x16
-                0xd503201fu, // nop
+                0xadbf07e0u, // 0x00: stp   q0, q1, [sp, #-32]!
+                0xf9402e68u, // 0x04: ldr   x8, [x19, #0x58]     B's flags
+                0x927f0908u, // 0x08: and   x8, x8, #0xe
+                0xf100111fu, // 0x0c: cmp   x8, #4               vehicle
+                0x54000161u, // 0x10: b.ne  restore (0x3c)
+                0x580002b0u, // 0x14: ldr   x16, ts_ptr (0x68)
+                0xbd400200u, // 0x18: ldr   s0, [x16]            CTimer::ms_fTimeStep
+                0x1c000321u, // 0x1c: ldr   s1, k (0x80)         0.6
+                0x1e210800u, // 0x20: fmul  s0, s0, s1
+                0x1e2e1001u, // 0x24: fmov  s1, #1.0
+                0x1e215800u, // 0x28: fmin  s0, s0, s1
+                0x1e281001u, // 0x2c: fmov  s1, #0.125
+                0x1e214800u, // 0x30: fmax  s0, s0, s1
+                0x1e201929u, // 0x34: fdiv  s9, s9, s0           A's mass factor
+                0xd503201fu, // 0x38: nop
+                0xacc107e0u, // 0x3c: restore: ldp q0, q1, [sp], #32
+                0xf9402e88u, // 0x40: ldr   x8, [x20, #0x58]     (the replaced instructions)
+                0x927f0908u, // 0x44: and   x8, x8, #0xe
+                0xf100191fu, // 0x48: cmp   x8, #6
+                0x54000061u, // 0x4c: b.ne  not_ped (0x58)
+                0x58000110u, // 0x50: ldr   x16, cont (0x70)     +0x34e614
+                0xd61f0200u, // 0x54: br    x16
+                0x58000110u, // 0x58: not_ped: ldr x16, not_ped_va (0x78)   +0x34e648
+                0xd61f0200u, // 0x5c: br    x16
+                0xd503201fu, // 0x60: nop
+                0xd503201fu, // 0x64: nop
             };
             const uint64_t page_va = reinterpret_cast<uint64_t>(page);
             const uint64_t lits[3] = {ts_va, lb + 0x34e614ULL, lb + 0x34e648ULL};
             const float k = 0.6f;
             std::memcpy(page, kPushStub, sizeof(kPushStub));
-            std::memcpy(page + 0x58, lits, sizeof(lits));
-            std::memcpy(page + 0x70, &k, sizeof(k));
-            cpu.invalidate_cache(page_va, 0x80);
+            std::memcpy(page + 0x68, lits, sizeof(lits));
+            std::memcpy(page + 0x80, &k, sizeof(k));
+            cpu.invalidate_cache(page_va, 0x90);
             const uint32_t jump[4] = {0x58000050u, 0xd61f0200u,  // ldr x16, #8 ; br x16
                                       static_cast<uint32_t>(page_va), static_cast<uint32_t>(page_va >> 32)};
             patch_bytes(cpu, lb + 0x34e604ULL, jump, sizeof(jump));
