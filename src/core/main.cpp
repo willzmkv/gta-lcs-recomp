@@ -2952,6 +2952,32 @@ int main(int argc, char* argv[]) {
                                 tr.set_time_of_day(12);
                                 tr.set_weather(0);
                                 tr.teleport_to(sv[0], sv[1], sv[2], "shot");
+                                // LCS_DIAG_FONT=0|1: HUD / subtitle font for this run only (never saved)
+                                if (const char* e = std::getenv("LCS_DIAG_FONT"); e && *e) {
+                                    lcs::settings::get().subtitle_font = std::atoi(e);
+                                }
+                                // LCS_DIAG_WANTED=n: wanted stars on screen (HUD layout checks)
+                                if (const char* e = std::getenv("LCS_DIAG_WANTED"); e && *e) {
+                                    tr.set_wanted_level(std::atoi(e));
+                                }
+                                // The HUD elements of the mobile layout (Touchscreen buttons 24-26 and 48,
+                                // the timer): normalized rects and the screen / virtual scales.
+                                if (std::getenv("LCS_DIAG_HUDTIMER")) {
+                                    const uint64_t ts_var = image_game.find_symbol("GTouchscreen");  // Touchscreen*
+                                    if (const uint64_t ts = ts_var ? *reinterpret_cast<const uint64_t*>(ts_var) : 0) {
+                                        const auto* f = reinterpret_cast<const float*>(ts + 0x4b0ULL);
+                                        std::cout << "  [TouchHud] scales=" << f[0] << "," << f[1] << "," << f[2] << ","
+                                                  << f[3] << "," << f[4] << "," << f[5] << "\n";
+                                        for (int bi = 0; bi < 0x36; ++bi) {
+                                            const uint64_t b = *reinterpret_cast<const uint64_t*>(ts + 0x20ULL + bi * 8ULL);
+                                            if (!b) continue;
+                                            const auto* r = reinterpret_cast<const float*>(b + 8ULL);
+                                            std::cout << "  [TouchBtn] " << bi << " x=" << r[0] << " y=" << r[1]
+                                                      << " w=" << r[2] << " h=" << r[3] << "\n";
+                                        }
+                                        std::cout << std::flush;
+                                    }
+                                }
                                 {
                                     int rad = lcs::settings::get().world_hd_radius;
                                     if (const char* e = std::getenv("LCS_DIAG_SHOT_RADIUS")) rad = std::atoi(e);
