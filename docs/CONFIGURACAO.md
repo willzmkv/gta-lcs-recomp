@@ -35,7 +35,10 @@ ser sobrescritos.
 | `ps2.pipeline` | 0..1 | Liga o pipeline de efeitos do PS2 |
 | `ps2.timecycle` | 0..2 | 0 = iPad/Recomp, 1 = PS2 original, 2 = híbrido |
 | `ps2.radiosity`, `ps2.color_filter`, `ps2.trails`, `ps2.speed_blur` | 0..1 | Efeitos individuais (`ps2.speed_blur` só funciona desde 2026-11-25: lia a velocidade do veículo no campo errado) |
-| `camera.speed_fx` | 0..1 | Câmera de alta velocidade (padrão 1): FOV até +8° a 200 km/h e tremor de tela estilo SpeedFX do SA (de 100 km/h, máx. a 180; no passe do pipeline PS2) |
+| `camera.speed_fx` | 0..1 | Câmera de alta velocidade (padrão 1): FOV até +8,8° a 200 km/h e tremor estilo SpeedFX do SA só nas listras do blur lateral (de 100 km/h, máx. 1/636 da altura a 180; no passe do pipeline PS2) |
+
+As teclas de teclado e mouse são editadas em Configurações → Controles (seções "Teclado & mouse")
+e gravadas no perfil de controles `gtalcs/controls.ini` a cada troca.
 | `ps2.*_intensity` | 0..200 | Intensidade (%) |
 
 ## Mundo (HD World e distâncias — ver [HD_WORLD.md](HD_WORLD.md))

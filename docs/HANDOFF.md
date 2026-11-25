@@ -62,6 +62,33 @@ Tudo abaixo está commitado localmente em `main` (de `5ab5e72` a `b83307e`, sem 
 de retorno do usuário; a segunda pediu controles padrão GTA, sensação de velocidade, timers do HUD
 em 21:9 e o save pelo CD.
 
+**Rodada 3 (fim da tarde):**
+
+- **Save pelo CD** dizia "missão ativa" fora de missão: o script do CD mantém o flag de missão
+  levantado com o menu aberto; aberto pelo CD, o menu não checa mais esse flag.
+- **Controles**: V/Select voltaram a trocar a câmera (o gancho 1b de `lcs_free_aim.cpp` faz
+  `CycleCameraMode*JustDown` responder só ao Select — mover para o D-pad ↑ quebrou). Controle
+  moderno no veículo estilo VCS: D-pad ←/→ olham para os lados (os dois = trás), L1 troca a rádio.
+  Sub-missões (táxi, vigilante, bombeiro, ambulância) começam na buzina (H / L3), que também aperta
+  L1 (`CPad::GetOddJobTrigger`). **Teclas editáveis** em Configurações → Controles.
+- **Timers do HUD** 1,45× maiores (o elemento 48 escala fonte, linhas e barras) e rótulos numa
+  coluna (Oswald).
+- **Estrada com tracejados amarelos espalhados** (St Mark's 1197,-151): `tar_mix128hv`/`tar_mix256hv`
+  têm faixas e rachaduras; saíram da lista branca do estocástico.
+- **SpeedFX/blur**: o blur lateral PS2 ficou fraco depois da correção do campo de velocidade (antes
+  o campo errado o deixava sempre no máximo). Agora 50→160 km/h, passo 3,74%, 6 amostras; o tremor
+  age só nas listras do blur (centro parado) e o conjunto ficou ~10% mais forte (pedido).
+- **Chuva acelerada**: `AddRain` no tique de 30 Hz e chance de rastro escalada pelo timestep.
+- **Moto deslizando ao frear** (pedido aberto): `LCS_DIAG_DRIVE_BIKE` mediu frenagem reta estável
+  em FPS alto (giro 0,7–2° contra 2–6° a 30 FPS); sem as correções de física ela gira 100°.
+  Freando em curva gira ~3× mais em FPS alto (29° contra 11°), e a moto freia mais forte (para em
+  1,1 s contra 1,7 s — a 30 FPS a roda traseira levanta, como o VCS documentou). Escalar os dois
+  torques de direção (0x4dd558/0x4dd668) não mudou nada (revertido). Falta achar o termo.
+- **Rodas**: o jogo pede REPEAT em todas as texturas de roda (`tyres`, `wheel_*`, ETC1), o decoder
+  ETC1 está correto e a captura 4K lateral não mostrou costura clara — pedir print de perto.
+- **SA**: o `gta-sa.exe` (Steam 3.0) não tem símbolos; a tabela do SpeedFX não foi extraída. O efeito
+  segue o comportamento do SA (pós-processo, não câmera).
+
 **Rodada 2 (tarde):**
 
 - **Controles** (problema 20): controle físico passa por `InputSystem::remap_physical_pad` (SDL3 e
@@ -233,7 +260,10 @@ código foi feita depois do `audit4`.** A sessão parou sem resposta final ao us
 | 22 | Sem efeito de alta velocidade (SA/VCS) | **Feito 2026-11-25, refeito após retorno** | Blur PS2 lia o campo errado; o LCS não tem FOV/tremor por velocidade | `camera.speed_fx`; usuário avaliar o tremor em espaço de tela |
 | 23 | Timers/contadores (Oswald) mal posicionados em 21:9 | **Corrigido 2026-11-25** | Posição do layout mobile (botão 48 ao lado do 25) | `LCS_HUD_TIMERS=0` volta ao mobile |
 | 24 | Mundo some dirigindo rápido na chuva (só entidades dinâmicas) | **Aberto, não reproduzido** | — | Pedir Ctrl+F3 do local; testar com `camera.speed_fx=0` e HD World 0 |
-| 25 | Costura nas rodas dos carros (alguns pixels onde a textura repete) | **Aberto** (legado) | PVRTC já decodifica com wrap; modos de wrap do GL são respeitados | Capturar roda de perto e comparar com o decode/mips |
+| 25 | Costura nas rodas dos carros (alguns pixels onde a textura repete) | **Aberto** (legado) | Texturas ETC1 com REPEAT pedido pelo jogo; decoder ETC1 ok | Pedir print de perto ao usuário (`LCS_DIAG_DRIVE_SIDESHOT` + 4K para comparar) |
+| 27 | Moto desliza/gira ao frear em FPS alto | **Aberto** | Frenagem reta ok; em curva gira ~3× mais | `LCS_DIAG_DRIVE_BIKE` + `_STEER`; próximos candidatos: termos de `CVehicle::ProcessBikeWheel` e as forças sem timestep em 0x4db888 / 0x4dec9c / 0x4ded34 / 0x4deeb8 |
+| 28 | Gotas de chuva na tela não aparecem | **Aberto** | — | `CWeather::AddRain` / partículas 2D; investigar se o render as recebe |
+| 29 | Estrada com tracejados amarelos espalhados | **Corrigido 2026-11-25** | `tar_mix*` no estocástico | — |
 | 26 | "Brilho estranho" nas docas (825.96,-1105.81) | **Analisado** | Tom laranja/brilho vem do pipeline PS2 (cor + radiosidade da manhã) | Usuário comparar com o pipeline PS2 desligado |
 | 9 | Fonte antiga nos timers/contadores do HUD (Timer / Level / Sale) e títulos de missão | **Corrigido 2026-11-24** (Oswald; Pricedown HD só nas mensagens grandes — dinheiro e relógio ficam na fonte original, a pedido do usuário) | Saem por `CHud::DrawAfterFade` (RAs 0x484aac/bc4/c3c/e7c/f54/4851ac), estilo de fonte 1 como o resto | Com o F3 aberto, `lcs_hudtext.log` registra o RA de cada texto |
 

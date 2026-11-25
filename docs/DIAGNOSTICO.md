@@ -34,6 +34,14 @@ Todas são lidas por `lcs.exe` (`src/core/main.cpp`, salvo indicação).
 | `LCS_DIAG_INTERIOR=1` | Com `CRUISE`: fica onde o save deixou o jogador (ex.: safehouse de St Mark's com o slot 0 do usuário), gira a câmera (`LCS_DIAG_INTERIOR_HEADING`, padrão 159,5) e captura `scratch/interior.bmp`; `LCS_DIAG_INTERIOR_RADIUS` = raio do HD World |
 | `LCS_DIAG_PADMAP=1` | Com `CRUISE`: num Kuruma, passa máscaras de botões físicos por `InputSystem::remap_physical_pad` (como os drivers SDL3/XInput) e loga os campos do `CPad` de cada fase (`[PadMap]`) e quanto o carro andou (`[PadMapMove]`) |
 | `LCS_DIAG_DRIVE=1` | Com `CRUISE`: Kuruma em Portland Blvd (norte), sem tráfego novo, acelera até `LCS_DIAG_DRIVE_BRAKE_AT` km/h (padrão 100; ou 230 m / 9 s) e freia até parar. Loga velocidade, FOV e modo da câmera no relógio do jogo (`[Drive]`, `[DriveResult]`) e captura `scratch/drive_fast.bmp` a 125 km/h. `_FPS=n` limita o FPS; `_TIMESCALE=0.25` faz o jogo dar passos de ~1/240 s (física de 240+ FPS que a janela oculta não alcança); `_MODEL=nome:id`; `_HOUR`, `_WEATHER` |
+| `LCS_DIAG_DRIVE_BIKE=1` | Com `DRIVE` + `_MODEL=pcj600:205`: usa `CBike::Teleport`. O `[DriveResult]` traz `brake_swing_deg` (giro máximo de direção durante a frenagem) e `brake_lat_kmh` (maior velocidade lateral); termina se o piloto cair |
+| `LCS_DIAG_DRIVE_STEER=x` | Com `DRIVE`: analógico esquerdo X segurado durante a frenagem (frear em curva) |
+| `LCS_DIAG_DRIVE_SIDESHOT=beta` | Com `DRIVE`: fixa o Beta da câmera do carro antes de acelerar e captura `scratch/drive_side.bmp` (rodas de perto; use `--width 3840 --height 1620`) |
+| `LCS_DIAG_SHOT_SPAWN=nome:id` | Com `SHOTS`: cria um veículo na frente do jogador após o teletransporte |
+| `LCS_DIAG_WRAP=1` | Loga cada mudança de modo de wrap de textura (`[TexWrap] gl= S= T=`); com `LCS_DIAG_TEXNAMES` o `[TexName]` traz o `gl=` para cruzar |
+| `LCS_DIAG_HUDTIMER_KEY=gxt` | Com `HUDTIMER`: chave GXT do rótulo do relógio do rig (TIMER é uma frase longa; `LEVEL` = "Nível") |
+| `LCS_DIAG_CFG_TAB=n`, `LCS_DIAG_CFG_DOWN=r` | Com `VERIFY_HD`: abre Configurações na sub-aba n, linha r, captura `scratch/verify_cfg_tab.bmp` e sai |
+| `LCS_RAIN_30HZ=0` | Chuva por quadro como antes (padrão: `CWeather::AddRain` no tique de 30 Hz e chance de rastro escalada pelo timestep) |
 | `LCS_WHD_SWAP_FILTER=0` | Desliga o filtro de trocas de prédio do HD World (o exterior 936/2485 volta a cobrir a janela da safehouse) |
 | `LCS_WHD_SWAP_LOG=1` | Loga cada reconstrução em que o filtro de trocas tira ids (`[WhdSwap] file= native= missing=`) |
 | `LCS_SAVE_MENU=0` | O CD de save volta a abrir a tela antiga do frontend (padrão: menu global em SALVAR) |
