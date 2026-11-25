@@ -831,6 +831,33 @@ static void update_pc_ultrawide_menu_scales(UltrawideScaleState* state,
     }
 }
 
+// The save pickup's script raises FrontEndMenuManager+0x17 (ACTIVATE_SAVE_MENU) and
+// CMenuManager::SwitchMenuOnAndOff answers with the mobile frontend's old save page. Open the
+// global menu's SALVAR screen instead. The request stays raised while it is open - the pickup
+// script waits for HAS_SAVE_GAME_FINISHED - and SwitchMenuOnAndOff is skipped until it closes.
+// LCS_SAVE_MENU=0 keeps the game's page.
+static void setup_save_zone_menu_hook(const lcs::cpu::ElfImage& image_game) {
+    if (const char* e = std::getenv("LCS_SAVE_MENU"); e && e[0] == '0') return;
+    static const uint64_t s_femm = image_game.find_symbol("FrontEndMenuManager");
+    static uint64_t s_orig = 0;
+    if (!s_femm) return;
+    const uint64_t tramp = lcs::cpu::HLEManager::instance().register_function(
+        "__pc_save_zone_menu",
+        [](const uint64_t* args) -> uint64_t {
+            if (ui::saveZoneMenuOpen()) return 0;
+            const bool requested = *reinterpret_cast<const uint8_t*>(s_femm + 0x17ULL) != 0;
+            const bool frontend_active = *reinterpret_cast<const uint8_t*>(s_femm + 0x14ULL) != 0;
+            if (requested && !frontend_active && lcs::game::LCSTrainer::instance().is_in_gameplay()) {
+                ui::openSaveZoneMenu([] { *reinterpret_cast<uint8_t*>(s_femm + 0x17ULL) = 0; });
+                lcs::graphics::set_menu_active(true);
+                return 0;
+            }
+            if (auto* cur = lcs::cpu::DynarmicCore::current(); cur && s_orig) cur->call_nested(s_orig, {args[0]});
+            return 0;
+        });
+    s_orig = patch_got_slot_entry(image_game, 0x807f90ULL, tramp, "_ZN12CMenuManager18SwitchMenuOnAndOffEv");
+}
+
 static UltrawideScaleState* setup_pc_ultrawide_menu_hooks(const lcs::cpu::ElfImage& image_game,
                                                           lcs::cpu::DynarmicCore& cpu,
                                                           uint32_t guest_width,
@@ -1933,6 +1960,7 @@ int main(int argc, char* argv[]) {
     lcs::graphics::RenderBridge::instance().set_guest_dimensions(guest_width, guest_height);
     UltrawideScaleState* uw_scale_state =
         setup_pc_ultrawide_menu_hooks(image_game, cpu, guest_width, guest_height);
+    setup_save_zone_menu_hook(image_game);
     volatile uint32_t* audio_sfx_allow = setup_pc_audio_timing_hooks(image_game, cpu);
     lcs::game::install_physics_timing_hooks(image_game, cpu);
     lcs::game::install_shadow_quality(image_game, cpu);
@@ -2309,6 +2337,12 @@ int main(int argc, char* argv[]) {
                     bool in_cutscene = s_cut_running ? (*reinterpret_cast<const uint8_t*>(s_cut_running) != 0) : false;
                     s_in_cutscene_ctx = in_cutscene;
                     uint32_t gstate = s_game_state ? *reinterpret_cast<const uint32_t*>(s_game_state) : 0;
+                    // The ImGui main menu replaces the mobile start screen, so the game never sets
+                    // shownLegalScreen. With it clear, the in-game frontend (the save pickup's save
+                    // menu) shows the legal text over the map and ignores D-pad navigation
+                    // (CMenuManager::ProcessButtonPresses 0x530664), leaving the player stuck.
+                    static uint64_t s_legal_addr = image_game.find_symbol("shownLegalScreen");
+                    if (gstate == 9 && s_legal_addr) *reinterpret_cast<uint8_t*>(s_legal_addr) = 1;
                     s_in_vehicle_ctx = (gstate == 9 && s_find_veh && !in_cutscene && !menu_active && !in_main_menu)
                         ? (cpu.call(s_find_veh) != 0)
                         : false;

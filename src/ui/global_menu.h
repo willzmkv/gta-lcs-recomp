@@ -20,6 +20,11 @@ namespace ui
     void closeGlobalMenu();
     void toggleGlobalMenu(GlobalTab tab = GlobalTab::Jogo);
     bool globalMenuOpen();
+    // The save pickup's menu: the global menu opened on SALVAR, where going back closes it. While it
+    // is open the game's own save request stays raised (the pickup script waits for it); on close
+    // `on_close` runs once (it clears that request).
+    void openSaveZoneMenu(void (*on_close)());
+    bool saveZoneMenuOpen();
     bool globalMenuBlocksInput();
     GlobalTab globalMenuActiveTab();
 

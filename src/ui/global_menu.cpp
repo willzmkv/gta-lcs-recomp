@@ -15,6 +15,7 @@
 #include "vfs/logical_fs.h"
 
 #include <algorithm>
+#include <utility>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -34,6 +35,8 @@ namespace ui
         // Selection indices per screen
         int g_hubSel = 0;
         int g_jogoSubView = 0;      // 0=Hub, 1=Salvar Jogo, 2=Carregar Jogo, 3=Confirmar Novo Jogo
+        bool g_saveZone = false;    // opened by the save pickup: SALVAR only, back closes the menu
+        void (*g_saveZoneOnClose)() = nullptr;
         int g_jogoSlotSel = 0;      // 0..8 (Slots 1..8 + Slot 9 AutoSave)
         int g_jogoConfirmSlot = -1; // >=0 when confirming overwrite or load of a slot
         int g_jogoConfirmBtn = 0;   // 0=Confirmar, 1=Cancelar
@@ -1066,7 +1069,10 @@ namespace ui
                                 trainer.push_notice(ui::loc::tx("Este slot está vazio ou corrompido."), 1);
                             }
                         },
-                        [&]() { g_jogoSubView = 0; });
+                        [&]() {
+                            if (g_saveZone) closeGlobalMenu();
+                            else g_jogoSubView = 0;
+                        });
                 }
                 return;
             }
@@ -3514,6 +3520,11 @@ namespace ui
         g_justClosedToMain = true;
         g_jogoSubView = 0;
         g_jogoConfirmSlot = -1;
+        if (g_saveZone)
+        {
+            g_saveZone = false;
+            if (auto cb = std::exchange(g_saveZoneOnClose, nullptr)) cb();
+        }
         if (wasOpen)
             playMenuSfx(lcs::game::MenuSfx::Back);
         if (lcs::game::LCSTrainer::instance().is_in_gameplay())
@@ -3521,6 +3532,20 @@ namespace ui
         else
             g_mmAnimTime = std::max(g_mmAnimTime, 0.35f);
     }
+
+    void openSaveZoneMenu(void (*on_close)())
+    {
+        openGlobalMenu(GlobalTab::Jogo);
+        lcs::game::LCSTrainer::instance().request_refresh_save_slots();
+        g_jogoSubView = 1;
+        g_jogoSlotSel = 0;
+        g_jogoConfirmSlot = -1;
+        g_jogoConfirmBtn = 0;
+        g_saveZone = true;
+        g_saveZoneOnClose = on_close;
+    }
+
+    bool saveZoneMenuOpen() { return g_open && g_saveZone; }
 
     void toggleGlobalMenu(GlobalTab tab)
     {
@@ -3569,7 +3594,7 @@ namespace ui
                     triggerViewTransition(-1.0f);
                     return;
                 }
-                if (g_jogoSubView != 0)
+                if (g_jogoSubView != 0 && !g_saveZone)
                 {
                     g_jogoSubView = 0;
                     playMenuSfx(lcs::game::MenuSfx::Back);
