@@ -3495,6 +3495,27 @@ int main(int argc, char* argv[]) {
                                 const double gt = (game_ms() - s_g0) / 1000.0;
                                 const float v = speed_kmh();
                                 s_vmax = std::max(s_vmax, v);
+                                // LCS_DIAG_DRIVE_LEAN=vk: hold that key (38 up = lean forward, 40 down =
+                                // wheelie) from 30 km/h; [DriveLean] logs the frame's forward z (pitch).
+                                static float s_fz_min = 1.0f, s_fz_max = -1.0f;
+                                if (const char* le = std::getenv("LCS_DIAG_DRIVE_LEAN"); le && s_state == 1) {
+                                    static bool s_lean_on = false;
+                                    if (!s_lean_on && v >= 30.0f) { s_lean_on = true; set_hold_vk(std::atoi(le), true); }
+                                    if (s_lean_on) {
+                                        const float fz = reinterpret_cast<const float*>(s_veh + 0x10ULL)[6];
+                                        s_fz_min = std::min(s_fz_min, fz);
+                                        s_fz_max = std::max(s_fz_max, fz);
+                                    }
+                                    if (s_lean_on && gt >= 4.0) {
+                                        set_hold_vk(std::atoi(le), false);
+                                        std::cout << "  [DriveLean] vk=" << le << " fwd_z_min=" << s_fz_min
+                                                  << " fwd_z_max=" << s_fz_max << "\n" << std::flush;
+                                        s_lean_on = false;
+                                        s_fz_min = 1.0f; s_fz_max = -1.0f;
+                                        std::cout << "  [VerifyDone] Drive lean probe complete.\n" << std::flush;
+                                        break;
+                                    }
+                                }
                                 if (s_state == 1) {
                                     if (s_t60 < 0.0 && v >= 60.0f) s_t60 = gt;
                                     if (s_t100 < 0.0 && v >= 100.0f) s_t100 = gt;
