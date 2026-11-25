@@ -3032,6 +3032,10 @@ int main(int argc, char* argv[]) {
                                     *reinterpret_cast<int32_t*>(space + off) = 59000;  // clock 0:59
                                     *reinterpret_cast<int32_t*>(space + off + 4) = 7;  // counter 7
                                     static char s_clock_key[8] = "TIMER", s_counter_key[8] = "LEVEL", s_empty[8] = "";
+                                    // LCS_DIAG_HUDTIMER_KEY=gxt: the clock's label (TIMER is a long help line)
+                                    if (const char* k = std::getenv("LCS_DIAG_HUDTIMER_KEY"); k && *k) {
+                                        std::snprintf(s_clock_key, sizeof(s_clock_key), "%s", k);
+                                    }
                                     const uint64_t onscn = lb + 0x8724d0ULL;           // CUserDisplay::OnscnTimer
                                     gcpu->call_nested(lb + 0x3cb118ULL, {onscn, off, reinterpret_cast<uint64_t>(s_clock_key), 1});
                                     gcpu->call_nested(lb + 0x3cb218ULL, {onscn, off + 4u, 0, reinterpret_cast<uint64_t>(s_counter_key),
@@ -3209,7 +3213,10 @@ int main(int argc, char* argv[]) {
                                 {"r3", 530, 1u << 13, 0.0f, 0.0f},
                                 {"select", 570, 1u << 5, 0.0f, 0.0f},
                                 {"circle", 610, 1u << 1, 0.0f, 0.0f},
-                                {"end", 650, 0u, 0.0f, 0.0f},
+                                {"dleft", 630, 1u << 10, 0.0f, 0.0f},
+                                {"dright", 645, 1u << 11, 0.0f, 0.0f},
+                                {"l1", 660, 1u << 6, 0.0f, 0.0f},
+                                {"end", 675, 0u, 0.0f, 0.0f},
                             };
                             const uint64_t pad0 = *reinterpret_cast<const uint64_t*>(image_game.get_load_bias() + 0x7f9280ULL);
                             auto pad_u16 = [pad0](uint64_t off) -> int {
@@ -3274,7 +3281,7 @@ int main(int argc, char* argv[]) {
                                 // empty mask), so the probe re-asserts its mask each frame too.
                                 inp.remap_physical_pad(kPhases[s_phase].mask);
                             }
-                            if (s_phase >= 0 && s_vframes == kPhases[s_phase].start + 15) {
+                            if (s_phase >= 0 && s_vframes == kPhases[s_phase].start + 10) {
                                 std::cout << "  [PadMap] phase=" << kPhases[s_phase].name
                                           << " sent=0x" << std::hex << s_sent << std::dec
                                           << " look_behind=" << (inp.pad_look_behind() ? 1 : 0)
@@ -3282,9 +3289,46 @@ int main(int argc, char* argv[]) {
                                           << " DUp=" << pad_u16(0x12) << " DDown=" << pad_u16(0x14)
                                           << " Select=" << pad_u16(0x24) << " Square=" << pad_u16(0x26)
                                           << " Cross=" << pad_u16(0x2a) << " Circle=" << pad_u16(0x2c)
-                                          << " L3=" << pad_u16(0x2e) << " R3=" << pad_u16(0x30) << "\n" << std::flush;
+                                          << " L3=" << pad_u16(0x2e) << " R3=" << pad_u16(0x30)
+                                          << " L1=" << pad_u16(0x0a) << " DLeft=" << pad_u16(0x16)
+                                          << " DRight=" << pad_u16(0x18) << "\n" << std::flush;
                             }
-                            if (s_phase >= 0 && !std::strcmp(kPhases[s_phase].name, "end")) {
+                            // Keyboard camera key (V) and the Select war button: the car camera zoom
+                            // (TheCamera+0xdc) must change on each press.
+                            if (s_vframes >= 690 && s_vframes < 790) {
+                                static const uint64_t s_cam_a = image_game.find_symbol("TheCamera");
+                                const int f = s_vframes - 690;
+                                if (f == 0 || f == 40) {
+                                    std::cout << "  [PadMapCam] f=" << f << " zoom="
+                                              << (s_cam_a ? *reinterpret_cast<const float*>(s_cam_a + 0xdcULL) : -1.0f);
+                                    if (s_cam_a) {
+                                        std::cout << " c73=" << int(*reinterpret_cast<const uint8_t*>(s_cam_a + 0x73ULL))
+                                                  << " c85=" << int(*reinterpret_cast<const uint8_t*>(s_cam_a + 0x85ULL))
+                                                  << " cd0=" << *reinterpret_cast<const int32_t*>(s_cam_a + 0xd0ULL)
+                                                  << " ce0=" << *reinterpret_cast<const float*>(s_cam_a + 0xe0ULL);
+                                        if (const uint64_t tgt = *reinterpret_cast<const uint64_t*>(s_cam_a + 0xae8ULL)) {
+                                            std::cout << " tgt_type=" << ((*reinterpret_cast<const uint64_t*>(tgt + 0x58ULL) & 0xe) >> 1)
+                                                      << " veh3a8=" << *reinterpret_cast<const int32_t*>(tgt + 0x3a8ULL);
+                                        }
+                                    }
+                                    std::cout << "\n";
+                                }
+                                if ((f >= 5 && f <= 9) || (f >= 45 && f <= 49)) {
+                                    std::cout << "  [PadMapCamPad] f=" << f << " R1=" << pad_u16(0x0e)
+                                              << " Select=" << pad_u16(0x24) << " DUp=" << pad_u16(0x12) << " oldDUp=" << pad_u16(0x46)
+                                              << " x1a=" << pad_u16(0x1a) << " dis=" << pad_u16(0xa2)
+                                              << " mode=" << pad_u16(0x9e) << "\n";
+                                }
+                                if (f == 5) send_vk('V', true);
+                                if (f == 10) send_vk('V', false);
+                                if (f == 45) inp.queue_joy_button_down(0, 5);
+                                if (f == 50) inp.queue_joy_button_up(0, 5);
+                                if (f == 99) {
+                                    std::cout << "  [PadMapCam] f=" << f << " zoom="
+                                              << (s_cam_a ? *reinterpret_cast<const float*>(s_cam_a + 0xdcULL) : -1.0f) << "\n";
+                                }
+                            }
+                            if (s_phase >= 0 && !std::strcmp(kPhases[s_phase].name, "end") && s_vframes >= 790) {
                                 std::cout << "  [VerifyDone] PadMap probe complete.\n" << std::flush;
                                 break;
                             }
