@@ -320,10 +320,10 @@ uint64_t LCSPs2Effects::on_mblur_post(uint64_t cmblur_ptr, uint64_t /*rsl_cam_pt
 
     const float drunk_blur = std::clamp(*reinterpret_cast<const float*>(cmblur_ptr + 0x18ULL), 0.0f, 1.0f);
 
-    // GTA SA's SpeedFX shake, in screen space: from 100 km/h the picture shakes slightly, up to
-    // 1/550 of the screen height at 180 km/h, with a new random offset 30 times a second (held in
-    // between, so it looks the same at any frame rate). The camera itself stays put: shaking it moved
-    // the car on screen every frame and the trails smeared it. Setting camera.speed_fx.
+    // GTA SA's SpeedFX shake, in screen space and only on the zoom-blur streaks at the sides (the
+    // centre and the car stay still): from 100 km/h, up to 1/700 of the screen height at 180 km/h,
+    // with a new random offset 30 times a second (held in between, so it looks the same at any
+    // frame rate). Shaking the camera, or the whole picture, was too strong. Setting camera.speed_fx.
     float shake_amount = 0.0f;
     static const bool s_speed_fx_env = [] {
         const char* e = std::getenv("LCS_SPEED_CAM");
@@ -356,9 +356,9 @@ uint64_t LCSPs2Effects::on_mblur_post(uint64_t cmblur_ptr, uint64_t /*rsl_cam_pt
             const float vy = *reinterpret_cast<const float*>(veh + 0x94ULL);
             const float vz = *reinterpret_cast<const float*>(veh + 0x98ULL);
             const float speed_mps = std::sqrt(vx * vx + vy * vy + vz * vz) * 50.0f;
-            if (speed_mps > 16.0f) {
-                speed_blur_factor = std::clamp((speed_mps - 16.0f) / 30.0f, 0.0f, 1.0f);
-            }
+            // From 50 km/h (13.9 m/s), full at 160 km/h (44.4 m/s), eased in.
+            const float t = std::clamp((speed_mps - 13.9f) / 30.5f, 0.0f, 1.0f);
+            speed_blur_factor = t * t * (3.0f - 2.0f * t);
         }
     }
 
@@ -419,7 +419,7 @@ uint64_t LCSPs2Effects::on_mblur_post(uint64_t cmblur_ptr, uint64_t /*rsl_cam_pt
     pp.anim_phase = m_anim_time;
     if (shake_amount > 0.0f) {
         // In screen-height units on both axes (the backend scales x by height / width).
-        const float amp = shake_amount / 550.0f;
+        const float amp = shake_amount / 700.0f;
         pp.speed_shake_uv[0] = m_shake_xy[0] * amp;
         pp.speed_shake_uv[1] = m_shake_xy[1] * amp;
     }

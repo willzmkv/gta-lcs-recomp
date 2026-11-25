@@ -2488,7 +2488,7 @@ bool ensure_ps2_post_process_resources() {
             struct VSOut { float4 pos : SV_POSITION; float2 uv : TEXCOORD0; };
 
             float4 main(VSOut i) : SV_TARGET {
-                float2 uv  = i.uv + c_shake.xy;
+                float2 uv  = i.uv;
                 float2 sub = c_uv_scales.zw;
 
                 float3 c00 = scene_tex.Sample(lin_clamp, uv).rgb;
@@ -2500,14 +2500,19 @@ bool ensure_ps2_post_process_resources() {
 
                 float speed_f = c_motion_params.x;
                 if (speed_f > 0.001f) {
+                    // High-speed zoom blur toward the centre, strongest at the sides (PS2 / GTA SA
+                    // SpeedFX). The SpeedFX shake moves only these streaks: the centre stays still.
                     float2 to_center = float2(0.5f, 0.52f) - uv;
-                    float edge_weight = smoothstep(0.14f, 0.72f, length(to_center));
-                    float2 step_uv = to_center * (0.018f * speed_f * edge_weight);
-                    float3 r_acc = cur_col * 0.28f;
-                    r_acc += scene_tex.Sample(lin_clamp, uv + step_uv * 0.25f).rgb * 0.24f;
-                    r_acc += scene_tex.Sample(lin_clamp, uv + step_uv * 0.50f).rgb * 0.20f;
-                    r_acc += scene_tex.Sample(lin_clamp, uv + step_uv * 0.75f).rgb * 0.16f;
-                    r_acc += scene_tex.Sample(lin_clamp, uv + step_uv * 1.00f).rgb * 0.12f;
+                    float edge_weight = smoothstep(0.10f, 0.70f, length(to_center));
+                    float2 step_uv = to_center * (0.034f * speed_f * edge_weight);
+                    float2 jit = c_shake.xy * edge_weight;
+                    float3 r_acc = cur_col * 0.20f;
+                    r_acc += scene_tex.Sample(lin_clamp, uv + step_uv * 0.17f + jit * 0.5f).rgb * 0.17f;
+                    r_acc += scene_tex.Sample(lin_clamp, uv + step_uv * 0.33f + jit).rgb * 0.15f;
+                    r_acc += scene_tex.Sample(lin_clamp, uv + step_uv * 0.50f + jit).rgb * 0.14f;
+                    r_acc += scene_tex.Sample(lin_clamp, uv + step_uv * 0.67f + jit).rgb * 0.12f;
+                    r_acc += scene_tex.Sample(lin_clamp, uv + step_uv * 0.83f + jit).rgb * 0.11f;
+                    r_acc += scene_tex.Sample(lin_clamp, uv + step_uv * 1.00f + jit).rgb * 0.11f;
                     cur_col = r_acc;
                 }
 
