@@ -26,6 +26,8 @@ namespace ui
     void openSaveZoneMenu(void (*on_close)());
     bool saveZoneMenuOpen();
     bool globalMenuBlocksInput();
+    // Diagnostics (rig captures): select a Settings sub-tab and row directly.
+    void debugShowConfigSubTab(int sub_tab, int row);
     GlobalTab globalMenuActiveTab();
 
     void drawMainMenu();

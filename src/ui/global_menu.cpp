@@ -3706,6 +3706,13 @@ namespace ui
         lcs::game::LCSTrainer::instance().set_user_pause(inGameplay);
     }
 
+    void debugShowConfigSubTab(int sub_tab, int row)
+    {
+        g_tab = GlobalTab::Configuracoes;
+        g_cfgSubTab = std::clamp(sub_tab, 0, 7);
+        g_cfgRow = std::max(0, row);
+    }
+
     void closeGlobalMenu()
     {
         const bool wasOpen = g_open;

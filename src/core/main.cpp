@@ -2869,6 +2869,21 @@ int main(int argc, char* argv[]) {
                                     s_vstage = 10; s_vframes = 0;
                                 }
                             }
+                        } else if (s_vstage == 100 && std::getenv("LCS_DIAG_CFG_TAB")) {
+                            // LCS_DIAG_CFG_TAB=n (with VERIFY_HD): n sub-tabs right in Settings, then
+                            // LCS_DIAG_CFG_DOWN rows down, capture scratch/verify_cfg_tab.bmp and stop.
+                            const int tabs = std::atoi(std::getenv("LCS_DIAG_CFG_TAB"));
+                            const char* down_env = std::getenv("LCS_DIAG_CFG_DOWN");
+                            const int downs = down_env ? std::atoi(down_env) : 0;
+                            const int f = static_cast<int>(s_vframes);
+                            if (f == 10) {
+                                ui::debugShowConfigSubTab(tabs, downs);
+                            } else if (f == 60) {
+                                cap_frame("scratch/verify_cfg_tab.bmp");
+                            } else if (f == 64) {
+                                std::cout << "  [VerifyDone] Settings tab capture complete.\n" << std::flush;
+                                break;
+                            }
                         } else if (s_vstage == 100) {
                             // Navigate Settings -> Gráficos & Mundo (4 tabs right), wait full fade-in, capture PT & EN
                             if (s_vframes == 1) {
