@@ -321,7 +321,7 @@ uint64_t LCSPs2Effects::on_mblur_post(uint64_t cmblur_ptr, uint64_t /*rsl_cam_pt
     const float drunk_blur = std::clamp(*reinterpret_cast<const float*>(cmblur_ptr + 0x18ULL), 0.0f, 1.0f);
 
     // GTA SA's SpeedFX shake, in screen space and only on the zoom-blur streaks at the sides (the
-    // centre and the car stay still): from 100 km/h, up to 1/700 of the screen height at 180 km/h,
+    // centre and the car stay still): from 100 km/h, up to 1/636 of the screen height at 180 km/h,
     // with a new random offset 30 times a second (held in between, so it looks the same at any
     // frame rate). Shaking the camera, or the whole picture, was too strong. Setting camera.speed_fx.
     float shake_amount = 0.0f;
@@ -419,7 +419,7 @@ uint64_t LCSPs2Effects::on_mblur_post(uint64_t cmblur_ptr, uint64_t /*rsl_cam_pt
     pp.anim_phase = m_anim_time;
     if (shake_amount > 0.0f) {
         // In screen-height units on both axes (the backend scales x by height / width).
-        const float amp = shake_amount / 700.0f;
+        const float amp = shake_amount / 636.0f;
         pp.speed_shake_uv[0] = m_shake_xy[0] * amp;
         pp.speed_shake_uv[1] = m_shake_xy[1] * amp;
     }

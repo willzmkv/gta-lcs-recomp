@@ -2504,7 +2504,7 @@ bool ensure_ps2_post_process_resources() {
                     // SpeedFX). The SpeedFX shake moves only these streaks: the centre stays still.
                     float2 to_center = float2(0.5f, 0.52f) - uv;
                     float edge_weight = smoothstep(0.10f, 0.70f, length(to_center));
-                    float2 step_uv = to_center * (0.034f * speed_f * edge_weight);
+                    float2 step_uv = to_center * (0.0374f * speed_f * edge_weight);
                     float2 jit = c_shake.xy * edge_weight;
                     float3 r_acc = cur_col * 0.20f;
                     r_acc += scene_tex.Sample(lin_clamp, uv + step_uv * 0.17f + jit * 0.5f).rgb * 0.17f;

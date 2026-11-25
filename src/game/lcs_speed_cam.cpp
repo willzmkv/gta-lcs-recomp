@@ -81,8 +81,8 @@ float apply_speed_camera(float fov) {
         const float* f = reinterpret_cast<const float*>(veh + kVehForward);
         const float* v = reinterpret_cast<const float*>(veh + kVehMoveSpeed);
         const float kmh = (f[0] * v[0] + f[1] * v[1] + f[2] * v[2]) * 50.0f * 3.6f;
-        // Up to +8 degrees between 70 and 200 km/h.
-        target_fov = 8.0f * smoothstep01((kmh - 70.0f) / 130.0f);
+        // Up to +8.8 degrees between 70 and 200 km/h.
+        target_fov = 8.8f * smoothstep01((kmh - 70.0f) / 130.0f);
     }
     // Ease toward the target on the game clock (0.6 s).
     g.fov_add += (target_fov - g.fov_add) * (1.0f - std::exp(-dt / 0.6f));
