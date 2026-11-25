@@ -112,7 +112,8 @@ Toda RVA vem de disassembly do `libGame.so` (llvm-objdump; os dumps usados estã
 - Shaders GLSL ES do jogo são traduzidos em `shader_compiler.cpp`.
 - Texturas PVRTC/DXT/ETC são **decodificadas para RGBA8 na CPU** (`decode_pvrtc_rgba8`,
   `decode_compressed_to_rgba8`) em workers do `TexturePipeline` (cache por hash de conteúdo,
-  recurso D3D12 obtido no próprio worker, pool de recursos por tamanho) e enviadas por um anel
+  recurso D3D12 obtido no próprio worker, pool de recursos por tamanho e nº de mips; cadeia de
+  mips gerada no worker quando o jogo pede filtro `*_MIPMAP_*`) e enviadas por um anel
   de upload de 96 MB por quadro (3 quadros em voo, `kFrameCount = 3`). Ver
   [PERFORMANCE.md §5 P1](PERFORMANCE.md#p1--pipeline-de-texturas-assíncrono-stutters-1-e-2).
 - `lcs_batched_fast.cpp` substitui `BatchedWorld::C_WorldRenderManager::Render` e
@@ -148,6 +149,9 @@ O `ModLoader` indexa `modloader/` uma vez (prioridade por pasta). Ao sair, o log
 | `src/game/lcs_memory.*` | Política de retenção de streaming conforme `world.streaming_memory` |
 | `src/game/lcs_batched_fast.*` | Render nativo dos lotes de mundo/modelos |
 | `src/game/lcs_physics_timing.*` | Correções de física de veículos em FPS alto |
+| `src/game/lcs_shadows.*` | Resolução do shadow map das sombras dinâmicas do iPad (`LCS_SHADOW_RES`) |
+| `src/game/lcs_speed_cam.*` | FOV de alta velocidade: gancho no GOT de `CDraw::SetFOV` (0x801898), age só na chamada de `CCamera::Process` (retorno 0x329480); o tremor de tela fica em `lcs_ps2_effects.cpp` + composite PS2 |
+| `src/input/input_system.cpp` (`remap_physical_pad`) | Ajustes de contexto dos botões **físicos** do controle (SDL3 e XInput) antes de irem ao jogo: Select→D-pad ↑ (câmera), L3→buzina no veículo, R3→olhar para trás, Cross/Square fora no veículo no esquema moderno. Teclado e o rig não passam por aqui |
 | `src/game/lcs_free_aim.*` | Mira livre 1:1 com mouse/analógico |
 | `src/game/lcs_prompts.*` | Ícones de botão dinâmicos (teclado / PlayStation / Xbox / Switch) |
 | `src/game/lcs_subtitles.*`, `lcs_dialogue_speakers.*` | Legendas com fonte Oswald, nome de quem fala |

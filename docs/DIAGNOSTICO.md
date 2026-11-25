@@ -9,6 +9,8 @@ Todas são lidas por `lcs.exe` (`src/core/main.cpp`, salvo indicação).
 | `LCS_HIDDEN_WINDOW=1` | Janela e swapchain criadas mas **nunca exibidas** (sem tela cheia, sem foco). Use sempre em testes automáticos: o usuário não pode ver a janela (`src/graphics/window.cpp`) |
 | `LCS_TEX_WORKERS=N` | Threads do pipeline de texturas; `0` = decode síncrono antigo (A/B). Padrão: metade das threads de hardware, 2..8 (`src/graphics/texture_pipeline.h`) |
 | `LCS_TEX_CACHE_MB=N` | Orçamento do cache de texturas decodificadas (padrão 256, `0` = desligado) |
+| `LCS_MIPMAPS=0` | Sem cadeia de mips (A/B; padrão: mips nas texturas com filtro `*_MIPMAP_*`, `src/graphics/texture_pipeline.cpp`) |
+| `LCS_ANISO=n` | Sobrepõe `display.aniso` (0 = trilinear, 2/4/8/16) nas texturas com mips |
 | `LCS_DIAG_F3=1` | Abre o painel F3 já na partida (capturas automáticas) |
 | `LCS_DIAG_POPIN=1` | Com `CRUISE`: parado ao meio-dia em 3 pontos, 40 s cada, conta entidades novas por distância e visão (`[Popin]`, `src/game/lcs_popin_probe.*`) |
 | `LCS_DIAG_POPIN_DRIVE=1` | A mesma contagem durante o trecho dirigindo do cruzeiro |
@@ -17,7 +19,27 @@ Todas são lidas por `lcs.exe` (`src/core/main.cpp`, salvo indicação).
 | `LCS_WHD_SPHERE_SHIFT=0` | Não desloca a esfera fp16 dos registros vizinhos (A/B; sem o deslocamento somem a porta da safehouse e fachadas HD) |
 | `LCS_DIAG_SHOTS="x,y,z,h;..."` | Com `CRUISE`: teletransporta, fixa a direção, grava `scratch/shot_N.bmp`, o dump `scratch/whd_shot_N.csv` (analisar com `scratch`/`tools`) e loga `[Shot]` (posição) e `[ShotVis]` (entidades visíveis a até 120 m) |
 | `LCS_DIAG_SHOT_RADIUS=r` | Com `SHOTS`: raio do HD World nas capturas (padrão o do `lcs.ini`) |
-| `LCS_PED_PUSH_FIX=0` | Desliga o empurrão ped → veículo independente de FPS (`CPhysical::ApplyCollision`) |
+| `LCS_PED_PUSH_FIX=0` | Desliga o empurrão ped → veículo independente de FPS (`CPhysical::ApplyCollision`: o fator de massa do ped contra veículo é **dividido** por `max(0,125; min(1; timestep·0,6))`) |
+| `LCS_PED_MOUSE_CAM=0` | Mantém a mola de pitch e o giro automático do console na câmera a pé com mouse (`Process_FollowPed_SA`, hook 8b de `lcs_free_aim.cpp`) |
+| `LCS_SHADOW_RES=n` | Resolução do shadow map das sombras dinâmicas do iPad (1024 = jogo, 2048, 4096 = padrão, 8192; `src/game/lcs_shadows.cpp`) |
+| `LCS_DIAG_SAVEMENU=1` | Com `CRUISE`: dispara o pedido do menu de save (como o CD), loga o estado do frontend por quadro e navega só com ↓/↑/ESC — nunca confirma (não grava save) |
+| `LCS_DIAG_MOUSECAM=1` | Com `CRUISE`: deltas de mouse sintéticos (pitch, depois yaw), solta e anda; loga Alpha/Beta da câmera (`[MouseCam]`) |
+| `LCS_DIAG_PUSH=1` | Com `CRUISE`: Kuruma parado à frente, Toni corre contra ele 6 s; loga deslocamento do carro (`[Push]`, `[PushResult]`). `LCS_DIAG_PUSH_FPS=30` limita o FPS |
+| `LCS_DIAG_SHOT_PITCH=a` | Com `SHOTS`: força o pitch (Alpha) da câmera antes da captura |
+| `LCS_DIAG_SHOT_HOUR=h` | Com `SHOTS`: hora do jogo nas capturas (padrão 12) |
+| `LCS_DIAG_SET="ps2_pipeline=0;color_grading=0"` | Com `SHOTS` (e `ps2_speed_blur=0` com `DRIVE`): pós-processamento só nesta execução — campos `ps2_pipeline`, `ps2_radiosity`, `ps2_color_filter`, `ps2_trails`, `ps2_timecycle`, `color_grading`. Nunca grava e não chama `apply_live` (que poderia mostrar a janela) |
+| `LCS_DIAG_FONT=0\|1` | Com `SHOTS`: fonte do HUD/legendas nesta execução (0 = original, 1 = Oswald), nunca gravada |
+| `LCS_DIAG_WANTED=n` | Com `SHOTS`: põe n estrelas de procurado (checar layout do HUD) |
+| `LCS_DIAG_LOAD_SLOT=n` | Com `VERIFY_HD`/`CRUISE`: carrega o slot n (0..8) em vez do mais recente. Só leitura |
+| `LCS_DIAG_INTERIOR=1` | Com `CRUISE`: fica onde o save deixou o jogador (ex.: safehouse de St Mark's com o slot 0 do usuário), gira a câmera (`LCS_DIAG_INTERIOR_HEADING`, padrão 159,5) e captura `scratch/interior.bmp`; `LCS_DIAG_INTERIOR_RADIUS` = raio do HD World |
+| `LCS_DIAG_PADMAP=1` | Com `CRUISE`: num Kuruma, passa máscaras de botões físicos por `InputSystem::remap_physical_pad` (como os drivers SDL3/XInput) e loga os campos do `CPad` de cada fase (`[PadMap]`) e quanto o carro andou (`[PadMapMove]`) |
+| `LCS_DIAG_DRIVE=1` | Com `CRUISE`: Kuruma em Portland Blvd (norte), sem tráfego novo, acelera até `LCS_DIAG_DRIVE_BRAKE_AT` km/h (padrão 100; ou 230 m / 9 s) e freia até parar. Loga velocidade, FOV e modo da câmera no relógio do jogo (`[Drive]`, `[DriveResult]`) e captura `scratch/drive_fast.bmp` a 125 km/h. `_FPS=n` limita o FPS; `_TIMESCALE=0.25` faz o jogo dar passos de ~1/240 s (física de 240+ FPS que a janela oculta não alcança); `_MODEL=nome:id`; `_HOUR`, `_WEATHER` |
+| `LCS_WHD_SWAP_FILTER=0` | Desliga o filtro de trocas de prédio do HD World (o exterior 936/2485 volta a cobrir a janela da safehouse) |
+| `LCS_WHD_SWAP_LOG=1` | Loga cada reconstrução em que o filtro de trocas tira ids (`[WhdSwap] file= native= missing=`) |
+| `LCS_SAVE_MENU=0` | O CD de save volta a abrir a tela antiga do frontend (padrão: menu global em SALVAR) |
+| `LCS_SPEED_CAM=0` | Desliga o FOV de alta velocidade e o tremor de tela estilo SpeedFX do SA (`lcs_speed_cam.cpp`, `lcs_ps2_effects.cpp`) |
+| `LCS_HUD_TIMERS=0` | Mantém os timers/contadores na posição do mobile (à esquerda do HUD) em vez de abaixo dele |
+| `--width W --height H` | Argumentos do `lcs.exe`: tamanho da janela (útil no rig: `--width 3840 --height 1620` reproduz o 21:9 do usuário) |
 | `LCS_LARGE_OBJ_FAR=0` | Desliga a regra de objetos grandes (raio de colisão ≥ 15 m desenhados até 30× o raio, máx. 1500 m; `src/game/lcs_distance.cpp`, `large_object_far`) |
 | `LCS_STOCHASTIC=0\|1\|2` | Sobrepõe `graphics.stochastic_textures` do `lcs.ini` (A/B): `0` desligado, `1` SkyGfx (mistura linear), `2` pesos aguçados (`w⁴`, mais contraste) |
 | `LCS_DIAG_TEXNAMES=1` | Loga cada textura enviada uma vez (`[TexName] Textures_ETC_LOD/<txd>/<nome>.pvr`, com `stochastic` se está na lista branca; `src/game/lcs_stochastic.cpp`) |

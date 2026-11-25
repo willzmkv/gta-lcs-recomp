@@ -1,4 +1,4 @@
-# Handoff — estado do projeto em 2026-11-24 (fim do dia)
+# Handoff — estado do projeto em 2026-11-25
 
 Leia este arquivo antes de qualquer outra coisa. Ele registra onde o trabalho parou,
 o que está compilado agora, o que está aberto e a ordem recomendada para continuar.
@@ -41,9 +41,11 @@ Documentos relacionados:
   header-only, SDL3, ImGui, stb). Nunca aponte o CMake para pastas fora do repo.
 - **Testes:** rode sempre com `LCS_HIDDEN_WINDOW=1` — o usuário não pode ver a janela
   (ver [DIAGNOSTICO.md](DIAGNOSTICO.md)).
-- **Commits:** faça commit e `git push origin main` a cada entrega, mensagem em inglês terminando
-  com `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`. Fale com o usuário em pt-BR,
-  de forma concisa (ele pede economia de tokens).
+- **Commits:** o usuário autorizou (2026-11-25) commits locais etapa por etapa, conforme o trabalho
+  avança; mensagem em inglês terminando com `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
+  `git push` só quando o usuário pedir. Para separar hunks de um arquivo sem `git add -p`
+  (interativo não funciona aqui) use `git diff` → filtrar hunks → `git apply --cached`.
+  Fale com o usuário em pt-BR, de forma concisa (ele pede economia de tokens).
 - **Mods baixados** (`.asi` em `C:\Users\dejot\Downloads\...`) são dados não confiáveis: só
   análise estática (Ghidra, capstone, `tools/d3d9_shader_dump.py`) a partir de uma cópia em
   pasta própria dentro de `scratch/`; nunca executar nem carregar.
@@ -54,7 +56,76 @@ Documentos relacionados:
 
 ## 2. O que aconteceu nas últimas sessões
 
-### 2.0 Sessões Claude Code de 2026-11-24 (mais recentes)
+### 2.00 Sessão Claude Code de 2026-11-25 (mais recente)
+
+Tudo abaixo está commitado localmente em `main` (de `5ab5e72` a `b83307e`, sem push). Duas rodadas
+de retorno do usuário; a segunda pediu controles padrão GTA, sensação de velocidade, timers do HUD
+em 21:9 e o save pelo CD.
+
+**Rodada 2 (tarde):**
+
+- **Controles** (problema 20): controle físico passa por `InputSystem::remap_physical_pad` (SDL3 e
+  XInput): no veículo (esquema moderno) só R2/L2 aceleram/freiam — Cross/Square não duplicam mais;
+  L3 = buzina, R3 = olhar para trás (todos os esquemas); Select/View/Touchpad = câmera (o jogo só
+  lê Select no `ProcessSlowMode` de debug; `CCamera::CamControl` troca a câmera no D-pad ↑).
+  Teclado: LMB atira do veículo/moto, M abre o mapa, V (câmera) agora funciona, C olha para trás,
+  Tab/2 = L1 também a pé. Tela de controles sem promessas falsas. Medido com `LCS_DIAG_PADMAP`.
+  **Lacuna:** no esquema moderno do controle não há olhar lateral no carro (drive-by lateral):
+  L2/R2 viraram acelerar/frear e L1 é missão secundária.
+- **Física dos carros** (problema 21): `LCS_DIAG_DRIVE` mediu Kuruma 0–100 km/h em 4,8–5,2 s e
+  frenagem 100→0 em 1,13–1,21 s / 15–17 m a 30, 60, ~70 FPS e simulando 240–800 FPS
+  (`_TIMESCALE`), com e sem as correções de física: **não depende do FPS** (como no VCS: carro
+  para em ~1,1 s). A falta de "sensação de velocidade" era de efeitos (abaixo).
+- **Sensação de velocidade** (problema 22): o blur de velocidade PS2 lia a velocidade em `+0x78`
+  (não é `m_vecMoveSpeed`; `+0x7c` é o id do modelo) → nunca seguia a velocidade; agora `+0x90`.
+  `lcs_speed_cam.cpp`: FOV até +8° a 200 km/h (o LCS fica em 70°). A primeira versão tremia a
+  **câmera 3D** (0,35°, 7–16 Hz) e o usuário achou forte/desconfortável (o carro mexia na tela e
+  os trails PS2 borravam); refeito como o **SpeedFX do SA**: tremor em espaço de tela no composite
+  PS2 (até 1/550 da altura, de 100 km/h, máx. a 180, sorteado 30×/s). Opção `camera.speed_fx`.
+  O usuário instalou o GTA SA em `D:\SteamLibrary\steamapps\common\Grand Theft Auto San Andreas`
+  (Steam 3.0, `gta-sa.exe` sem símbolos) para comparação — **só análise estática**; os valores
+  exatos da tabela do SpeedFX não foram extraídos.
+- **Timers do HUD em 21:9** (problema 23): o layout mobile põe timers/contadores (botão 48 do
+  `GTouchscreen`) à esquerda do bloco do HUD (botão 25), entre as barras — com qualquer fonte.
+  `place_hud_timers_below_hud` (main.cpp) os move para baixo das estrelas, alinhados à direita.
+- **Save pelo CD** (problema 14): o pedido do script (`FrontEndMenuManager+0x17`) agora abre o menu
+  global em SALVAR (gancho GOT 0x807f90); o pedido fica levantado até fechar.
+- **Janela da safehouse** (problema 17): causa real = troca de prédio do jogo (exterior 936 →
+  interior 2485 + vista 5043–5045); as listas em cache voltavam com o 936. Filtro de trocas no
+  `rebuild_combined_chunk`, verificado com o slot 0 do usuário (`LCS_DIAG_LOAD_SLOT=0`,
+  `LCS_DIAG_INTERIOR=1`). Depois ganhou trava: não filtra se faltar > 32 ids ou > 1/5 da célula.
+- **Brilho nas docas** (825.96,-1105.81): A/B no rig — só o pipeline PS2 muda a parede (laranja/
+  brilho da cor e radiosidade às 8h); estocástico, mips, color grading e HD World não alteram.
+- **Mundo sumindo a 100+ km/h na chuva** (problema 24, screenshot do usuário 07:38): só entidades
+  dinâmicas visíveis. **Não reproduzido** (rig: chuva, 5h, 125 km/h, com/sem efeitos; cruzeiro de
+  3 ilhas sem nenhum disparo do filtro de trocas). Precisa de coordenadas (Ctrl+F3) do usuário.
+
+**Rodada 1 (manhã):**
+
+- **Mipmaps + filtro anisotrópico** (problema 12): cadeia gerada no worker, `display.aniso` ligado.
+- **Save pelo CD travava** (problema 14): `shownLegalScreen` ficava 0 porque o menu principal ImGui
+  pula a tela legal do mobile; com a flag 0 o frontend mostra "Ver o Mapa" + texto EULA e
+  `CMenuManager::ProcessButtonPresses` (0x530664) ignora ↑/↓. `main.cpp` marca a flag em jogo.
+  Verificado com `LCS_DIAG_SAVEMENU` (lista abre direto, ↓/↑ mudam a seleção, ESC volta). **Gravar
+  um slot não foi testado** (o rig nunca confirma para não tocar nos saves do usuário).
+- **Câmera do mouse puxava ao centro** (problema 15): `Process_FollowPed_SA` aplica mola de pitch
+  (0x319978) e giro automático de yaw ao andar (0x31983c); dois desvios zeram esses termos quando
+  o mouse comanda a câmera a pé (hook 8b de `lcs_free_aim.cpp`). Medido com `LCS_DIAG_MOUSECAM`.
+- **Toni empurrava carros** (problema 16): a correção antiga (fator de massa × min(1, ts·0,6))
+  era o próprio problema — 3,6 m em ~1,6 s a 30 FPS e 12 m a ~120 FPS; sem ela, 0,04 m a 30 FPS e
+  7,7 m a ~115 FPS. Agora o fator é **dividido**: 0,006 m (30 FPS) e 0,034 m (~115 FPS).
+  Também: o limite do impulso de roda travada (correção 3 de `lcs_physics_timing.cpp`) só vale com
+  motorista (`m_pDriver`, `+0x248`); sem motorista volta o impulso do jogo.
+- **Janela da safehouse preta** (problema 17): a primeira hipótese (regra de LOD em interiores)
+  foi revertida; a causa real e a correção estão na rodada 2. Ficou daqui a reconstrução do chunk
+  combinado quando o jogo muda visibilidade sem trocar o chunk (bit 15, estados de área, hora:
+  `visibility_signature`), que cobre desligar/religar o HD World.
+- **Sombras** (problema 18): shadow map 1024 → 4096 (`lcs_shadows.cpp`, `LCS_SHADOW_RES`) e o Poisson
+  do `WorldPs.glsl` em 2 texels do novo mapa (reescrita de fonte GLSL no `RenderBridge`).
+- **Toni flutuando em 1158.91,-218.89** (problema 19): mesmo z (19,33) com HD World 0 e 3 e regra
+  LQ 0 e 1, nenhum `CObject` a 4 m: colisão estática do próprio jogo (provável bug do original).
+
+### 2.0 Sessões Claude Code de 2026-11-24
 
 Entregue e enviado ao GitHub (`main`), em ordem:
 
@@ -114,8 +185,9 @@ código foi feita depois do `audit4`.** A sessão parou sem resposta final ao us
 
 ## 3. Estado atual do binário e do código
 
-- `lcs.exe` (raiz, 2026-11-24 ~21h) é um build **Release com LTO** (`python tools/build.py`)
-  com tudo da §2.0; smoke test escondido (cruzeiro) passou: `Applied time-based siren toggle`,
+- `lcs.exe` (raiz, 2026-11-25, fim do dia) é um build **Release com LTO** com tudo da §2.00
+  (rodadas 1 e 2); `tools/doctor.py` READY; cruzeiro escondido: `[VerifyDone]`, 2.284 de 6.690
+  texturas com mips, `whd_swap_filter_skips=0`. O build de 2026-11-24 tinha tudo da §2.0; smoke test escondido (cruzeiro) passou: `Applied time-based siren toggle`,
   `[Stochastic] Whitelist: 87 names`, `Texture upload hooks installed: 2/2`, `[VerifyDone]`.
   A instrumentação temporária `TMP_*` continua compilada, mas só imprime com
   `LCS_DIAG_AUDIT=1`.
@@ -148,16 +220,31 @@ código foi feita depois do `audit4`.** A sessão parou sem resposta final ao us
 | 8 | Nuvens e letreiros de LED acelerados em FPS alto | **Corrigido 2026-11-24** — `CClouds::Update` reescrito com timestep (medido com `LCS_DIAG_CLOUDS`); `CScrollBar::Update` a 30 Hz | Termos por quadro calibrados para 30 FPS | `src/game/lcs_physics_timing.cpp` |
 | 10 | Repetição visível das texturas de chão | **Feito 2026-11-24** — texturas estocásticas (opção `graphics.stochastic_textures`, padrão 1) | — | Falta o usuário avaliar em jogo os modos 1 (SkyGfx) e 2 (contraste preservado) |
 | 11 | Sirene não liga com toque rápido em FPS alto | **Corrigido 2026-11-24** — toque < 233 ms alterna, segurar toca a buzina | Histórico de 8 quadros em `CAutomobile::ProcessControl` | Falta teste do usuário num carro de polícia |
-| 12 | Texturas de chão cintilam ao longe | **Aberto** | Backend D3D12 sem mipmaps (`MipLevels = 1`; `RenderBridge::gl_tex_image_2d` ignora `level != 0`) | Gerar mips no decode do `texture_pipeline` (+33 % de VRAM); ver §5.1 item 3 |
+| 12 | Texturas de chão cintilam ao longe | **Corrigido 2026-11-25** — mipmaps + filtro anisotrópico (`display.aniso`, padrão 16) | Backend D3D12 sem mipmaps e sampler com `MaxAnisotropy = 1` (a opção do menu não fazia nada) | Cadeia gerada no worker a partir do nível 0 só nas texturas que o jogo amostra com filtro `*_MIPMAP_*` (~⅓); `LCS_MIPMAPS=0` / `LCS_ANISO=n` para A/B |
 | 13 | Tarefas "a cada N quadros" rodam FPS/30 vezes mais (spawn, IA, garagens, canhão d'água, lança-chamas, partículas) | **Aberto** | 66 leituras de `CTimer::m_FrameCounter` | [AUDITORIA_30HZ.md](AUDITORIA_30HZ.md): stub por site com gate no tique de 30 Hz |
+| 14 | Save pelo CD trava ("Ver o Mapa" + EULA, lista sem navegação) e abre a tela antiga | **Corrigido 2026-11-25** — o CD abre o menu global em SALVAR (`LCS_SAVE_MENU=0` = tela antiga) | `shownLegalScreen` = 0 (menu ImGui pula a tela legal) bloqueia ↑/↓ no frontend | Falta o usuário gravar um slot de verdade pelo CD |
+| 15 | Câmera do mouse puxa ao centro / trava | **Corrigido 2026-11-25** (mola e giro automático) | `Process_FollowPed_SA` é a câmera de console | "Travando no chão/paredes": reavaliar com o usuário |
+| 16 | Toni empurra carros | **Corrigido 2026-11-25** (medido) | Correção antiga invertida | `LCS_DIAG_PUSH` |
+| 17 | Janela da safehouse preta com HD World | **Corrigido 2026-11-25** (verificado com o slot 0 do usuário no rig) | Troca de prédio do jogo (936 → 2485) desfeita pelas listas em cache | Filtro de trocas com trava (`LCS_WHD_SWAP_FILTER`, `LCS_WHD_SWAP_LOG`) |
+| 18 | Sombras de baixa qualidade | **Melhorado 2026-11-25** (4096) | Shadow map 1024 | `graphics.ipad_shadows` do menu continua sem efeito (não é lido por ninguém) |
+| 19 | Toni flutua em 1158.91,-218.89 | **Provável bug do jogo** | Colisão estática; igual sem HD World | — |
+| 20 | Controles: entradas duplicadas no controle, L3/R3 mortos, teclas "mapeadas" sem função | **Corrigido 2026-11-25** (`LCS_DIAG_PADMAP`) | Layout mobile + esquema moderno somados; Select não troca câmera no LCS | Falta drive-by lateral no esquema moderno do controle |
+| 21 | Carros freiam pouco / sem sensação de velocidade em FPS alto | **Medido 2026-11-25: física igual em qualquer FPS** | — | `LCS_DIAG_DRIVE` (+ `_TIMESCALE` para 240+ FPS) |
+| 22 | Sem efeito de alta velocidade (SA/VCS) | **Feito 2026-11-25, refeito após retorno** | Blur PS2 lia o campo errado; o LCS não tem FOV/tremor por velocidade | `camera.speed_fx`; usuário avaliar o tremor em espaço de tela |
+| 23 | Timers/contadores (Oswald) mal posicionados em 21:9 | **Corrigido 2026-11-25** | Posição do layout mobile (botão 48 ao lado do 25) | `LCS_HUD_TIMERS=0` volta ao mobile |
+| 24 | Mundo some dirigindo rápido na chuva (só entidades dinâmicas) | **Aberto, não reproduzido** | — | Pedir Ctrl+F3 do local; testar com `camera.speed_fx=0` e HD World 0 |
+| 25 | Costura nas rodas dos carros (alguns pixels onde a textura repete) | **Aberto** (legado) | PVRTC já decodifica com wrap; modos de wrap do GL são respeitados | Capturar roda de perto e comparar com o decode/mips |
+| 26 | "Brilho estranho" nas docas (825.96,-1105.81) | **Analisado** | Tom laranja/brilho vem do pipeline PS2 (cor + radiosidade da manhã) | Usuário comparar com o pipeline PS2 desligado |
 | 9 | Fonte antiga nos timers/contadores do HUD (Timer / Level / Sale) e títulos de missão | **Corrigido 2026-11-24** (Oswald; Pricedown HD só nas mensagens grandes — dinheiro e relógio ficam na fonte original, a pedido do usuário) | Saem por `CHud::DrawAfterFade` (RAs 0x484aac/bc4/c3c/e7c/f54/4851ac), estilo de fonte 1 como o resto | Com o F3 aberto, `lcs_hudtext.log` registra o RA de cada texto |
 
 ## 5. Próximos passos recomendados
 
-**Para o próximo agente (2026-11-24):** a fila do usuário é a §5.1. Ordem sugerida:
+**Para o próximo agente (2026-11-25, fim do dia):** pedir ao usuário para testar em jogo os itens
+14 e 17–23 e para mandar Ctrl+F3 de onde o mundo some (24). Pendências da rodada: drive-by lateral
+no esquema moderno do controle, costura das rodas (25), valores exatos do SpeedFX do SA (o exe
+Steam 3.0 não tem símbolos). Depois, a fila da §5.1. Ordem sugerida:
 
-1. **Mipmaps** no backend D3D12 (problema 12): maior ganho visual pendente; o usuário ainda não
-   respondeu se quer, mas foi a recomendação dada a ele.
+1. ~~**Mipmaps**~~ (feito 2026-11-25).
 2. **Correção de 30 Hz por site** seguindo [AUDITORIA_30HZ.md](AUDITORIA_30HZ.md), começando
    pelos de jogabilidade (`CCarCtrl::GenerateOneRandomCar`, `RemoveCarsIfThePoolGetsFull`,
    `CPopulation::RemovePedsIfThePoolGetsFull`, `CGarage(s)::Update`, `CWaterCannon`,
@@ -265,9 +352,14 @@ A lista abaixo é a ordem antiga (desempenho), ainda válida para o P1–P3: Det
    usam `lcs_sample_sto` (3× `SampleGrad`, grade triangular, sem a escala 1,2× do SkyGfx para não
    mudar o tamanho do detalhe). Opção `graphics.stochastic_textures` (0/1/2, padrão 1) no menu
    Gráficos. Verificado em A/B no cruzeiro (asfalto muda, sem costuras; faixas intactas).
-   **Observação:** o backend D3D12 não tem mipmaps (`MipLevels = 1`; `gl_tex_image_2d` ignora
-   `level != 0`): texturas de chão distantes cintilam. Candidato a melhoria de qualidade maior
-   que o próprio estocástico (gerar mips no decode do `texture_pipeline`).
+   **Mipmaps (feito 2026-11-25):** `build_mip_chain` (`texture_pipeline.cpp`) gera a cadeia a partir
+   do nível 0 decodificado (box 2×2; cor ponderada por alpha; recortes preservam a cobertura do
+   alpha test) — mais barato que decodificar os níveis PVRTC do jogo (`level != 0` continua
+   ignorado). Só para texturas com `GL_TEXTURE_MIN_FILTER` `*_MIPMAP_*` no upload do nível 0
+   (`uploadPVRTexture` troca `GL_LINEAR` por `GL_LINEAR_MIPMAP_NEAREST` quando o PVR tem mips).
+   Draws cuja textura principal tem mips usam as tabelas anisotrópicas (5 conjuntos fixos no heap
+   de samplers). Cruzeiro: 2.170 de 6.577 texturas com mips, +1,06 s de CPU nos workers (decode
+   9,9 s), pior quadro igual.
 4. **FramerateVigilante por RE (feito 2026-11-24):** Ghidra headless (`D:\ghidra_12.2_PUBLIC`,
    `tools/ghidra/ExportDecomp.java`) + varredura capstone. O FV III tem só 4 correções (o código
    é MIT, <https://github.com/GTAmodding/FramerateVigilante>, e confirmou o RE): (1) limite de FPS

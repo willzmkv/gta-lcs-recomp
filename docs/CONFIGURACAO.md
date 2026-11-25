@@ -21,20 +21,21 @@ ser sobrescritos.
 | `display.renderer` | 0..2 | 0 = Direct3D 12, 1 = Vulkan (backend Vulkan ainda é esqueleto) |
 | `display.scale` | 0..8 | Escala interna (0 = igual à janela) |
 | `display.msaa` | 1..8 | MSAA |
-| `display.aniso` | 0..16 | Filtro anisotrópico |
+| `display.aniso` | 0..16 | Filtro anisotrópico das texturas com mips (0 = trilinear; padrão 16) |
 | `display.skip_intro` | 0..1 | Pular vídeos de abertura |
 
 ## Gráficos
 
 | Chave | Faixa | Significado |
 |---|---|---|
-| `graphics.ipad_shadows` | 0..1 | Sombras dinâmicas do iPad |
+| `graphics.ipad_shadows` | 0..1 | Sombras dinâmicas do iPad — **sem efeito hoje** (nenhum código lê a chave; as sombras seguem o jogo) |
 | `graphics.color_grading` (alias `graphics.post_process`) | 0..1 | Color grading Retina do iPad |
 | `graphics.brightness` / `contrast` / `saturation` | 0..100 | Ajustes de imagem |
 | `graphics.texture_replacements` | 0..1 | Texturas de `modloader/` |
 | `ps2.pipeline` | 0..1 | Liga o pipeline de efeitos do PS2 |
 | `ps2.timecycle` | 0..2 | 0 = iPad/Recomp, 1 = PS2 original, 2 = híbrido |
-| `ps2.radiosity`, `ps2.color_filter`, `ps2.trails`, `ps2.speed_blur` | 0..1 | Efeitos individuais |
+| `ps2.radiosity`, `ps2.color_filter`, `ps2.trails`, `ps2.speed_blur` | 0..1 | Efeitos individuais (`ps2.speed_blur` só funciona desde 2026-11-25: lia a velocidade do veículo no campo errado) |
+| `camera.speed_fx` | 0..1 | Câmera de alta velocidade (padrão 1): FOV até +8° a 200 km/h e tremor de tela estilo SpeedFX do SA (de 100 km/h, máx. a 180; no passe do pipeline PS2) |
 | `ps2.*_intensity` | 0..200 | Intensidade (%) |
 
 ## Mundo (HD World e distâncias — ver [HD_WORLD.md](HD_WORLD.md))
