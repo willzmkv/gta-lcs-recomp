@@ -151,6 +151,7 @@ public:
     void set_color_grading(float brightness_mul, float contrast_mul, float saturation_mul);
     void set_texture_stochastic(uint32_t tex_id, bool enabled);
     void set_stochastic_mode(int mode);
+    void set_anisotropy(int max_anisotropy);  // mipmapped textures; 0/1 = trilinear
     void queue_ps2_post_process(const Ps2PostProcessParams& params);
     void flush_pending_ps2_post_process();
     void apply_ps2_post_process(const Ps2PostProcessParams& params);

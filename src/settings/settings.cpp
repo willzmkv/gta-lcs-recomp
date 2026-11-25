@@ -236,6 +236,9 @@ void apply_live() {
     int stochastic_mode = g_settings.stochastic_textures;
     if (const char* e = std::getenv("LCS_STOCHASTIC"); e && *e) stochastic_mode = std::atoi(e); // A/B tests
     lcs::graphics::RenderBridge::instance().set_stochastic_mode(stochastic_mode);
+    int aniso = g_settings.display_aniso;
+    if (const char* e = std::getenv("LCS_ANISO"); e && *e) aniso = std::atoi(e); // A/B tests
+    lcs::graphics::RenderBridge::instance().set_anisotropy(aniso);
 
     // Apply iPad Color Grading
     if (g_settings.color_grading) {

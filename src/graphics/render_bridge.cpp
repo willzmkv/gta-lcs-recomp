@@ -502,6 +502,17 @@ bool decode_pvrtc_rgba8(uint32_t width, uint32_t height, bool is_2bpp, bool has_
     return true;
 }
 
+// GL_NEAREST_MIPMAP_NEAREST .. GL_LINEAR_MIPMAP_LINEAR: the game samples this texture's mip
+// chain (uploadPVRTexture and lglCreateTexture2D set the filter before uploading level 0).
+// LCS_MIPMAPS=0 keeps every texture at one level (A/B).
+bool wants_mip_chain(uint32_t min_filter) {
+    static const bool s_enabled = [] {
+        const char* e = std::getenv("LCS_MIPMAPS");
+        return !(e && *e == '0');
+    }();
+    return s_enabled && min_filter >= 0x2700u && min_filter <= 0x2703u;
+}
+
 } // namespace
 
 RenderBridge& RenderBridge::instance() {
@@ -831,6 +842,14 @@ void RenderBridge::set_stochastic_mode(int mode) {
     d3d12::set_d3d12_stochastic_mode(mode);
 #else
     (void)mode;
+#endif
+}
+
+void RenderBridge::set_anisotropy(int max_anisotropy) {
+#if defined(LCS_ENABLE_D3D12)
+    d3d12::set_d3d12_anisotropy(max_anisotropy);
+#else
+    (void)max_anisotropy;
 #endif
 }
 
@@ -1518,9 +1537,11 @@ void RenderBridge::gl_tex_image_2d(uint32_t target, int32_t level, int32_t inter
         return;
     }
 
+    bool want_mips = false;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         auto& tex = m_textures[id];
+        want_mips = wants_mip_chain(tex.min_filter);
         tex.id = id;
         tex.target = target;
         tex.width = static_cast<uint32_t>(width);
@@ -1545,7 +1566,7 @@ void RenderBridge::gl_tex_image_2d(uint32_t target, int32_t level, int32_t inter
         uint32_t eff_fmt = (format != 0) ? format : static_cast<uint32_t>(internal_format);
         const auto td0 = tex_audit ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
         d3d12::upload_d3d12_texture(id, static_cast<uint32_t>(width), static_cast<uint32_t>(height),
-                                    eff_fmt, type, pixels);
+                                    eff_fmt, type, pixels, want_mips);
         if (tex_audit) {
             d3d_ns = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - td0).count());
         }
@@ -1651,8 +1672,14 @@ void RenderBridge::gl_compressed_tex_image_2d(uint32_t target, int32_t level, ui
         TexturePipeline::instance().enabled()) {
         const uint32_t id = m_bound_textures[m_active_tex_unit];
         if (id == 0) return;
+        bool want_mips = false;
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            auto it = m_textures.find(id);
+            want_mips = (it != m_textures.end()) && wants_mip_chain(it->second.min_filter);
+        }
         auto job = TexturePipeline::instance().submit(internal_format, static_cast<uint32_t>(width),
-                                                      static_cast<uint32_t>(height), image_size, data);
+                                                      static_cast<uint32_t>(height), image_size, data, want_mips);
         if (job) {
             {
                 std::lock_guard<std::mutex> lock(m_mutex);
@@ -1704,9 +1731,11 @@ void RenderBridge::gl_compressed_tex_image_2d(uint32_t target, int32_t level, ui
     if (m_backend == RenderBackend::Direct3D12 && d3d12::is_d3d12_initialized()) {
         const uint32_t id = m_bound_textures[m_active_tex_unit];
         if (id == 0) return;
+        uint32_t mip_levels = 1;
         {
             std::lock_guard<std::mutex> lock(m_mutex);
             auto& tex = m_textures[id];
+            if (wants_mip_chain(tex.min_filter)) mip_levels = 0;  // build below, outside the lock
             tex.id = id;
             tex.target = target;
             tex.width = static_cast<uint32_t>(width);
@@ -1716,8 +1745,12 @@ void RenderBridge::gl_compressed_tex_image_2d(uint32_t target, int32_t level, ui
             tex.type = 0x1401u;
             if (!tex.pixels.empty()) std::vector<uint8_t>().swap(tex.pixels);
         }
+        if (mip_levels == 0) {
+            mip_levels = build_mip_chain(rgba, static_cast<uint32_t>(width), static_cast<uint32_t>(height));
+        }
         const auto td0 = s_tex_audit ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
-        d3d12::upload_d3d12_texture_rgba8(id, static_cast<uint32_t>(width), static_cast<uint32_t>(height), std::move(rgba));
+        d3d12::upload_d3d12_texture_rgba8(id, static_cast<uint32_t>(width), static_cast<uint32_t>(height),
+                                          std::move(rgba), mip_levels);
         const auto td1 = s_tex_audit ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
         uint64_t pump_ns = 0;
         static auto s_last_pump = std::chrono::steady_clock::now();

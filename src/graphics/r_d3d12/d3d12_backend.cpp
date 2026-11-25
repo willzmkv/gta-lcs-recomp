@@ -41,6 +41,9 @@ constexpr uint32_t kSrvPerFrame = 65536;         // per-frame dynamic tables (PS
 constexpr uint32_t kMaxDsvDescriptors = 32;
 constexpr size_t   kStaticVramChunkBytes = 32ULL * 1024 * 1024;
 constexpr size_t   kStaticVramMaxBytes = 384ULL * 1024 * 1024;
+constexpr uint32_t kSamplerTablesPerSet = 9;   // 3 AddressU x 3 AddressV
+constexpr uint32_t kSamplerSets = 5;           // trilinear, anisotropic 2x/4x/8x/16x
+constexpr uint32_t kSamplerHeapSize = 512;     // >= kSamplerSets * kSamplerTablesPerSet * 8
 
 struct FenceEventHandle {
     HANDLE handle = nullptr;
@@ -68,6 +71,7 @@ struct D3D12TextureEntry {
     uint32_t dsv_slot = 0;
     uint32_t width = 0;
     uint32_t height = 0;
+    uint32_t mip_levels = 1;  // >1: full chain packed in the staging pixels (build_mip_chain)
     bool is_depth = false;
     bool in_srv_state = false;
     bool in_dsv_state = false;
@@ -451,6 +455,8 @@ D3D12State g_d3d;
 constexpr uint32_t kStochasticIdLimit = 1u << 20;
 std::atomic<uint8_t> g_stochastic_ids[kStochasticIdLimit];
 std::atomic<int> g_stochastic_mode{0};
+// Sampler set for mipmapped textures (0 = trilinear, n = anisotropic 2^n x; set_d3d12_anisotropy)
+std::atomic<uint32_t> g_aniso_sampler_set{0};
 
 void log_hresult_failure(const char* stage, HRESULT hr) {
     std::cerr << "[D3D12] " << stage << " failed (HRESULT=0x"
@@ -697,9 +703,10 @@ std::vector<uint8_t> unpack_pixels_to_rgba8(uint32_t width, uint32_t height,
     return rgba;
 }
 
-// Recycled RGBA8 Texture2D resources keyed by size. Creating a committed resource costs
-// ~0.8 ms; streaming keeps retiring and requesting the same handful of sizes. Accessed from
-// the render thread and from texture pipeline workers (ID3D12Device is free-threaded).
+// Recycled RGBA8 Texture2D resources keyed by size and mip count. Creating a committed
+// resource costs ~0.8 ms; streaming keeps retiring and requesting the same handful of sizes.
+// Accessed from the render thread and from texture pipeline workers (ID3D12Device is
+// free-threaded).
 struct ColorTexturePool {
     std::mutex mtx;
     std::unordered_map<uint64_t, std::vector<std::pair<ComPtr<ID3D12Resource>, bool>>> free;
@@ -708,25 +715,28 @@ struct ColorTexturePool {
 };
 ColorTexturePool g_tex_pool;
 
-inline uint64_t color_pool_key(uint32_t w, uint32_t h) { return (uint64_t(w) << 32) | h; }
+inline uint64_t color_pool_key(uint32_t w, uint32_t h, uint32_t mips) {
+    return (uint64_t(w) << 32) | (uint64_t(mips) << 24) | h;
+}
 
 bool is_poolable_color_texture(ID3D12Resource* res) {
     if (!res) return false;
     const D3D12_RESOURCE_DESC d = res->GetDesc();
     return d.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D && d.Format == DXGI_FORMAT_R8G8B8A8_UNORM &&
-           d.MipLevels == 1 && d.DepthOrArraySize == 1 && d.SampleDesc.Count == 1 &&
+           d.DepthOrArraySize == 1 && d.SampleDesc.Count == 1 &&
            d.Flags == D3D12_RESOURCE_FLAG_NONE;
 }
 
-// Takes a pooled texture of this size or creates one. Thread-safe.
-ComPtr<ID3D12Resource> acquire_color_texture(uint32_t w, uint32_t h, bool& in_srv_state) {
+// Takes a pooled texture of this size and mip count or creates one. Thread-safe.
+ComPtr<ID3D12Resource> acquire_color_texture(uint32_t w, uint32_t h, uint32_t mips, bool& in_srv_state) {
+    mips = std::max(1u, mips);
     {
         std::lock_guard<std::mutex> lk(g_tex_pool.mtx);
-        auto it = g_tex_pool.free.find(color_pool_key(w, h));
+        auto it = g_tex_pool.free.find(color_pool_key(w, h, mips));
         if (it != g_tex_pool.free.end() && !it->second.empty()) {
             auto entry = std::move(it->second.back());
             it->second.pop_back();
-            g_tex_pool.bytes -= size_t(w) * h * 4u;
+            g_tex_pool.bytes -= lcs::graphics::mip_chain_bytes(w, h, mips);
             in_srv_state = entry.second;
             return std::move(entry.first);
         }
@@ -741,7 +751,7 @@ ComPtr<ID3D12Resource> acquire_color_texture(uint32_t w, uint32_t h, bool& in_sr
     desc.Width = w;
     desc.Height = h;
     desc.DepthOrArraySize = 1;
-    desc.MipLevels = 1;
+    desc.MipLevels = static_cast<UINT16>(mips);
     desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
     desc.SampleDesc.Count = 1;
     if (FAILED(device->CreateCommittedResource(&heap_props, D3D12_HEAP_FLAG_NONE, &desc,
@@ -756,15 +766,16 @@ ComPtr<ID3D12Resource> acquire_color_texture(uint32_t w, uint32_t h, bool& in_sr
 void release_color_texture(ComPtr<ID3D12Resource> res, bool in_srv_state) {
     if (!res) return;
     const D3D12_RESOURCE_DESC d = res->GetDesc();
-    const size_t sz = size_t(d.Width) * d.Height * 4u;
+    const uint32_t w = static_cast<uint32_t>(d.Width);
+    const size_t sz = lcs::graphics::mip_chain_bytes(w, d.Height, d.MipLevels);
     std::lock_guard<std::mutex> lk(g_tex_pool.mtx);
     if (g_tex_pool.bytes + sz > g_tex_pool.budget) return;
     g_tex_pool.bytes += sz;
-    g_tex_pool.free[color_pool_key(static_cast<uint32_t>(d.Width), d.Height)].emplace_back(std::move(res), in_srv_state);
+    g_tex_pool.free[color_pool_key(w, d.Height, d.MipLevels)].emplace_back(std::move(res), in_srv_state);
 }
 
-void* pipeline_acquire_resource(uint32_t w, uint32_t h, bool& in_srv_state) {
-    return acquire_color_texture(w, h, in_srv_state).Detach();
+void* pipeline_acquire_resource(uint32_t w, uint32_t h, uint32_t mips, bool& in_srv_state) {
+    return acquire_color_texture(w, h, mips, in_srv_state).Detach();
 }
 
 void pipeline_release_resource(void* res, bool in_srv_state) {
@@ -789,8 +800,8 @@ bool record_texture_upload(uint32_t tex_id, D3D12TextureEntry& tex) {
     if (!tex.pending_upload || !tex.resource || !g_d3d.frame_recording) return !tex.pending_upload;
     uint32_t w = tex.full_upload ? tex.width : tex.sub_w;
     uint32_t h = tex.full_upload ? tex.height : tex.sub_h;
-    const uint8_t* src_pixels = !tex.rgba_staging.empty() ? tex.rgba_staging.data()
-                              : (tex.rgba_shared ? tex.rgba_shared->data() : nullptr);
+    const std::vector<uint8_t>* src_vec = !tex.rgba_staging.empty() ? &tex.rgba_staging : tex.rgba_shared.get();
+    const uint8_t* src_pixels = src_vec ? src_vec->data() : nullptr;
     if (w == 0 || h == 0 || !src_pixels) {
         tex.pending_upload = false;
         std::vector<uint8_t>().swap(tex.rgba_staging);
@@ -798,23 +809,46 @@ bool record_texture_upload(uint32_t tex_id, D3D12TextureEntry& tex) {
         return true;
     }
 
-    uint32_t src_row_bytes = w * 4;
-    uint32_t dst_row_pitch = (src_row_bytes + D3D12_TEXTURE_DATA_PITCH_ALIGNMENT - 1) &
-                             ~(D3D12_TEXTURE_DATA_PITCH_ALIGNMENT - 1);
-    size_t total_upload = static_cast<size_t>(dst_row_pitch) * h;
+    // Full uploads carry the whole mip chain (packed level after level); a sub-rectangle only
+    // touches level 0. Each level gets its own placed footprint in the upload ring.
+    struct LevelCopy {
+        size_t ring_offset;
+        size_t src_offset;
+        uint32_t w, h, pitch;
+    };
+    std::array<LevelCopy, 16> levels{};
+    uint32_t level_count = tex.full_upload ? std::clamp(tex.mip_levels, 1u, 16u) : 1u;
+    if (level_count > 1 && src_vec->size() < lcs::graphics::mip_chain_bytes(w, h, level_count)) level_count = 1;
+    size_t total_upload = 0;
+    size_t src_offset = 0;
+    for (uint32_t l = 0, lw = w, lh = h; l < level_count; ++l) {
+        const uint32_t pitch = (lw * 4u + D3D12_TEXTURE_DATA_PITCH_ALIGNMENT - 1) &
+                               ~(D3D12_TEXTURE_DATA_PITCH_ALIGNMENT - 1);
+        total_upload = (total_upload + D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT - 1) &
+                       ~size_t(D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT - 1);
+        levels[l] = {total_upload, src_offset, lw, lh, pitch};
+        total_upload += size_t(pitch) * lh;
+        src_offset += size_t(lw) * lh * 4u;
+        lw = std::max(1u, lw >> 1);
+        lh = std::max(1u, lh >> 1);
+    }
 
     UploadAllocation alloc;
     if (!alloc_frame_upload(total_upload, D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT, alloc)) {
         return false;
     }
 
-    if (dst_row_pitch == src_row_bytes) {
-        std::memcpy(alloc.cpu_ptr, src_pixels, static_cast<size_t>(src_row_bytes) * h);
-    } else {
-        for (uint32_t y = 0; y < h; y++) {
-            std::memcpy(alloc.cpu_ptr + static_cast<size_t>(y) * dst_row_pitch,
-                        src_pixels + static_cast<size_t>(y) * src_row_bytes,
-                        src_row_bytes);
+    for (uint32_t l = 0; l < level_count; ++l) {
+        const LevelCopy& lc = levels[l];
+        const uint32_t row_bytes = lc.w * 4u;
+        uint8_t* dst = alloc.cpu_ptr + lc.ring_offset;
+        const uint8_t* src = src_pixels + lc.src_offset;
+        if (lc.pitch == row_bytes) {
+            std::memcpy(dst, src, static_cast<size_t>(row_bytes) * lc.h);
+        } else {
+            for (uint32_t y = 0; y < lc.h; y++) {
+                std::memcpy(dst + static_cast<size_t>(y) * lc.pitch, src + static_cast<size_t>(y) * row_bytes, row_bytes);
+            }
         }
     }
 
@@ -828,24 +862,25 @@ bool record_texture_upload(uint32_t tex_id, D3D12TextureEntry& tex) {
         g_d3d.command_list->ResourceBarrier(1, &b);
     }
 
-    D3D12_TEXTURE_COPY_LOCATION dst_loc{};
-    dst_loc.pResource = tex.resource.Get();
-    dst_loc.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
-    dst_loc.SubresourceIndex = 0;
+    const UINT dst_x = tex.full_upload ? 0 : static_cast<UINT>(std::max(0, tex.sub_x));
+    const UINT dst_y = tex.full_upload ? 0 : static_cast<UINT>(std::max(0, tex.sub_y));
+    for (uint32_t l = 0; l < level_count; ++l) {
+        D3D12_TEXTURE_COPY_LOCATION dst_loc{};
+        dst_loc.pResource = tex.resource.Get();
+        dst_loc.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+        dst_loc.SubresourceIndex = l;
 
-    D3D12_TEXTURE_COPY_LOCATION src_loc{};
-    src_loc.pResource = g_d3d.upload_ring.Get();
-    src_loc.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
-    src_loc.PlacedFootprint.Offset = alloc.buffer_offset;
-    src_loc.PlacedFootprint.Footprint.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
-    src_loc.PlacedFootprint.Footprint.Width = w;
-    src_loc.PlacedFootprint.Footprint.Height = h;
-    src_loc.PlacedFootprint.Footprint.Depth = 1;
-    src_loc.PlacedFootprint.Footprint.RowPitch = dst_row_pitch;
-
-    UINT dst_x = tex.full_upload ? 0 : static_cast<UINT>(std::max(0, tex.sub_x));
-    UINT dst_y = tex.full_upload ? 0 : static_cast<UINT>(std::max(0, tex.sub_y));
-    g_d3d.command_list->CopyTextureRegion(&dst_loc, dst_x, dst_y, 0, &src_loc, nullptr);
+        D3D12_TEXTURE_COPY_LOCATION src_loc{};
+        src_loc.pResource = g_d3d.upload_ring.Get();
+        src_loc.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+        src_loc.PlacedFootprint.Offset = alloc.buffer_offset + levels[l].ring_offset;
+        src_loc.PlacedFootprint.Footprint.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        src_loc.PlacedFootprint.Footprint.Width = levels[l].w;
+        src_loc.PlacedFootprint.Footprint.Height = levels[l].h;
+        src_loc.PlacedFootprint.Footprint.Depth = 1;
+        src_loc.PlacedFootprint.Footprint.RowPitch = levels[l].pitch;
+        g_d3d.command_list->CopyTextureRegion(&dst_loc, l == 0 ? dst_x : 0, l == 0 ? dst_y : 0, 0, &src_loc, nullptr);
+    }
 
     D3D12_RESOURCE_BARRIER b_done{};
     b_done.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
@@ -891,7 +926,7 @@ void create_texture_srv(D3D12TextureEntry& tex) {
     srv_desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
     srv_desc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
     srv_desc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-    srv_desc.Texture2D.MipLevels = 1;
+    srv_desc.Texture2D.MipLevels = std::max(1u, tex.mip_levels);
     g_d3d.device->CreateShaderResourceView(tex.resource.Get(), &srv_desc, cpu_srv_handle(tex.cpu_slot));
     tex.srv_gen = ++g_d3d.next_srv_gen;
     if (tex.srv_gen == 0) tex.srv_gen = ++g_d3d.next_srv_gen;
@@ -904,11 +939,14 @@ void attach_async_texture(uint32_t tex_id, D3D12TextureEntry& tex) {
     tex.async_job.reset();
     if (!job || !job->ok || !job->rgba) return;
 
-    const bool size_changed = (tex.width != job->width || tex.height != job->height || tex.is_depth);
+    const uint32_t mips = std::max(1u, job->mip_levels);
+    const bool size_changed = (tex.width != job->width || tex.height != job->height ||
+                               tex.mip_levels != mips || tex.is_depth);
     if (job->gpu_resource || size_changed || !tex.resource) {
         retire_texture_resource(tex);
         tex.width = job->width;
         tex.height = job->height;
+        tex.mip_levels = mips;
         tex.is_depth = false;
         tex.in_dsv_state = false;
         if (job->gpu_resource) {
@@ -916,7 +954,7 @@ void attach_async_texture(uint32_t tex_id, D3D12TextureEntry& tex) {
             tex.in_srv_state = job->gpu_in_srv_state;
             job->gpu_resource = nullptr;
         } else {
-            tex.resource = acquire_color_texture(tex.width, tex.height, tex.in_srv_state);
+            tex.resource = acquire_color_texture(tex.width, tex.height, tex.mip_levels, tex.in_srv_state);
             if (!tex.resource) return;
         }
         create_texture_srv(tex);
@@ -1240,7 +1278,11 @@ bool create_root_signature() {
         return false;
     }
 
-    // Initialize sampler descriptor heap with 9 tables of 8 samplers (3 AddressU x 3 AddressV: WRAP, CLAMP, MIRROR)
+    // Sampler descriptor heap: kSamplerSets sets of 9 tables of 8 samplers (3 AddressU x 3
+    // AddressV: WRAP, CLAMP, MIRROR). Set 0 is trilinear (tables 0..8, also used directly by the
+    // post-process and video passes); sets 1..4 are anisotropic 2x/4x/8x/16x for draws whose
+    // main texture is mipmapped (display.aniso). All sets stay fixed, so changing the option never
+    // rewrites descriptors the GPU may still be reading.
     static constexpr D3D12_TEXTURE_ADDRESS_MODE kAddrModes[3] = {
         D3D12_TEXTURE_ADDRESS_MODE_WRAP,
         D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
@@ -1248,25 +1290,27 @@ bool create_root_signature() {
     };
     D3D12_CPU_DESCRIPTOR_HANDLE sampler_cpu = g_d3d.sampler_heap->GetCPUDescriptorHandleForHeapStart();
     uint32_t initialized_samplers = 0;
-    for (uint32_t u_mode = 0; u_mode < 3; u_mode++) {
-        for (uint32_t v_mode = 0; v_mode < 3; v_mode++) {
-            for (uint32_t slot = 0; slot < 8; slot++) {
-                D3D12_SAMPLER_DESC samp_desc{};
-                samp_desc.Filter = D3D12_FILTER_MIN_MAG_MIP_LINEAR;
-                samp_desc.MaxAnisotropy = 1;
-                samp_desc.ComparisonFunc = D3D12_COMPARISON_FUNC_ALWAYS;
-                samp_desc.MaxLOD = D3D12_FLOAT32_MAX;
-                samp_desc.AddressU = kAddrModes[u_mode];
-                samp_desc.AddressV = kAddrModes[v_mode];
-                samp_desc.AddressW = D3D12_TEXTURE_ADDRESS_MODE_WRAP;
+    for (uint32_t set = 0; set < kSamplerSets; set++) {
+        for (uint32_t u_mode = 0; u_mode < 3; u_mode++) {
+            for (uint32_t v_mode = 0; v_mode < 3; v_mode++) {
+                for (uint32_t slot = 0; slot < 8; slot++) {
+                    D3D12_SAMPLER_DESC samp_desc{};
+                    samp_desc.Filter = (set == 0) ? D3D12_FILTER_MIN_MAG_MIP_LINEAR : D3D12_FILTER_ANISOTROPIC;
+                    samp_desc.MaxAnisotropy = (set == 0) ? 1u : (1u << set);
+                    samp_desc.ComparisonFunc = D3D12_COMPARISON_FUNC_ALWAYS;
+                    samp_desc.MaxLOD = D3D12_FLOAT32_MAX;
+                    samp_desc.AddressU = kAddrModes[u_mode];
+                    samp_desc.AddressV = kAddrModes[v_mode];
+                    samp_desc.AddressW = D3D12_TEXTURE_ADDRESS_MODE_WRAP;
 
-                g_d3d.device->CreateSampler(&samp_desc, sampler_cpu);
-                sampler_cpu.ptr += g_d3d.sampler_descriptor_size;
-                ++initialized_samplers;
+                    g_d3d.device->CreateSampler(&samp_desc, sampler_cpu);
+                    sampler_cpu.ptr += g_d3d.sampler_descriptor_size;
+                    ++initialized_samplers;
+                }
             }
         }
     }
-    for (; initialized_samplers < 128; ++initialized_samplers) {
+    for (; initialized_samplers < kSamplerHeapSize; ++initialized_samplers) {
         D3D12_SAMPLER_DESC samp_desc{};
         samp_desc.Filter = D3D12_FILTER_MIN_MAG_MIP_LINEAR;
         samp_desc.MaxAnisotropy = 1;
@@ -1995,9 +2039,9 @@ bool init_d3d12_device(void* native_window, uint32_t width, uint32_t height) {
     }
     g_d3d.srv_descriptor_size = g_d3d.device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
 
-    // Sampler descriptor heap (9 tables * 8 samplers = 72 descriptors for wrap/clamp/mirror combos)
+    // Sampler descriptor heap (kSamplerSets sets x 9 tables x 8 samplers; see create_root_signature)
     D3D12_DESCRIPTOR_HEAP_DESC sampler_desc{};
-    sampler_desc.NumDescriptors = 128; // 9 tables * 8 samplers + headroom
+    sampler_desc.NumDescriptors = kSamplerHeapSize;
     sampler_desc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER;
     sampler_desc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
     hr = g_d3d.device->CreateDescriptorHeap(&sampler_desc, IID_PPV_ARGS(&g_d3d.sampler_heap));
@@ -2343,6 +2387,15 @@ void set_d3d12_texture_stochastic(uint32_t tex_id, bool enabled) {
 
 void set_d3d12_stochastic_mode(int mode) {
     g_stochastic_mode.store(std::clamp(mode, 0, 2), std::memory_order_relaxed);
+}
+
+void set_d3d12_anisotropy(int max_anisotropy) {
+    uint32_t set = 0;
+    while (set + 1 < kSamplerSets && (2 << set) <= max_anisotropy) ++set;
+    if (g_aniso_sampler_set.exchange(set, std::memory_order_relaxed) != set) {
+        std::cout << "[D3D12] Mipmapped textures: " << (set ? std::to_string(1u << set) + "x anisotropic" : std::string("trilinear"))
+                  << " filtering.\n";
+    }
 }
 
 void set_d3d12_color_grading(float brightness_mul, float contrast_mul, float saturation_mul) {
@@ -2913,25 +2966,29 @@ void unregister_d3d12_program(uint32_t prog_id) {
 
 namespace {
 
-// Allocate/resize GPU Texture2D resource & CPU SRV descriptor if dimensions/depth changed.
+// Allocate/resize GPU Texture2D resource & CPU SRV descriptor if dimensions/depth/mips changed.
 bool prepare_d3d12_texture_entry(uint32_t tex_id, uint32_t width, uint32_t height,
-                                 bool is_depth_fmt, D3D12TextureEntry*& out_tex) {
+                                 bool is_depth_fmt, uint32_t mip_levels, D3D12TextureEntry*& out_tex) {
     auto& tex = g_d3d.textures[tex_id];
     // A synchronous upload supersedes any decode still in flight for this texture.
     tex.async_job.reset();
     if (!ensure_cpu_srv_slot(tex)) return false;
+    if (is_depth_fmt) mip_levels = 1;
+    mip_levels = std::max(1u, mip_levels);
 
-    const bool need_realloc = (!tex.resource || tex.width != width || tex.height != height || tex.is_depth != is_depth_fmt);
+    const bool need_realloc = (!tex.resource || tex.width != width || tex.height != height ||
+                               tex.is_depth != is_depth_fmt || tex.mip_levels != mip_levels);
     if (need_realloc) {
         retire_texture_resource(tex);
         tex.width = width;
         tex.height = height;
+        tex.mip_levels = mip_levels;
         tex.is_depth = is_depth_fmt;
         tex.in_srv_state = false;
         tex.in_dsv_state = false;
 
         if (!is_depth_fmt) {
-            tex.resource = acquire_color_texture(width, height, tex.in_srv_state);
+            tex.resource = acquire_color_texture(width, height, mip_levels, tex.in_srv_state);
             if (!tex.resource) {
                 std::cerr << "[D3D12] Texture2D allocation failed (" << width << "x" << height << ").\n";
                 return false;
@@ -2968,6 +3025,9 @@ bool prepare_d3d12_texture_entry(uint32_t tex_id, uint32_t width, uint32_t heigh
         if (FAILED(hr)) {
             log_hresult_failure("CreateCommittedResource (Texture2D)", hr);
             return false;
+        }
+        if (is_depth_fmt) {
+            std::cout << "[D3D12] Depth texture " << tex_id << ": " << width << "x" << height << "\n";
         }
 
         D3D12_SHADER_RESOURCE_VIEW_DESC srv_desc{};
@@ -3006,16 +3066,20 @@ bool prepare_d3d12_texture_entry(uint32_t tex_id, uint32_t width, uint32_t heigh
 } // namespace
 
 void upload_d3d12_texture(uint32_t tex_id, uint32_t width, uint32_t height,
-                          uint32_t format, uint32_t type, const void* pixels) {
+                          uint32_t format, uint32_t type, const void* pixels, bool want_mips) {
     if (!g_d3d.initialized || tex_id == 0 || width == 0 || height == 0) return;
     TmpScopedNsTimer tx_timer(g_d3d.tmp_audit_enabled, &g_d3d.tmp_tex_ns);
 
     const bool is_depth_fmt = (format == 0x1902 || format == 0x81A5 || format == 0x81A6 ||
                                format == 0x81A7 || format == 0x88F0);
+    // No pixels: a render target or a texture filled later by sub-uploads, never mipmapped.
+    const uint32_t mips = (want_mips && pixels && !is_depth_fmt) ? lcs::graphics::mip_level_count(width, height) : 1u;
     D3D12TextureEntry* tex = nullptr;
-    if (!prepare_d3d12_texture_entry(tex_id, width, height, is_depth_fmt, tex) || !tex) return;
+    if (!prepare_d3d12_texture_entry(tex_id, width, height, is_depth_fmt, mips, tex) || !tex) return;
 
     tex->rgba_staging = unpack_pixels_to_rgba8(width, height, format, type, pixels);
+    if (mips > 1) lcs::graphics::build_mip_chain(tex->rgba_staging, width, height);
+    tex->rgba_shared.reset();
     tex->full_upload = true;
     if (!tex->pending_upload) {
         tex->pending_upload = true;
@@ -3024,14 +3088,15 @@ void upload_d3d12_texture(uint32_t tex_id, uint32_t width, uint32_t height,
 }
 
 void upload_d3d12_texture_rgba8(uint32_t tex_id, uint32_t width, uint32_t height,
-                                std::vector<uint8_t>&& rgba_pixels) {
+                                std::vector<uint8_t>&& rgba_pixels, uint32_t mip_levels) {
     if (!g_d3d.initialized || tex_id == 0 || width == 0 || height == 0) return;
     TmpScopedNsTimer tx_timer(g_d3d.tmp_audit_enabled, &g_d3d.tmp_tex_ns);
 
     D3D12TextureEntry* tex = nullptr;
-    if (!prepare_d3d12_texture_entry(tex_id, width, height, false, tex) || !tex) return;
+    if (!prepare_d3d12_texture_entry(tex_id, width, height, false, mip_levels, tex) || !tex) return;
 
     tex->rgba_staging = std::move(rgba_pixels);
+    tex->rgba_shared.reset();
     tex->full_upload = true;
     if (!tex->pending_upload) {
         tex->pending_upload = true;
@@ -3068,6 +3133,18 @@ void update_d3d12_texture_sub(uint32_t tex_id, int32_t xoffset, int32_t yoffset,
         flush_pending_texture_uploads();
     }
     tex.rgba_staging = unpack_pixels_to_rgba8(width, height, format, type, pixels);
+    tex.rgba_shared.reset();
+    // Replacing the whole top level of a mipmapped texture (recycled texture names): rebuild the
+    // chain so the smaller levels do not keep the previous image.
+    if (tex.mip_levels > 1 && xoffset == 0 && yoffset == 0 && width == tex.width && height == tex.height) {
+        lcs::graphics::build_mip_chain(tex.rgba_staging, width, height);
+        tex.full_upload = true;
+        if (!tex.pending_upload) {
+            tex.pending_upload = true;
+            g_d3d.pending_texture_uploads.push_back(tex_id);
+        }
+        return;
+    }
     tex.full_upload = false;
     tex.sub_x = xoffset;
     tex.sub_y = yoffset;
@@ -3226,10 +3303,16 @@ bool resolve_srv_table(const uint32_t bound_textures[8],
                        uint32_t& out_dst_slot,
                        uint32_t& out_sampler_table) {
     g_d3d.draw_sto_mask = stochastic_mask_for(bound_textures);
-    auto addr_mode_idx = [](uint32_t wrap) -> uint32_t {
-        if (wrap == 0x812F || wrap == 0x2900) return 1u; // GL_CLAMP_TO_EDGE / GL_CLAMP
-        if (wrap == 0x8370) return 2u;                   // GL_MIRRORED_REPEAT
-        return 0u;                                       // GL_REPEAT
+    // The sampler table follows the first bound texture: its wrap modes, and the anisotropic set
+    // when it is mipmapped (non-mipmapped textures, render targets and UI keep trilinear).
+    const uint32_t aniso_off = kSamplerTablesPerSet * g_aniso_sampler_set.load(std::memory_order_relaxed);
+    auto table_for = [aniso_off](const D3D12TextureEntry& t) -> uint32_t {
+        auto addr_mode_idx = [](uint32_t wrap) -> uint32_t {
+            if (wrap == 0x812F || wrap == 0x2900) return 1u; // GL_CLAMP_TO_EDGE / GL_CLAMP
+            if (wrap == 0x8370) return 2u;                   // GL_MIRRORED_REPEAT
+            return 0u;                                       // GL_REPEAT
+        };
+        return addr_mode_idx(t.wrap_s) * 3u + addr_mode_idx(t.wrap_t) + (t.mip_levels > 1 ? aniso_off : 0u);
     };
     const bool only_two = ((bound_textures[2] | bound_textures[3] | bound_textures[4] |
                             bound_textures[5] | bound_textures[6] | bound_textures[7]) == 0);
@@ -3239,10 +3322,10 @@ bool resolve_srv_table(const uint32_t bound_textures[8],
         uint32_t c0 = 0, g0 = 0, c1 = 0, g1 = 0;
         uint32_t sampler_table = 0;
         if (t0) {
-            sampler_table = addr_mode_idx(t0->wrap_s) * 3u + addr_mode_idx(t0->wrap_t);
+            sampler_table = table_for(*t0);
             if (t0->resource && t0->in_srv_state) { c0 = t0->cpu_slot; g0 = t0->srv_gen; }
         } else if (t1) {
-            sampler_table = addr_mode_idx(t1->wrap_s) * 3u + addr_mode_idx(t1->wrap_t);
+            sampler_table = table_for(*t1);
         }
         if (t1 && t1->resource && t1->in_srv_state) {
             c1 = t1->cpu_slot; g1 = t1->srv_gen;
@@ -3280,7 +3363,7 @@ bool resolve_srv_table(const uint32_t bound_textures[8],
         if (tid != 0) {
             if (D3D12TextureEntry* tit = lookup_tex_ready(tid)) {
                 if (!have_sampler) {
-                    sampler_table = addr_mode_idx(tit->wrap_s) * 3u + addr_mode_idx(tit->wrap_t);
+                    sampler_table = table_for(*tit);
                     have_sampler = true;
                 }
                 if (tit->resource && tit->in_srv_state) {

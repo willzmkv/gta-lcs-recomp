@@ -65,15 +65,19 @@ void set_d3d12_color_grading(float brightness_mul, float contrast_mul, float sat
 // SkyGfx, 2 sharpened blend weights that keep more contrast).
 void set_d3d12_texture_stochastic(uint32_t tex_id, bool enabled);
 void set_d3d12_stochastic_mode(int mode);
+// Maximum anisotropy for mipmapped textures (display.aniso: 0/1 = trilinear, 2..16).
+void set_d3d12_anisotropy(int max_anisotropy);
 void apply_d3d12_ps2_post_process(const Ps2PostProcessParams& params);
 
 bool register_d3d12_program(uint32_t prog_id, const TranslatedProgramHLSL& translated);
 void unregister_d3d12_program(uint32_t prog_id);
 
+// want_mips: build the full mip chain (the game samples it with a GL_*_MIPMAP_* filter).
 void upload_d3d12_texture(uint32_t tex_id, uint32_t width, uint32_t height,
-                          uint32_t format, uint32_t type, const void* pixels);
+                          uint32_t format, uint32_t type, const void* pixels, bool want_mips = false);
+// rgba_pixels holds mip_levels packed levels (lcs::graphics::build_mip_chain).
 void upload_d3d12_texture_rgba8(uint32_t tex_id, uint32_t width, uint32_t height,
-                                std::vector<uint8_t>&& rgba_pixels);
+                                std::vector<uint8_t>&& rgba_pixels, uint32_t mip_levels = 1);
 void update_d3d12_texture_sub(uint32_t tex_id, int32_t xoffset, int32_t yoffset,
                               uint32_t width, uint32_t height,
                               uint32_t format, uint32_t type, const void* pixels);

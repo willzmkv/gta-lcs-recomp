@@ -20,6 +20,7 @@
 
 #include <atomic>
 #include <condition_variable>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <mutex>
@@ -27,24 +28,43 @@
 
 namespace lcs::graphics {
 
+// --- Mip chains ---------------------------------------------------------------------------
+// Textures the game samples with a mipmap minification filter (GL_*_MIPMAP_*) get their full
+// mip chain on the GPU. The chain is built here from the decoded top level instead of decoding
+// the game's own PVRTC levels: box filtering RGBA8 costs a fraction of a PVRTC decode, and the
+// small PVRTC levels are the lossiest part of the file. Levels are stored tightly packed after
+// level 0, each half the size of the previous one (rounded down, minimum 1).
+
+// Levels down to 1x1.
+uint32_t mip_level_count(uint32_t width, uint32_t height);
+// Bytes of a packed RGBA8 chain with `levels` levels.
+size_t mip_chain_bytes(uint32_t width, uint32_t height, uint32_t levels);
+// Appends levels 1..N-1 to `rgba` (which holds level 0) and returns the level count, or 1 when
+// `rgba` is smaller than level 0. Colors are averaged weighted by alpha (no dark fringes from
+// transparent texels); cut-out textures (foliage, fences) keep their alpha-test coverage.
+uint32_t build_mip_chain(std::vector<uint8_t>& rgba, uint32_t width, uint32_t height);
+
 using TextureDecodeFn = bool (*)(uint32_t internal_format, uint32_t width, uint32_t height,
                                  int32_t image_size, const void* data, std::vector<uint8_t>& out);
 
 // Backend hooks for GPU resources, callable from any thread. `acquire` returns an owned
 // resource handle (or nullptr) and whether it is currently in the shader-resource state;
 // `release` takes back a handle that was never attached to a texture.
-using TextureResourceAcquireFn = void* (*)(uint32_t width, uint32_t height, bool& in_srv_state);
+using TextureResourceAcquireFn = void* (*)(uint32_t width, uint32_t height, uint32_t mip_levels,
+                                           bool& in_srv_state);
 using TextureResourceReleaseFn = void (*)(void* resource, bool in_srv_state);
 
 struct TextureJob {
     uint32_t internal_format = 0;
     uint32_t width = 0;
     uint32_t height = 0;
+    bool want_mips = false;    // build the full mip chain (texture_pipeline.h, "Mip chains")
     std::vector<uint8_t> src;  // copy of the compressed payload
 
     // Results, valid once done() is true
     bool ok = false;
-    std::shared_ptr<const std::vector<uint8_t>> rgba;
+    std::shared_ptr<const std::vector<uint8_t>> rgba;  // level 0, then the rest of the chain
+    uint32_t mip_levels = 1;
     void* gpu_resource = nullptr;  // owned until taken by the backend
     bool gpu_in_srv_state = false;
 
@@ -77,7 +97,7 @@ public:
     // Copies `image_size` bytes from `data` and queues the decode. Returns nullptr when the
     // pipeline is disabled; the caller then decodes synchronously.
     std::shared_ptr<TextureJob> submit(uint32_t internal_format, uint32_t width, uint32_t height,
-                                       int32_t image_size, const void* data);
+                                       int32_t image_size, const void* data, bool want_mips);
 
     // Makes sure the job is done: runs it on the calling thread if no worker picked it up yet,
     // otherwise waits for the worker.
@@ -85,10 +105,12 @@ public:
 
     struct Stats {
         uint64_t jobs = 0;
+        uint64_t mip_jobs = 0;
         uint64_t cache_hits = 0;
         uint64_t inline_runs = 0;
         uint64_t waits = 0;
         uint64_t decode_ns = 0;
+        uint64_t mip_ns = 0;
         uint64_t pixels = 0;
     };
     Stats stats() const;
