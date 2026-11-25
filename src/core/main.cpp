@@ -2430,6 +2430,20 @@ int main(int argc, char* argv[]) {
                 }
                 auto& free_aim = lcs::game::LCSFreeAim::instance();
                 free_aim.set_kb_look_flags(pc_controls.kb_look_left(), pc_controls.kb_look_right(), pc_controls.kb_look_behind());
+                {
+                    // Camera modes 7, 8, 34, 45 and 46 run CCam::Process_M16_1stPerson (sniper, rocket
+                    // launcher, M16 scope), which zooms on D-pad up / down: the mouse wheel zooms there.
+                    static const uint64_t s_cam_scope = image_game.find_symbol("TheCamera");
+                    bool scope = false;
+                    if (s_cam_scope) {
+                        const uint8_t idx = *reinterpret_cast<const uint8_t*>(s_cam_scope + 0x8fULL);
+                        if (idx <= 1) {
+                            const int16_t mode = *reinterpret_cast<const int16_t*>(s_cam_scope + 0x1a0ULL + idx * 0x298ULL + 0x1cULL);
+                            scope = (mode == 7 || mode == 8 || mode == 34 || mode == 45 || mode == 46);
+                        }
+                    }
+                    pc_controls.set_scope_zoom_context(scope);
+                }
                 free_aim.set_classic_ps2_triggers(input.classic_ps2_triggers());
                 const float pad_l2 = input.get_pad_axis(0, 4);
                 const float pad_r2 = input.get_pad_axis(0, 5);

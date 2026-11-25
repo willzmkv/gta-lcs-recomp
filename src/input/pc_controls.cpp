@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -101,6 +102,8 @@ void write_default_controls_ini(const std::string& path,
         << "LookBehindAlt=" << b.look_behind_alt << "\n"
         << "CameraMode=" << b.camera_mode << "\n"
         << "Map=" << b.map << "\n"
+        << "LeanForward=" << b.lean_forward << "\n"
+        << "LeanBack=" << b.lean_back << "\n"
         << "RadioNext=" << b.radio_next << "\n"
         << "Horn=" << b.horn << "\n"
         << "HornAlt=" << b.horn_alt << "\n"
@@ -203,6 +206,8 @@ void PCControls::load_or_create(const std::string& path) {
             else if (key == "LookBehindAlt") m_binds.look_behind_alt = parse_vk(val, m_binds.look_behind_alt);
             else if (key == "CameraMode") m_binds.camera_mode = parse_vk(val, m_binds.camera_mode);
             else if (key == "Map") m_binds.map = parse_vk(val, m_binds.map);
+            else if (key == "LeanForward") m_binds.lean_forward = parse_vk(val, m_binds.lean_forward);
+            else if (key == "LeanBack") m_binds.lean_back = parse_vk(val, m_binds.lean_back);
             else if (key == "RadioNext") m_binds.radio_next = parse_vk(val, m_binds.radio_next);
             else if (key == "Horn") m_binds.horn = parse_vk(val, m_binds.horn);
             else if (key == "HornAlt") m_binds.horn_alt = parse_vk(val, m_binds.horn_alt);
@@ -278,6 +283,19 @@ void PCControls::pulse_btn(int btn, int frames) {
         press_btn(btn);
     }
     m_pulse_frames[btn] = std::max(m_pulse_frames[btn], frames);
+}
+
+void PCControls::pulse_btn_ms(int btn, int ms) {
+    if (btn < 0 || btn >= 16) return;
+    const uint64_t now = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count());
+    if (m_pulse_until_ms[btn] == 0) {
+        press_btn(btn);
+        m_pulse_until_ms[btn] = now + static_cast<uint64_t>(ms);
+    } else {
+        // Another notch while held extends the hold (zooms further), as a longer press would.
+        m_pulse_until_ms[btn] += static_cast<uint64_t>(ms);
+    }
 }
 
 void PCControls::apply_slot_mask(uint32_t& slot_mask, uint32_t new_mask) {
@@ -364,21 +382,32 @@ void PCControls::sync_continuous() {
     if (left)  sx -= 1.0f;
 
     if (!m_in_menu && m_in_vehicle) {
-        if (fwd && !m_veh_gas_held) {
+        // In a vehicle the lean keys (arrows up / down by default) lean the bike instead of doubling
+        // the gas / brake keys: a movement key bound to the same key is left out of gas / brake.
+        auto held_unless_lean = [&](int bind) {
+            return bind != m_binds.lean_forward && bind != m_binds.lean_back && is_bind_held(bind);
+        };
+        const bool gas = held_unless_lean(m_binds.move_forward) || held_unless_lean(m_binds.move_forward_alt);
+        const bool brake = held_unless_lean(m_binds.move_backward) || held_unless_lean(m_binds.move_backward_alt);
+        if (gas && !m_veh_gas_held) {
             m_veh_gas_held = true;
             press_btn(0);
-        } else if (!fwd && m_veh_gas_held) {
+        } else if (!gas && m_veh_gas_held) {
             m_veh_gas_held = false;
             release_btn(0);
         }
-        if (back && !m_veh_brake_held) {
+        if (brake && !m_veh_brake_held) {
             m_veh_brake_held = true;
             press_btn(2);
-        } else if (!back && m_veh_brake_held) {
+        } else if (!brake && m_veh_brake_held) {
             m_veh_brake_held = false;
             release_btn(2);
         }
+        // Left stick Y (CPad::GetSteeringUpDown): up leans the bike forward, down pulls a wheelie,
+        // as on a controller.
         sy = 0.0f;
+        if (is_bind_held(m_binds.lean_forward)) sy -= 1.0f;
+        if (is_bind_held(m_binds.lean_back)) sy += 1.0f;
     } else {
         if (m_veh_gas_held) {
             m_veh_gas_held = false;
@@ -489,6 +518,14 @@ void PCControls::on_mouse_button(int vk_mouse_btn, bool down) {
 void PCControls::on_mouse_wheel(int wheel_delta) {
     if (m_in_menu || wheel_delta == 0) return;
 
+    if (m_scope_zoom && !m_in_vehicle) {
+        // Scope zoom: CPad::SniperZoomIn / Out read D-pad up / down while held; each wheel notch
+        // holds it for a fixed time, so a notch zooms the same amount at any frame rate.
+        constexpr int kZoomNotchMs = 90;
+        pulse_btn_ms(wheel_delta > 0 ? 8 : 9, kZoomNotchMs);
+        return;
+    }
+
     const bool allow = m_in_vehicle || m_options.cycle_weapon_wheel;
     if (allow) {
         pulse_btn(wheel_delta > 0 ? 11 : 10, 2);
@@ -496,8 +533,14 @@ void PCControls::on_mouse_wheel(int wheel_delta) {
 }
 
 void PCControls::tick_frame() {
+    const uint64_t now = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count());
     for (int b = 0; b < 16; b++) {
         if (m_pulse_frames[b] > 0 && --m_pulse_frames[b] == 0) {
+            release_btn(b);
+        }
+        if (m_pulse_until_ms[b] != 0 && now >= m_pulse_until_ms[b]) {
+            m_pulse_until_ms[b] = 0;
             release_btn(b);
         }
     }
@@ -547,6 +590,10 @@ void PCControls::reset_all() {
     for (int b = 0; b < 16; b++) {
         if (m_pulse_frames[b] > 0) {
             m_pulse_frames[b] = 0;
+            release_btn(b);
+        }
+        if (m_pulse_until_ms[b] != 0) {
+            m_pulse_until_ms[b] = 0;
             release_btn(b);
         }
     }

@@ -2556,6 +2556,8 @@ namespace ui
                     keyRow("Olhar para a direita", kb.look_right);
                     keyRow("Buzina / sub-missão", kb.horn);
                     keyRow("Próxima estação de rádio", kb.radio_next);
+                    keyRow("Inclinar para frente (moto)", kb.lean_forward);
+                    keyRow("Empinar (moto)", kb.lean_back);
                     keyRow("Sub-missão", kb.sub_mission);
                     {
                         ImVec2 p0, p1;

@@ -49,6 +49,8 @@ struct KeybindSet {
 
     int camera_mode = 'V';
     int map = 'M';               // opens the global menu on its map tab
+    int lean_forward = 38;       // VK_UP: in a vehicle, left stick up (bike leans forward)
+    int lean_back = 40;          // VK_DOWN: in a vehicle, left stick down (bike wheelie)
     int radio_next = 'R';
     int horn = 'H';
     int horn_alt = 20;           // VK_CAPITAL (Caps Lock)
@@ -87,6 +89,10 @@ public:
     bool in_cutscene() const { return m_in_cutscene; }
     // True once after the map key went down in gameplay.
     bool consume_map_request() { const bool r = m_map_requested; m_map_requested = false; return r; }
+    // The first-person aiming camera (sniper, rocket launcher, M16: CCam::Process_M16_1stPerson) is
+    // active: the mouse wheel zooms (D-pad up / down held, CPad::SniperZoomIn / Out) instead of
+    // cycling weapons.
+    void set_scope_zoom_context(bool scope) { m_scope_zoom = scope; }
     bool is_aiming() const;
 
     // Raw desktop key/mouse transitions (vk follows Win32 virtual key codes: 1=LMB, 2=RMB, 4=MMB).
@@ -116,6 +122,8 @@ private:
     void press_btn(int btn);
     void release_btn(int btn);
     void pulse_btn(int btn, int frames = 2);
+    // Holds a button for a wall-clock time (frame-rate independent pulses, e.g. scope zoom steps).
+    void pulse_btn_ms(int btn, int ms);
     void sync_continuous();
 
     ModernKBOptions m_options;
@@ -130,7 +138,9 @@ private:
     std::array<uint32_t, 256> m_vk_btn_mask{};
     std::array<int, 16> m_btn_refs{};
     std::array<int, 16> m_pulse_frames{};
+    std::array<uint64_t, 16> m_pulse_until_ms{};  // 0 = no timed pulse on that button
 
+    bool m_scope_zoom = false;
     bool m_walk_toggled = false;
     bool m_map_requested = false;
     bool m_veh_gas_held = false;
