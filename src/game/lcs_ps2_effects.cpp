@@ -320,6 +320,32 @@ uint64_t LCSPs2Effects::on_mblur_post(uint64_t cmblur_ptr, uint64_t /*rsl_cam_pt
 
     const float drunk_blur = std::clamp(*reinterpret_cast<const float*>(cmblur_ptr + 0x18ULL), 0.0f, 1.0f);
 
+    // GTA SA's SpeedFX shake, in screen space: from 100 km/h the picture shakes slightly, up to
+    // 1/550 of the screen height at 180 km/h, with a new random offset 30 times a second (held in
+    // between, so it looks the same at any frame rate). The camera itself stays put: shaking it moved
+    // the car on screen every frame and the trails smeared it. Setting camera.speed_fx.
+    float shake_amount = 0.0f;
+    static const bool s_speed_fx_env = [] {
+        const char* e = std::getenv("LCS_SPEED_CAM");
+        return !(e && e[0] == '0');
+    }();
+    if (cfg.camera_speed_fx != 0 && s_speed_fx_env) {
+        if (const uint64_t veh = get_player_vehicle()) {
+            const float* v = reinterpret_cast<const float*>(veh + 0x90ULL);  // CPhysical::m_vecMoveSpeed
+            const float kmh = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]) * 50.0f * 3.6f;
+            const float t = std::clamp((kmh - 100.0f) / 80.0f, 0.0f, 1.0f);
+            shake_amount = t * t * (3.0f - 2.0f * t);
+        }
+    }
+    m_shake_clock += m_dt_sec;
+    if (m_shake_clock >= 1.0f / 30.0f) {
+        m_shake_clock = std::fmod(m_shake_clock, 1.0f / 30.0f);
+        m_shake_seed = m_shake_seed * 1664525u + 1013904223u;
+        m_shake_xy[0] = static_cast<float>((m_shake_seed >> 8) & 0xffffu) / 32767.5f - 1.0f;
+        m_shake_seed = m_shake_seed * 1664525u + 1013904223u;
+        m_shake_xy[1] = static_cast<float>((m_shake_seed >> 8) & 0xffffu) / 32767.5f - 1.0f;
+    }
+
     float speed_blur_factor = 0.0f;
     if (cfg.ps2_speed_blur != 0) {
         const uint64_t veh = get_player_vehicle();
@@ -391,6 +417,12 @@ uint64_t LCSPs2Effects::on_mblur_post(uint64_t cmblur_ptr, uint64_t /*rsl_cam_pt
     pp.speed_blur_factor = speed_blur_factor;
     pp.drunk_blur_factor = drunk_blur;
     pp.anim_phase = m_anim_time;
+    if (shake_amount > 0.0f) {
+        // In screen-height units on both axes (the backend scales x by height / width).
+        const float amp = shake_amount / 550.0f;
+        pp.speed_shake_uv[0] = m_shake_xy[0] * amp;
+        pp.speed_shake_uv[1] = m_shake_xy[1] * amp;
+    }
     pp.soft_focus_weight = mode_soft_focus;
 
     // Stage parameters for Display::ClearDepthOnly (0x00523fc0), which runs right AFTER

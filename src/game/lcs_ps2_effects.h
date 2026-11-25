@@ -87,6 +87,10 @@ private:
     // Frame timing & camera cut detection
     float m_dt_sec = 1.0f / 60.0f;
     float m_anim_time = 0.0f;
+    // High-speed shake (SA SpeedFX): random offset re-rolled 30 times a second
+    float m_shake_clock = 0.0f;
+    float m_shake_xy[2] = {0.0f, 0.0f};
+    uint32_t m_shake_seed = 0x9e3779b9u;
     float m_prev_cam_pos[3] = {0.0f, 0.0f, 0.0f};
     bool m_has_prev_cam_pos = false;
     bool m_force_reset_history = true;

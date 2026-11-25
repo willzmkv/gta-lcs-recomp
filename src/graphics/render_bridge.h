@@ -30,6 +30,7 @@ struct Ps2PostProcessParams {
     float drunk_blur_factor = 0.0f;                 // 0.0 .. 1.0 (CMBlur::m_fDrunkBlur)
     float anim_phase = 0.0f;                        // Time in seconds for drunk-blur wave
     float soft_focus_weight = 1.0f;                 // 1.0 = PS2 0.188 sub-pixel box4, 0.2 = Hybrid crisp PC
+    float speed_shake_uv[2] = {0.0f, 0.0f};         // screen-space shake at high speed (GTA SA SpeedFX), screen heights
 };
 
 struct GLShaderObject {

@@ -2479,6 +2479,7 @@ bool ensure_ps2_post_process_resources() {
                 float4 c_trail_tint;
                 float4 c_motion_params;
                 float4 c_uv_scales;
+                float4 c_shake;  // xy: screen-space speed shake (UV)
             };
             Texture2D scene_tex   : register(t0);
             Texture2D rad_tex     : register(t1);
@@ -2487,7 +2488,7 @@ bool ensure_ps2_post_process_resources() {
             struct VSOut { float4 pos : SV_POSITION; float2 uv : TEXCOORD0; };
 
             float4 main(VSOut i) : SV_TARGET {
-                float2 uv  = i.uv;
+                float2 uv  = i.uv + c_shake.xy;
                 float2 sub = c_uv_scales.zw;
 
                 float3 c00 = scene_tex.Sample(lin_clamp, uv).rgb;
@@ -2801,6 +2802,7 @@ void apply_d3d12_ps2_post_process(const Ps2PostProcessParams& params) {
             float trail_tint[4];
             float motion_params[4];
             float uv_scales[4];
+            float shake[4];
         } cb{};
         cb.blur_rgb[0] = params.blur_rgb[0];
         cb.blur_rgb[1] = params.blur_rgb[1];
@@ -2826,6 +2828,10 @@ void apply_d3d12_ps2_post_process(const Ps2PostProcessParams& params) {
         cb.uv_scales[1] = inv_h;
         cb.uv_scales[2] = ps2_sub_u;
         cb.uv_scales[3] = ps2_sub_v;
+
+        // speed_shake_uv is in screen-height units on both axes: the same pixels on x and y
+        cb.shake[0] = params.speed_shake_uv[0] * static_cast<float>(g_d3d.height) / static_cast<float>(std::max(1u, g_d3d.width));
+        cb.shake[1] = params.speed_shake_uv[1];
 
         std::memcpy(comp_cb.cpu_ptr, &cb, sizeof(cb));
 
