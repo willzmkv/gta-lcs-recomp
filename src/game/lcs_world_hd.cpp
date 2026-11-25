@@ -335,6 +335,41 @@ struct LqIndex {
     }
 };
 
+// What the game changes about visibility without replacing its current chunk: the instances
+// (building swaps) and the hidden bit (bit 15 of the id) it toggles in place for areas and times,
+// and what neighbour cells are filtered by (area_allows_instance: the area states the level's
+// entries name, and the clock for timed entries). The combined chunk copies both when it is
+// rebuilt, so a change here means it is stale: entering the St Mark's safehouse left its window
+// black until the HD World was switched off and on.
+uint64_t visibility_signature(uint64_t ws_ptr, uint64_t dir_ptr, uint64_t native_chunk, const uint8_t* clock_hours) {
+    uint64_t h = 1469598103934665603ULL;
+    auto mix = [&h](uint64_t v) { h = (h ^ v) * 1099511628211ULL; };
+    const int32_t num_areas = dir_ptr ? *reinterpret_cast<const int32_t*>(dir_ptr + 0x47cULL) : 0;
+    const auto* areas = (num_areas > 0)
+        ? reinterpret_cast<const sAreaEntry*>(*reinterpret_cast<const uint64_t*>(dir_ptr + 0x480ULL)) : nullptr;
+    if (areas) {
+        const auto* area_states = reinterpret_cast<const uint32_t*>(ws_ptr + kWsAreaStatesOff);
+        bool timed = false;
+        for (int32_t i = 0; i < num_areas; ++i) {
+            const uint8_t flag = areas[i].flag;
+            if (flag == 0xffu) continue;
+            if (flag & 0x80u) { timed = true; continue; }
+            mix((uint64_t(flag) << 32) | area_states[flag]);
+        }
+        if (timed && clock_hours) mix(0x100u | *clock_hours);
+    }
+    if (native_chunk) {
+        const auto* buckets = reinterpret_cast<const uint64_t*>(native_chunk + 0x10ULL);
+        // Ids with their hidden bit: building swaps replace ids, area and time toggle the bit.
+        for (size_t b = 0; b < kNumRenderBuckets; ++b) {
+            for (uint64_t p = buckets[b]; p < buckets[b + 1]; p += kGeomInstSize) {
+                mix(*reinterpret_cast<const uint16_t*>(p));
+            }
+        }
+    }
+    return h;
+}
+
 } // namespace
 
 struct LcsWorldHd::Impl {
@@ -465,6 +500,9 @@ struct LcsWorldHd::Impl {
     uint64_t stats_cells_evicted = 0;
     uint64_t stats_draws_swapped = 0;
     uint64_t last_native_chunk = 0;
+    uint64_t last_vis_sig = 0;              // visibility_signature() at the last rebuild
+    uint64_t vis_rebuilds = 0;              // rebuilds caused by a visibility change (diagnostics)
+    const uint8_t* clock_hours = nullptr;   // CClock::ms_nGameClockHours
     // LQ index of the game's current (native) cell list, rebuilt when the native chunk changes
     LqIndex native_lq_index;
     uint64_t native_lq_chunk = 0;
@@ -681,6 +719,7 @@ LcsWorldHd::Stats LcsWorldHd::get_stats() const {
         st.cached_cells = m_impl->cell_count.load(std::memory_order_relaxed);
         st.ready_cells = m_impl->ready_cell_count.load(std::memory_order_relaxed);
         st.lq_replaced = m_impl->last_lq_replaced;
+        st.visibility_rebuilds = m_impl->vis_rebuilds;
     }
     return st;
 }
@@ -831,6 +870,7 @@ bool LcsWorldHd::init_arena_and_stubs(const lcs::cpu::ElfImage& image_game, lcs:
         return m_load_bias + rva;
     };
     m_fn_fixup               = resolve(kSymFixupRva, "_ZN4base17cRelocatableChunk5FixupERKNS_12sChunkHeaderEPv");
+    m_impl->clock_hours = reinterpret_cast<const uint8_t*>(image_game.find_symbol("_ZN6CClock18ms_nGameClockHoursE"));
     m_fn_get_model           = resolve(kSymGetModelRva, "_ZN15lglWorldManager8getModelEyP17sBuildingGeometrybb");
     m_fn_destroy_model       = resolve(kSymDestroyModelRva, "_ZN15lglWorldManager7destroyEyb");
     m_fn_creator_remove      = resolve(kSymCreatorRemoveRva, "_ZN15lglWorldCreator6removeEy");
@@ -2056,6 +2096,36 @@ void LcsWorldHd::rebuild_combined_chunk(uint64_t ws_ptr) {
         return da < db;
     });
 
+    // Building swaps: the game edits its current list instead of drawing the file's. Entering the
+    // St Mark's safehouse swaps the block's exterior (936, 2485) for the interior and its window
+    // view (5043-5045); the neighbour lists still name 936 and drew the building's outside around
+    // the room, blacking out the window. Ids the current cell's file list has and the game's list
+    // lacks are left out of every neighbour list. LCS_WHD_SWAP_FILTER=0 draws them (A/B).
+    static const bool s_swap_filter = [] {
+        const char* e = std::getenv("LCS_WHD_SWAP_FILTER");
+        return !(e && e[0] == '0');
+    }();
+    std::unordered_set<uint16_t> swapped_out;
+    if (s_swap_filter && native_chunk) {
+        auto it = m_impl->cells.find(pack_cell_key(cur_cx, cur_cy));
+        if (it != m_impl->cells.end() && it->second.level == m_active_level && it->second.payload) {
+            std::unordered_set<uint16_t> native_ids;
+            const auto* nb = reinterpret_cast<const uint64_t*>(native_chunk + 0x10ULL);
+            for (size_t b = 0; b < kNumRenderBuckets; ++b) {
+                for (uint64_t p = nb[b]; p < nb[b + 1]; p += kGeomInstSize) {
+                    native_ids.insert(*reinterpret_cast<const uint16_t*>(p) & 0x7fffu);
+                }
+            }
+            const auto* fb = reinterpret_cast<const uint64_t*>(it->second.payload + 0x10ULL);
+            for (size_t b = 0; b < kNumRenderBuckets; ++b) {
+                for (uint64_t p = fb[b]; p < fb[b + 1]; p += kGeomInstSize) {
+                    const uint16_t id = *reinterpret_cast<const uint16_t*>(p) & 0x7fffu;
+                    if (!native_ids.count(id)) swapped_out.insert(id);
+                }
+            }
+        }
+    }
+
     // Deduplicate across overlapping adjacent hex cells using (inst_id & 0x7fff, gid) so multi-mesh buildings retain all parts
     std::unordered_set<uint32_t> seen_igids;
     seen_igids.reserve(4096);
@@ -2221,6 +2291,7 @@ void LcsWorldHd::rebuild_combined_chunk(uint64_t ws_ptr) {
                 const uint16_t raw_id = *reinterpret_cast<const uint16_t*>(p);
                 const uint16_t gid = *reinterpret_cast<const uint16_t*>(p + 2ULL);
                 if (gid >= static_cast<uint32_t>(table_count) || !table[gid].geomPtr) continue;
+                if (swapped_out.count(raw_id & 0x7fffu)) continue;
                 if (!area_allows_instance(ws_ptr, dir_ptr, raw_id)) continue;
                 if (!test_and_mark(raw_id, gid)) continue;
                 if (lq_replaced(b, p, cell_hx, cell_hy)) continue;
@@ -2292,6 +2363,7 @@ void LcsWorldHd::rebuild_combined_chunk(uint64_t ws_ptr) {
     }
 
     m_impl->last_native_chunk = native_chunk;
+    m_impl->last_vis_sig = visibility_signature(ws_ptr, dir_ptr, native_chunk, m_impl->clock_hours);
     m_impl->published_buf_idx = work_idx;
     if (m_impl->render_depth.load(std::memory_order_acquire) == 0 && !m_impl->saved_remove.active) {
         m_impl->combined_vec_slot[0] = reinterpret_cast<uint64_t>(dst_chunk);
@@ -2504,6 +2576,12 @@ void LcsWorldHd::on_world_update_post(uint64_t ws_ptr) {
             if (cur_begin && cur_end > cur_begin &&
                 *reinterpret_cast<const uint64_t*>(cur_begin) != m_impl->last_native_chunk) {
                 m_combined_dirty = true;
+            }
+            if (!m_combined_dirty && cur_begin && cur_end > cur_begin &&
+                visibility_signature(ws_ptr, *reinterpret_cast<const uint64_t*>(ws_ptr + kWsDirOff),
+                                     *reinterpret_cast<const uint64_t*>(cur_begin), m_impl->clock_hours) != m_impl->last_vis_sig) {
+                m_combined_dirty = true;
+                ++m_impl->vis_rebuilds;
             }
             if (m_combined_dirty || m_combined_inst_count == 0) {
                 const auto t3 = s_whd_audit ? Clk::now() : Clk::time_point{};
