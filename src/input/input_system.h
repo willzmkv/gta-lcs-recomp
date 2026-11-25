@@ -71,8 +71,11 @@ public:
     // through here. In gameplay L3 is the vehicle horn (D-pad down in the game's table); the modern
     // layout also stops Cross/Square from doubling R2/L2 in vehicles and turns R3 into look behind.
     uint32_t remap_physical_pad(uint32_t war_mask);
-    // R3 held as look behind (modern layout): lcs_free_aim's CPad hook raises L2/R2 for it.
+    // R3 held as look behind; D-pad left / right in a vehicle (modern layout) as look left / right:
+    // lcs_free_aim's CPad hook raises L2 / R2 for them.
     bool pad_look_behind() const { return m_pad_look_behind.load(std::memory_order_relaxed); }
+    bool pad_look_left() const { return m_pad_look_left.load(std::memory_order_relaxed); }
+    bool pad_look_right() const { return m_pad_look_right.load(std::memory_order_relaxed); }
     // Suppress forwarding right-stick axes (2, 3) to guest while Free Aim reads physical axes directly.
     void set_suppress_right_stick(bool suppress) { m_suppress_right_stick = suppress; }
     // Suppress forwarding new button/touch/axis presses to guest while UI overlay (Main Menu / Pause) is active.
@@ -103,6 +106,8 @@ private:
     bool m_block_guest_presses = false;
     bool m_classic_ps2_triggers = false;
     std::atomic<bool> m_pad_look_behind{false};
+    std::atomic<bool> m_pad_look_left{false};
+    std::atomic<bool> m_pad_look_right{false};
 
     // Previous XInput war-button mask (after remap_physical_pad) for edge detection
     uint32_t m_prev_xinput_buttons = 0;

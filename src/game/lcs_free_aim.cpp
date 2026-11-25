@@ -1134,10 +1134,13 @@ bool LCSFreeAim::install(const lcs::cpu::ElfImage& image_game, lcs::cpu::Dynarmi
                     const bool allow = (!m_in_menu && !m_in_cutscene && disabled == 0);
                     // Look behind (keyboard, or R3 on the controller): R2 alone on foot
                     // (GetLookBehindForPed), L2 + R2 in a vehicle (GetLookBehindForCar).
-                    const bool look_behind =
-                        m_kb_look_behind || lcs::input::InputSystem::instance().pad_look_behind();
-                    const uint16_t l2_val = (allow && (m_kb_look_left || (m_in_vehicle && look_behind))) ? 0xffu : 0u;
-                    const uint16_t r2_val = (allow && (m_kb_look_right || look_behind)) ? 0xffu : 0u;
+                    const auto& inp = lcs::input::InputSystem::instance();
+                    const bool look_behind = m_kb_look_behind || inp.pad_look_behind();
+                    // D-pad left / right in a vehicle (VCS style): both together look behind.
+                    const bool look_left = m_kb_look_left || (m_in_vehicle && inp.pad_look_left());
+                    const bool look_right = m_kb_look_right || (m_in_vehicle && inp.pad_look_right());
+                    const uint16_t l2_val = (allow && (look_left || (m_in_vehicle && look_behind))) ? 0xffu : 0u;
+                    const uint16_t r2_val = (allow && (look_right || look_behind)) ? 0xffu : 0u;
                     *reinterpret_cast<uint16_t*>(pad0_addr + 0x0cULL) = l2_val;
                     *reinterpret_cast<uint16_t*>(pad0_addr + 0x10ULL) = r2_val;
                 }

@@ -317,9 +317,9 @@ uint32_t PCControls::resolve_btn_mask(int vk) const {
         mask |= (1u << 3); // Triangle (Enter/Exit vehicle)
     }
     if (matches_bind(vk, m_binds.camera_mode)) {
-        // D-pad up: CCamera::CamControl cycles the camera on CPad::CycleCameraModeUpJustDown (+0x12).
-        // Select (+0x24) is only read by the debug ProcessSlowMode.
-        mask |= (1u << 8);
+        // Select (+0x24): lcs_free_aim.cpp hook 1b makes CPad::CycleCameraModeUp/DownJustDown answer
+        // Select only (the game's own versions read D-pad up / down).
+        mask |= (1u << 5);
     }
 
     // L1: sub-mission in a vehicle (CPad::GetOddJobTrigger), pickups on foot (CollectPickupJustDown).
@@ -327,7 +327,9 @@ uint32_t PCControls::resolve_btn_mask(int vk) const {
 
     if (m_in_vehicle) {
         if (matches_bind(vk, m_binds.jump)) mask |= (1u << 7);       // Handbrake (R1 = Space ONLY in vehicle)
-        if (matches_bind(vk, m_binds.horn, m_binds.horn_alt)) mask |= (1u << 9); // Horn / Siren
+        // Horn / siren (D-pad down); also L1, CPad::GetOddJobTrigger, which starts and ends the taxi,
+        // vigilante, fire and ambulance sub-missions (on PSP the horn button did both).
+        if (matches_bind(vk, m_binds.horn, m_binds.horn_alt)) mask |= (1u << 9) | (1u << 6);
         if (matches_bind(vk, m_binds.radio_next)) mask |= (1u << 11); // Next Radio Station
         // Circle fires vehicle weapons and drive-bys (looking left/right in a car, forward on a
         // bike): the left mouse button too, as in GTA SA.

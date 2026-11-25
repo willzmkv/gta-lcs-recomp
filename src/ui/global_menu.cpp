@@ -2088,11 +2088,12 @@ namespace ui
 
                 // Platform-specific AND context-specific callouts (Xbox / PS5 / PS2 / Nintendo Switch / KB+Mouse).
                 // Every entry must match what the input path really does (pc_controls.cpp resolve_btn_mask,
-                // InputSystem::remap_physical_pad, the CPad::UpdatePads hook in lcs_free_aim.cpp): camera
-                // cycles on D-pad up (CPad::CycleCameraModeJustDown), Select/View/V are remapped onto it;
+                // InputSystem::remap_physical_pad, the CPad::UpdatePads hook in lcs_free_aim.cpp): the camera
+                // cycles on Select / View / V (lcs_free_aim.cpp hook 1b);
                 // weapons cycle on D-pad left/right; the controller has no direct map button (Start opens
-                // the menu); LCS has no crouch; in a vehicle the modern triggers drive and L1 is the
-                // sub-mission (GetOddJobTrigger), so only the keyboard and the PS2 preset look left/right.
+                // the menu); LCS has no crouch; in a vehicle the modern layout looks left / right on the
+                // D-pad and changes the radio on L1, and the horn also starts the sub-missions (L1,
+                // CPad::GetOddJobTrigger).
                 struct Callout { const char *lbl; const char *key; };
                 struct PlatformKeys {
                     const char *map, *aim, *prevWep, *radio, *sprint, *move;
@@ -2102,30 +2103,30 @@ namespace ui
                 };
                 static constexpr PlatformKeys kPlat[5] = {
                     // 0: Xbox
-                    {nullptr, "LT", "D-PAD", "D-PAD", "A", "LS",
+                    {nullptr, "LT", "D-PAD", "LB", "A", "LS",
                      "MENU", "RT", "Y", "X", "R3", "RS",
-                     "LT", "RT", "RB", "L3", nullptr, "VIEW",
-                     "B", "LB"},
+                     "LT", "RT", "RB", "L3", "D-PAD", "VIEW",
+                     "B", "L3"},
                     // 1: PlayStation 5
-                    {nullptr, "L2", "D-PAD", "D-PAD", "X", "L",
+                    {nullptr, "L2", "D-PAD", "L1", "X", "L",
                      "OPTIONS", "R2", "TRIANGLE", "SQUARE", "R3", "R",
-                     "L2", "R2", "R1", "L3", nullptr, "TOUCHPAD",
-                     "CIRCLE", "L1"},
+                     "L2", "R2", "R1", "L3", "D-PAD", "TOUCHPAD",
+                     "CIRCLE", "L3"},
                     // 2: PlayStation 2
                     {nullptr, "R1", "D-PAD", "D-PAD", "X", "L",
                      "START", "CIRCLE", "TRIANGLE", "SQUARE", "R3", "R",
                      "SQUARE", "X", "R1", "L3", "L2 / R2", "SELECT",
-                     "CIRCLE", "L1"},
+                     "CIRCLE", "L3"},
                     // 3: Nintendo Switch
-                    {nullptr, "ZL", "D-PAD", "D-PAD", "B", "LS",
+                    {nullptr, "ZL", "D-PAD", "L", "B", "LS",
                      "PLUS", "ZR", "X", "Y", "R3", "RS",
-                     "ZL", "ZR", "R", "L3", nullptr, "MINUS",
-                     "A", "L"},
+                     "ZL", "ZR", "R", "L3", "D-PAD", "MINUS",
+                     "A", "L3"},
                     // 4: Teclado & Mouse
                     {"M", "RMB", "SCROLL", "R", "SHIFT", "WASD",
                      "ESC", "LMB", "F", "SPACE", "C", "MOUSE",
                      "S", "W", "SPACE", "H", "Q / E", "V",
-                     "LMB", "TAB"},
+                     "LMB", "H"},
                 };
                 const PlatformKeys &pk = kPlat[std::clamp(g_schemePreset, 0, 4)];
                 const int calloutPlat = schemeIndexToPromptPreset(g_schemePreset);
@@ -2139,10 +2140,9 @@ namespace ui
                 {
                     leftCalls[0]  = {"CÂMERA", pk.camera};
                     leftCalls[1]  = {"FREAR / RÉ", pk.brake};
-                    leftCalls[2]  = pk.drivebyL ? Callout{"OLHAR LATERAL", pk.drivebyL}
-                                                : Callout{"MISSÃO SECUNDÁRIA", pk.subMission};
+                    leftCalls[2]  = {"OLHAR LATERAL", pk.drivebyL};
                     leftCalls[3]  = {"ESTAÇÃO DE RÁDIO", pk.radio};
-                    leftCalls[4]  = {"BUZINA / SIRENE", pk.horn};
+                    leftCalls[4]  = {"BUZINA / SUB-MISSÃO", pk.horn};
                     leftCalls[5]  = {"DIREÇÃO", pk.move};
 
                     rightCalls[0] = {"PAUSAR", pk.pause};

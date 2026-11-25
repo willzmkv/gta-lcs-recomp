@@ -674,7 +674,7 @@ std::string resolvePromptSpec(const char* symbol, PromptDevice dev, bool in_menu
         return "kb:mouse_move";
     }
     if (std::strstr(symbol, "DUp")) {
-        return vk(in_menu ? b.menu_up : b.camera_mode);
+        return vk(b.menu_up);
     }
     if (std::strstr(symbol, "DDown")) {
         return vk(in_vehicle ? b.horn : b.menu_down);

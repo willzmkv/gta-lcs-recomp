@@ -519,6 +519,7 @@ const char* tx(const char* pt_str, int lang) {
         {"OLHAR LATERAL", {"LOOK LEFT / RIGHT", "REGARD LATÉRAL", "SEITENBLICK", "GUARDA AI LATI", "MIRAR LATERAL", "ВЗГЛЯД В СТОРОНЫ", "左右を見る"}},
         {"ESTAÇÃO DE RÁDIO", {"RADIO STATION", "STATION RADIO", "RADIOSENDER", "STAZIONE RADIO", "EMISORA DE RADIO", "РАДИОСТАНЦИЯ", "ラジオ局"}},
         {"BUZINA / SIRENE", {"HORN / SIREN", "KLAXON / SIRÈNE", "HUPE / SIRENE", "CLACSON / SIRENA", "CLAXON / SIRENA", "ГУДОК / СИРЕНА", "クラクション / サイレン"}},
+        {"BUZINA / SUB-MISSÃO", {"HORN / SUB-MISSION", "KLAXON / MISSION SECONDAIRE", "HUPE / NEBENMISSION", "CLACSON / MISSIONE SECONDARIA", "CLAXON / MISIÓN SECUNDARIA", "ГУДОК / ДОП. МИССИЯ", "クラクション / サブミッション"}},
         {"DIREÇÃO", {"STEERING", "DIRECTION", "LENKUNG", "STERZO", "DIRECCIÓN", "УПРАВЛЕНИЕ", "操舵"}},
         {"PAUSAR", {"PAUSE", "PAUSE", "PAUSE", "PAUSA", "PAUSA", "ПАУЗА", "ポーズ"}},
         {"ACELERAR", {"ACCELERATE", "ACCÉLÉRER", "BESCHLEUNIGEN", "ACCELERA", "ACELERAR", "ГАЗ", "アクセル"}},
