@@ -530,6 +530,7 @@ const char* tx(const char* pt_str, int lang) {
         {"MANTER MIRA (1:1)", {"HOLD AIM (1:1)", "VISER (1:1)", "ZIELEN HALTEN (1:1)", "MIRA (1:1)", "APUNTAR (1:1)", "ПРИЦЕЛ (1:1)", "照準 (1:1)"}},
         {"TROCAR ARMA", {"CYCLE WEAPON", "CHANGER ARME", "WAFFE WECHSELN", "CAMBIA ARMA", "CAMBIAR ARMA", "СМЕНА ОРУЖИЯ", "武器切替"}},
         {"AGACHAR", {"CROUCH", "S'ACCROUPIR", "DUCKEN", "ACCUVASSATI", "AGACHARSE", "ПРИСЕСТЬ", "しゃがむ"}},
+        {"MISSÃO SECUNDÁRIA", {"SUB-MISSION", "MISSION SECONDAIRE", "NEBENMISSION", "MISSIONE SECONDARIA", "MISIÓN SECUNDARIA", "ДОП. МИССИЯ", "サブミッション"}},
         {"ESQUIVAR / CORRER", {"SPRINT / ROLL", "SPRINT / ROULADE", "SPRINT / ROLLEN", "SCATTA / ROTOLA", "ESPRINTAR / RODAR", "БЕГ / КУВЫРОК", "ダッシュ / 回避"}},
         {"STRAFE (LATERAL)", {"STRAFE", "DÉPLACEMENT LATÉRAL", "SEITSCHRITT", "SPOSTAMENTO LAT.", "DESPLAZ. LATERAL", "СТРЕЙФ", "平行移動"}},
         {"DISPARAR", {"FIRE", "TIRER", "FEUERN", "SPARA", "DISPARAR", "ОГОНЬ", "射撃"}},

@@ -2382,6 +2382,11 @@ int main(int argc, char* argv[]) {
                 const bool win_focused = true;
 #endif
                 pc_controls.poll_frame(win_focused, blocking_ctrl_ctx);
+                if (pc_controls.consume_map_request() && lcs::game::LCSTrainer::instance().is_in_gameplay() &&
+                    !ui::globalMenuOpen()) {
+                    ui::openGlobalMenu(ui::GlobalTab::Mapa);
+                    lcs::graphics::set_menu_active(true);
+                }
                 auto& free_aim = lcs::game::LCSFreeAim::instance();
                 free_aim.set_kb_look_flags(pc_controls.kb_look_left(), pc_controls.kb_look_right(), pc_controls.kb_look_behind());
                 free_aim.set_classic_ps2_triggers(input.classic_ps2_triggers());

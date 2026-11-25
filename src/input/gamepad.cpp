@@ -674,15 +674,22 @@ void GamepadDriver::poll() {
         if (had_axes) {
             input.clear_pad_state();
         }
+        input.remap_physical_pad(0); // drops a held R3 look behind
         return;
     }
 
     auto& input = InputSystem::instance();
     bool any_gamepad_activity = false;
+    uint32_t war_mask = 0;
     for (int b = 0; b < 16; b++) {
         if (cur_buttons[b]) {
             any_gamepad_activity = true;
+            war_mask |= (1u << b);
         }
+    }
+    war_mask = input.remap_physical_pad(war_mask);
+    for (int b = 0; b < 16; b++) {
+        cur_buttons[b] = ((war_mask >> b) & 1u) != 0;
         if (cur_buttons[b] && !m_impl->prev_buttons[b]) {
             input.queue_joy_button_down(0, b);
         } else if (!cur_buttons[b] && m_impl->prev_buttons[b]) {

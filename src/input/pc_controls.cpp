@@ -100,6 +100,7 @@ void write_default_controls_ini(const std::string& path,
         << "LookBehind=" << b.look_behind << "\n"
         << "LookBehindAlt=" << b.look_behind_alt << "\n"
         << "CameraMode=" << b.camera_mode << "\n"
+        << "Map=" << b.map << "\n"
         << "RadioNext=" << b.radio_next << "\n"
         << "Horn=" << b.horn << "\n"
         << "HornAlt=" << b.horn_alt << "\n"
@@ -201,6 +202,7 @@ void PCControls::load_or_create(const std::string& path) {
             else if (key == "LookBehind") m_binds.look_behind = parse_vk(val, m_binds.look_behind);
             else if (key == "LookBehindAlt") m_binds.look_behind_alt = parse_vk(val, m_binds.look_behind_alt);
             else if (key == "CameraMode") m_binds.camera_mode = parse_vk(val, m_binds.camera_mode);
+            else if (key == "Map") m_binds.map = parse_vk(val, m_binds.map);
             else if (key == "RadioNext") m_binds.radio_next = parse_vk(val, m_binds.radio_next);
             else if (key == "Horn") m_binds.horn = parse_vk(val, m_binds.horn);
             else if (key == "HornAlt") m_binds.horn_alt = parse_vk(val, m_binds.horn_alt);
@@ -315,18 +317,22 @@ uint32_t PCControls::resolve_btn_mask(int vk) const {
         mask |= (1u << 3); // Triangle (Enter/Exit vehicle)
     }
     if (matches_bind(vk, m_binds.camera_mode)) {
-        mask |= (1u << 5); // Select (+0x24: Cycle Camera Mode)
+        // D-pad up: CCamera::CamControl cycles the camera on CPad::CycleCameraModeUpJustDown (+0x12).
+        // Select (+0x24) is only read by the debug ProcessSlowMode.
+        mask |= (1u << 8);
     }
+
+    // L1: sub-mission in a vehicle (CPad::GetOddJobTrigger), pickups on foot (CollectPickupJustDown).
+    if (matches_bind(vk, m_binds.sub_mission, m_binds.sub_mission_alt)) mask |= (1u << 6);
 
     if (m_in_vehicle) {
         if (matches_bind(vk, m_binds.jump)) mask |= (1u << 7);       // Handbrake (R1 = Space ONLY in vehicle)
         if (matches_bind(vk, m_binds.horn, m_binds.horn_alt)) mask |= (1u << 9); // Horn / Siren
-        if (matches_bind(vk, m_binds.sub_mission, m_binds.sub_mission_alt)) mask |= (1u << 6); // L1 Sub-mission
         if (matches_bind(vk, m_binds.radio_next)) mask |= (1u << 11); // Next Radio Station
-        const bool looking_side = is_bind_held(m_binds.look_left) || is_bind_held(m_binds.look_right);
-        if (matches_bind(vk, m_binds.fire_alt) ||
-            ((m_options.full_driveby || looking_side) && matches_bind(vk, m_binds.fire))) {
-            mask |= (1u << 1); // Circle (Vehicle weapon / drive-by)
+        // Circle fires vehicle weapons and drive-bys (looking left/right in a car, forward on a
+        // bike): the left mouse button too, as in GTA SA.
+        if (matches_bind(vk, m_binds.fire, m_binds.fire_alt)) {
+            mask |= (1u << 1);
         }
     } else {
         if (matches_bind(vk, m_binds.fire, m_binds.fire_alt)) {
@@ -337,7 +343,6 @@ uint32_t PCControls::resolve_btn_mask(int vk) const {
         }
         if (matches_bind(vk, m_binds.jump)) mask |= (1u << 2);        // Jump (Square)
         if (matches_bind(vk, m_binds.sprint)) mask |= (1u << 0);      // Sprint (Cross)
-        if (matches_bind(vk, m_binds.crouch)) mask |= (1u << 12);     // Crouch (L3)
         if (matches_bind(vk, m_binds.prev_weapon)) mask |= (1u << 10); // Prev Weapon (DPad Left)
         if (matches_bind(vk, m_binds.next_weapon)) mask |= (1u << 11); // Next Weapon (DPad Right)
     }
@@ -402,7 +407,8 @@ void PCControls::sync_continuous() {
     m_kb_look_right = false;
     m_kb_look_behind = false;
     if (!m_in_menu) {
-        const bool look_behind = is_bind_held(m_binds.look_behind, m_binds.look_behind_alt);
+        const bool look_behind = is_bind_held(m_binds.look_behind, m_binds.look_behind_alt) ||
+                                 is_bind_held(m_binds.crouch);
         if (m_in_vehicle) {
             const bool look_l = is_bind_held(m_binds.look_left);
             const bool look_r = is_bind_held(m_binds.look_right);
@@ -435,9 +441,6 @@ void PCControls::set_context(bool in_menu, bool in_vehicle, bool in_cutscene) {
         reset_all();
         return;
     }
-    if (veh_changed && m_in_vehicle) {
-        m_crouching = false;
-    }
     if (veh_changed) {
         for (int vk = 1; vk < 256; ++vk) {
             if (m_vk_held[vk]) {
@@ -462,15 +465,9 @@ void PCControls::on_key_event(int vk, bool down) {
         if (m_options.walk_toggle && matches_bind(vk, m_binds.walk)) {
             m_walk_toggled = !m_walk_toggled;
         }
-        if (matches_bind(vk, m_binds.crouch)) {
-            m_crouching = !m_crouching;
-        } else if (m_crouching &&
-                   ((m_options.crouch_jump && matches_bind(vk, m_binds.jump)) ||
-                    (m_options.crouch_sprint && matches_bind(vk, m_binds.sprint)))) {
-            // Stand out of crouch before jump/sprint executes so player never gets stuck crouched.
-            m_crouching = false;
-            pulse_btn(12, 2);
-        }
+    }
+    if (down && !m_in_menu && matches_bind(vk, m_binds.map)) {
+        m_map_requested = true;
     }
 
     if (down) {
@@ -551,7 +548,7 @@ void PCControls::reset_all() {
             release_btn(b);
         }
     }
-    m_crouching = false;
+    m_map_requested = false;
     sync_continuous();
 }
 

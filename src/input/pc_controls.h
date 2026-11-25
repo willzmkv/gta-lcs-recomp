@@ -33,7 +33,7 @@ struct KeybindSet {
     int walk = 164;              // VK_LMENU (Left Alt)
     int sprint = 16;             // VK_SHIFT
     int jump = 32;               // VK_SPACE
-    int crouch = 'C';            // L3 (button 12)
+    int crouch = 'C';            // LCS has no crouch (CPad::GetDuck returns 0): also looks behind, as in GTA IV
     int enter_vehicle = 'F';
     int enter_vehicle_alt = 13;  // VK_RETURN
 
@@ -48,6 +48,7 @@ struct KeybindSet {
     int look_behind_alt = 'B';
 
     int camera_mode = 'V';
+    int map = 'M';               // opens the global menu on its map tab
     int radio_next = 'R';
     int horn = 'H';
     int horn_alt = 20;           // VK_CAPITAL (Caps Lock)
@@ -79,6 +80,10 @@ public:
 
     void set_context(bool in_menu, bool in_vehicle, bool in_cutscene);
     bool in_menu() const { return m_in_menu; }
+    bool in_vehicle() const { return m_in_vehicle; }
+    bool in_cutscene() const { return m_in_cutscene; }
+    // True once after the map key went down in gameplay.
+    bool consume_map_request() { const bool r = m_map_requested; m_map_requested = false; return r; }
     bool is_aiming() const;
 
     // Raw desktop key/mouse transitions (vk follows Win32 virtual key codes: 1=LMB, 2=RMB, 4=MMB).
@@ -124,7 +129,7 @@ private:
     std::array<int, 16> m_pulse_frames{};
 
     bool m_walk_toggled = false;
-    bool m_crouching = false;
+    bool m_map_requested = false;
     bool m_veh_gas_held = false;
     bool m_veh_brake_held = false;
     bool m_kb_look_left = false;

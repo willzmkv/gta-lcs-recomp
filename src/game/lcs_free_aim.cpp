@@ -3,6 +3,7 @@
 #include "cpu/callbacks.h"
 #include "cpu/dynarmic_core.h"
 #include "cpu/elf_loader.h"
+#include "input/input_system.h"
 
 #include <algorithm>
 #include <cmath>
@@ -1131,13 +1132,24 @@ bool LCSFreeAim::install(const lcs::cpu::ElfImage& image_game, lcs::cpu::Dynarmi
                 const uint16_t disabled = *reinterpret_cast<const uint16_t*>(pad0_addr + 0xa2ULL);
                 if (!m_classic_ps2_triggers) {
                     const bool allow = (!m_in_menu && !m_in_cutscene && disabled == 0);
-                    const uint16_t l2_val = (allow && (m_kb_look_left || (m_in_vehicle && m_kb_look_behind))) ? 0xffu : 0u;
-                    const uint16_t r2_val = (allow && (m_kb_look_right || m_kb_look_behind)) ? 0xffu : 0u;
+                    // Look behind (keyboard, or R3 on the controller): R2 alone on foot
+                    // (GetLookBehindForPed), L2 + R2 in a vehicle (GetLookBehindForCar).
+                    const bool look_behind =
+                        m_kb_look_behind || lcs::input::InputSystem::instance().pad_look_behind();
+                    const uint16_t l2_val = (allow && (m_kb_look_left || (m_in_vehicle && look_behind))) ? 0xffu : 0u;
+                    const uint16_t r2_val = (allow && (m_kb_look_right || look_behind)) ? 0xffu : 0u;
                     *reinterpret_cast<uint16_t*>(pad0_addr + 0x0cULL) = l2_val;
                     *reinterpret_cast<uint16_t*>(pad0_addr + 0x10ULL) = r2_val;
                 }
                 if (m_in_menu || m_in_cutscene || disabled != 0) return 0;
-                if (m_classic_ps2_triggers) return 0;
+                if (m_classic_ps2_triggers) {
+                    // The PS2 preset sends the triggers to L2/R2 itself; R3 still looks behind.
+                    if (lcs::input::InputSystem::instance().pad_look_behind()) {
+                        *reinterpret_cast<uint16_t*>(pad0_addr + 0x10ULL) = 0xffu;
+                        if (m_in_vehicle) *reinterpret_cast<uint16_t*>(pad0_addr + 0x0cULL) = 0xffu;
+                    }
+                    return 0;
+                }
                 const bool lt = (m_trigger_l2 > 0.35f);
                 const bool rt = (m_trigger_r2 > 0.35f);
                 if (!m_in_vehicle) {

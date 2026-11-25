@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <vector>
 #include <mutex>
@@ -65,6 +66,13 @@ public:
     // Classic PS2 scheme sends L2/R2 controller triggers to CPad look axes (4/5); modern Xbox/PS5/Switch schemes do not.
     void set_classic_ps2_triggers(bool classic) { m_classic_ps2_triggers = classic; }
     bool classic_ps2_triggers() const { return m_classic_ps2_triggers; }
+    // Context fix-ups for the physical controller's war-button mask (bit n = button n), applied by the
+    // SDL3 and XInput paths before their presses are queued; keyboard and scripted presses never pass
+    // through here. In gameplay L3 is the vehicle horn (D-pad down in the game's table); the modern
+    // layout also stops Cross/Square from doubling R2/L2 in vehicles and turns R3 into look behind.
+    uint32_t remap_physical_pad(uint32_t war_mask);
+    // R3 held as look behind (modern layout): lcs_free_aim's CPad hook raises L2/R2 for it.
+    bool pad_look_behind() const { return m_pad_look_behind.load(std::memory_order_relaxed); }
     // Suppress forwarding right-stick axes (2, 3) to guest while Free Aim reads physical axes directly.
     void set_suppress_right_stick(bool suppress) { m_suppress_right_stick = suppress; }
     // Suppress forwarding new button/touch/axis presses to guest while UI overlay (Main Menu / Pause) is active.
@@ -94,8 +102,9 @@ private:
     bool m_suppress_right_stick = false;
     bool m_block_guest_presses = false;
     bool m_classic_ps2_triggers = false;
+    std::atomic<bool> m_pad_look_behind{false};
 
-    // Previous gamepad state for edge detection
+    // Previous XInput war-button mask (after remap_physical_pad) for edge detection
     uint32_t m_prev_xinput_buttons = 0;
     float m_prev_axes[6] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
 };

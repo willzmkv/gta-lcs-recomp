@@ -3,6 +3,7 @@
 #include "cpu/elf_loader.h"
 #include "graphics/render_bridge.h"
 #include "input/gamepad.h"
+#include "input/input_system.h"
 #include "input/pc_controls.h"
 
 #include <algorithm>
@@ -611,6 +612,14 @@ std::string resolvePromptSpec(const char* symbol, PromptDevice dev, bool in_menu
     if (dev != PromptDevice::KeyboardMouse) {
         const char* fam = (dev == PromptDevice::Xbox) ? "xbox" :
                           (dev == PromptDevice::Switch) ? "switch" : "ps";
+        if (!in_menu && !lcs::input::InputSystem::instance().classic_ps2_triggers()) {
+            // Modern layout (lcs_free_aim's CPad hook): the triggers accelerate / brake in a vehicle
+            // and aim / fire on foot.
+            if (in_vehicle && std::strstr(symbol, "AButton")) return std::string("pad:") + fam + ":r2";
+            if (in_vehicle && std::strstr(symbol, "XButton")) return std::string("pad:") + fam + ":l2";
+            if (!in_vehicle && std::strstr(symbol, "BButton")) return std::string("pad:") + fam + ":r2";
+            if (!in_vehicle && std::strstr(symbol, "_R1"))     return std::string("pad:") + fam + ":l2";
+        }
         if (std::strstr(symbol, "AButton"))    return std::string("pad:") + fam + ":south";
         if (std::strstr(symbol, "BButton"))    return std::string("pad:") + fam + ":east";
         if (std::strstr(symbol, "XButton"))    return std::string("pad:") + fam + ":west";
@@ -647,7 +656,7 @@ std::string resolvePromptSpec(const char* symbol, PromptDevice dev, bool in_menu
         return vk(b.enter_vehicle);
     }
     if (std::strstr(symbol, "_L1")) {
-        return vk(in_vehicle ? b.sub_mission : b.horn);
+        return vk(b.sub_mission);
     }
     if (std::strstr(symbol, "_R1")) {
         return vk(in_vehicle ? b.jump : b.aim);
@@ -665,7 +674,7 @@ std::string resolvePromptSpec(const char* symbol, PromptDevice dev, bool in_menu
         return "kb:mouse_move";
     }
     if (std::strstr(symbol, "DUp")) {
-        return vk(b.menu_up);
+        return vk(in_menu ? b.menu_up : b.camera_mode);
     }
     if (std::strstr(symbol, "DDown")) {
         return vk(in_vehicle ? b.horn : b.menu_down);

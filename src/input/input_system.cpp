@@ -1,5 +1,6 @@
 #include "input_system.h"
 #include "gamepad.h"
+#include "pc_controls.h"
 #include "cpu/dynarmic_core.h"
 #include "game/lcs_prompts.h"
 
@@ -144,6 +145,39 @@ void InputSystem::queue_back_button() {
     m_queue.push_back({EventType::BackButton, 0, 0, 0.0f, 0.0f, 0.0f});
 }
 
+uint32_t InputSystem::remap_physical_pad(uint32_t war_mask) {
+    constexpr uint32_t kCross = 1u << 0, kSquare = 1u << 2, kSelect = 1u << 5;
+    constexpr uint32_t kDPadUp = 1u << 8, kDPadDown = 1u << 9;
+    constexpr uint32_t kL3 = 1u << 12, kR3 = 1u << 13;
+    const auto& pcc = PCControls::instance();
+    bool look_behind = false;
+    // Menus and cutscenes keep the raw buttons (Cross confirms and skips, L3/R3 drive the map).
+    if (!pcc.in_menu() && !pcc.in_cutscene()) {
+        const bool in_vehicle = pcc.in_vehicle();
+        if (war_mask & kSelect) {
+            // Select / View / Touchpad cycles the camera, as in GTA III-SA and IV / V. The game only
+            // reads Select in the debug ProcessSlowMode; CCamera::CamControl cycles on D-pad up.
+            war_mask = (war_mask & ~kSelect) | kDPadUp;
+        }
+        if (in_vehicle && (war_mask & kL3)) {
+            // L3 is the horn, as in GTA SA / IV / V. The game itself never reads L3 (CPad::Update only
+            // uses it to reset the idle timer); GetHorn reads D-pad down in this pad mode.
+            war_mask = (war_mask & ~kL3) | kDPadDown;
+        }
+        // R3 looks behind on foot and in vehicles (GTA IV / V) instead of the game's
+        // ForceCameraBehindVehicle; the CPad::UpdatePads hook in lcs_free_aim.cpp raises L2/R2 for it.
+        look_behind = (war_mask & kR3) != 0;
+        war_mask &= ~kR3;
+        if (!m_classic_ps2_triggers && in_vehicle) {
+            // Modern layout: R2/L2 accelerate and brake (written onto Cross/Square by the same hook),
+            // so the mobile layout's face buttons stop doubling them.
+            war_mask &= ~(kCross | kSquare);
+        }
+    }
+    m_pad_look_behind.store(look_behind, std::memory_order_relaxed);
+    return war_mask;
+}
+
 void InputSystem::poll_gamepad() {
     GamepadDriver::instance().poll();
     if (GamepadDriver::instance().is_connected()) {
@@ -175,6 +209,7 @@ void InputSystem::poll_gamepad() {
                 if (is_joy_button_held(0, b)) queue_joy_button_up(0, b);
             }
             m_prev_xinput_buttons = 0;
+            m_pad_look_behind.store(false, std::memory_order_relaxed);
         }
         for (int a = 0; a < 6; ++a) {
             if (m_prev_axes[a] != 0.0f) {
@@ -211,18 +246,22 @@ void InputSystem::poll_gamepad() {
         {XINPUT_GAMEPAD_RIGHT_THUMB,    13},
     };
 
-    bool any_xinput = false;
+    uint32_t war_mask = 0;
     for (const auto& bm : kMaps) {
-        bool now = (btns & bm.xinput_bit) != 0;
-        bool prev = (m_prev_xinput_buttons & bm.xinput_bit) != 0;
+        if (btns & bm.xinput_bit) war_mask |= (1u << bm.war_button);
+    }
+    bool any_xinput = (war_mask != 0);
+    war_mask = remap_physical_pad(war_mask);
+    for (int b = 0; b < 16; ++b) {
+        const bool now = (war_mask >> b) & 1u;
+        const bool prev = (m_prev_xinput_buttons >> b) & 1u;
         if (now && !prev) {
-            queue_joy_button_down(0, bm.war_button);
-            any_xinput = true;
+            queue_joy_button_down(0, b);
         } else if (!now && prev) {
-            queue_joy_button_up(0, bm.war_button);
+            queue_joy_button_up(0, b);
         }
     }
-    m_prev_xinput_buttons = btns;
+    m_prev_xinput_buttons = war_mask;
 
     // Sticks with smooth scaled radial deadzone (prevents cardinal snapping)
     auto norm_thumb = [](SHORT val) -> float {

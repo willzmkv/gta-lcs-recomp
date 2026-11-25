@@ -2084,37 +2084,52 @@ namespace ui
                                  ImVec2(0, 0), ImVec2(1, 1), u32(0xFFFFFFu, fadeA));
                 }
 
-                // Platform-specific AND context-specific callouts (Xbox / PS5 / PS2 / Nintendo Switch / KB+Mouse)
+                // Platform-specific AND context-specific callouts (Xbox / PS5 / PS2 / Nintendo Switch / KB+Mouse).
+                // Every entry must match what the input path really does (pc_controls.cpp resolve_btn_mask,
+                // InputSystem::remap_physical_pad, the CPad::UpdatePads hook in lcs_free_aim.cpp): camera
+                // cycles on D-pad up (CPad::CycleCameraModeJustDown), Select/View/V are remapped onto it;
+                // weapons cycle on D-pad left/right; the controller has no direct map button (Start opens
+                // the menu); LCS has no crouch; in a vehicle the modern triggers drive and L1 is the
+                // sub-mission (GetOddJobTrigger), so only the keyboard and the PS2 preset look left/right.
                 struct Callout { const char *lbl; const char *key; };
                 struct PlatformKeys {
                     const char *map, *aim, *prevWep, *radio, *sprint, *move;
                     const char *pause, *shoot, *enterVeh, *jump, *lookBack, *look;
                     const char *brake, *accel, *handbrake, *horn, *drivebyL, *camera;
+                    const char *carShoot, *subMission;
                 };
                 static constexpr PlatformKeys kPlat[5] = {
                     // 0: Xbox
-                    {"VIEW", "LT", "LB", "D-PAD", "A", "LS",
+                    {nullptr, "LT", "D-PAD", "D-PAD", "A", "LS",
                      "MENU", "RT", "Y", "X", "R3", "RS",
-                     "LT", "RT", "RB", "L3", "LB", "VIEW"},
+                     "LT", "RT", "RB", "L3", nullptr, "VIEW",
+                     "B", "LB"},
                     // 1: PlayStation 5
-                    {"TOUCHPAD", "L2", "L1", "D-PAD", "X", "L",
+                    {nullptr, "L2", "D-PAD", "D-PAD", "X", "L",
                      "OPTIONS", "R2", "TRIANGLE", "SQUARE", "R3", "R",
-                     "L2", "R2", "R1", "L3", "L1", "TOUCHPAD"},
+                     "L2", "R2", "R1", "L3", nullptr, "TOUCHPAD",
+                     "CIRCLE", "L1"},
                     // 2: PlayStation 2
-                    {"SELECT", "R1", "L2 / R2", "D-PAD", "X", "L",
+                    {nullptr, "R1", "D-PAD", "D-PAD", "X", "L",
                      "START", "CIRCLE", "TRIANGLE", "SQUARE", "R3", "R",
-                     "SQUARE", "X", "R1", "L3", "L2 / R2", "SELECT"},
+                     "SQUARE", "X", "R1", "L3", "L2 / R2", "SELECT",
+                     "CIRCLE", "L1"},
                     // 3: Nintendo Switch
-                    {"MINUS", "ZL", "L", "D-PAD", "B", "LS",
+                    {nullptr, "ZL", "D-PAD", "D-PAD", "B", "LS",
                      "PLUS", "ZR", "X", "Y", "R3", "RS",
-                     "ZL", "ZR", "R", "L3", "L", "MINUS"},
+                     "ZL", "ZR", "R", "L3", nullptr, "MINUS",
+                     "A", "L"},
                     // 4: Teclado & Mouse
                     {"M", "RMB", "SCROLL", "R", "SHIFT", "WASD",
                      "ESC", "LMB", "F", "SPACE", "C", "MOUSE",
-                     "S", "W", "SPACE", "H", "Q / E", "V"},
+                     "S", "W", "SPACE", "H", "Q / E", "V",
+                     "LMB", "TAB"},
                 };
                 const PlatformKeys &pk = kPlat[std::clamp(g_schemePreset, 0, 4)];
                 const int calloutPlat = schemeIndexToPromptPreset(g_schemePreset);
+                // On foot: the keyboard has a map key; on a controller that row shows the camera instead.
+                const Callout mapOrCamera = pk.map ? Callout{"MAPA", pk.map} : Callout{"CÂMERA", pk.camera};
+                const Callout cameraIfMap = pk.map ? Callout{"CÂMERA", pk.camera} : Callout{nullptr, nullptr};
 
                 Callout leftCalls[6];
                 Callout rightCalls[6];
@@ -2122,7 +2137,8 @@ namespace ui
                 {
                     leftCalls[0]  = {"CÂMERA", pk.camera};
                     leftCalls[1]  = {"FREAR / RÉ", pk.brake};
-                    leftCalls[2]  = {"OLHAR LATERAL", pk.drivebyL};
+                    leftCalls[2]  = pk.drivebyL ? Callout{"OLHAR LATERAL", pk.drivebyL}
+                                                : Callout{"MISSÃO SECUNDÁRIA", pk.subMission};
                     leftCalls[3]  = {"ESTAÇÃO DE RÁDIO", pk.radio};
                     leftCalls[4]  = {"BUZINA / SIRENE", pk.horn};
                     leftCalls[5]  = {"DIREÇÃO", pk.move};
@@ -2132,14 +2148,14 @@ namespace ui
                     rightCalls[2] = {"SAIR DO VEÍCULO", pk.enterVeh};
                     rightCalls[3] = {"FREIO DE MÃO", pk.handbrake};
                     rightCalls[4] = {"OLHAR PARA TRÁS", pk.lookBack};
-                    rightCalls[5] = {"ATIRAR DO VEÍCULO", pk.shoot};
+                    rightCalls[5] = {"ATIRAR DO VEÍCULO", pk.carShoot};
                 }
                 else if (g_schemePreview == 1) // Mira
                 {
-                    leftCalls[0]  = {"MAPA", pk.map};
+                    leftCalls[0]  = mapOrCamera;
                     leftCalls[1]  = {"MANTER MIRA (1:1)", pk.aim};
                     leftCalls[2]  = {"TROCAR ARMA", pk.prevWep};
-                    leftCalls[3]  = {"AGACHAR", pk.horn};
+                    leftCalls[3]  = cameraIfMap;
                     leftCalls[4]  = {"ESQUIVAR / CORRER", pk.sprint};
                     leftCalls[5]  = {"STRAFE (LATERAL)", pk.move};
 
@@ -2152,10 +2168,10 @@ namespace ui
                 }
                 else if (g_schemePreview == 2) // Corpo a corpo
                 {
-                    leftCalls[0]  = {"MAPA", pk.map};
+                    leftCalls[0]  = mapOrCamera;
                     leftCalls[1]  = {"TRAVAR ALVO", pk.aim};
                     leftCalls[2]  = {"TROCAR ARMA", pk.prevWep};
-                    leftCalls[3]  = {"AGACHAR", pk.horn};
+                    leftCalls[3]  = cameraIfMap;
                     leftCalls[4]  = {"CORRER", pk.sprint};
                     leftCalls[5]  = {"MOVER-SE", pk.move};
 
@@ -2168,10 +2184,10 @@ namespace ui
                 }
                 else // A pé
                 {
-                    leftCalls[0]  = {"MAPA", pk.map};
+                    leftCalls[0]  = mapOrCamera;
                     leftCalls[1]  = {"MIRAR (FREE AIM)", pk.aim};
                     leftCalls[2]  = {"TROCAR ARMA", pk.prevWep};
-                    leftCalls[3]  = {"RÁDIO", pk.radio};
+                    leftCalls[3]  = cameraIfMap;
                     leftCalls[4]  = {"CORRER", pk.sprint};
                     leftCalls[5]  = {"MOVER-SE", pk.move};
 
@@ -2187,17 +2203,20 @@ namespace ui
                 for (int i = 0; i < 6; ++i)
                 {
                     const float cyRow = listTop + L.u(105.0f) + i * L.u(68.0f);
-                    const char *leftTxt = ui::loc::tx(leftCalls[i].lbl);
+                    const char *leftTxt = leftCalls[i].lbl ? ui::loc::tx(leftCalls[i].lbl) : nullptr;
                     const char *rightTxt = ui::loc::tx(rightCalls[i].lbl);
-                    // Left callout: right-aligned Kenney icon(s) + label to its left
-                    ImGui::PushFont(fontCondensed(), calloutFontSz);
-                    const ImVec2 lls = ImGui::CalcTextSize(leftTxt);
-                    ImGui::PopFont();
-                    const float lbw = drawPromptCluster(dl, L, calloutPlat, leftCalls[i].key, dcx - L.u(235.0f), cyRow, true);
-                    ImGui::PushFont(fontCondensed(), calloutFontSz);
-                    dl->AddText(ImVec2(dcx - L.u(235.0f) - lbw - L.u(12.0f) - lls.x, cyRow - lls.y * 0.5f),
-                                u32(kWhite, fadeA), leftTxt);
-                    ImGui::PopFont();
+                    // Left callout: right-aligned Kenney icon(s) + label to its left (empty rows are skipped)
+                    if (leftTxt)
+                    {
+                        ImGui::PushFont(fontCondensed(), calloutFontSz);
+                        const ImVec2 lls = ImGui::CalcTextSize(leftTxt);
+                        ImGui::PopFont();
+                        const float lbw = drawPromptCluster(dl, L, calloutPlat, leftCalls[i].key, dcx - L.u(235.0f), cyRow, true);
+                        ImGui::PushFont(fontCondensed(), calloutFontSz);
+                        dl->AddText(ImVec2(dcx - L.u(235.0f) - lbw - L.u(12.0f) - lls.x, cyRow - lls.y * 0.5f),
+                                    u32(kWhite, fadeA), leftTxt);
+                        ImGui::PopFont();
+                    }
 
                     // Right callout: left-aligned Kenney icon(s) + label to its right
                     const float rx0 = dcx + L.u(235.0f);
