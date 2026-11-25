@@ -58,6 +58,7 @@ public:
         int combined_instances = 0;
         int lq_replaced = 0;  // LQ instances left out because a drawn list's detail replaces them
         uint64_t visibility_rebuilds = 0;  // combined chunk rebuilt because the game hid/showed instances
+        uint64_t swap_filter_skips = 0;    // swap filter skipped: the game's list was another cell's
     };
     Stats get_stats() const;
 

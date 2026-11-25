@@ -502,6 +502,7 @@ struct LcsWorldHd::Impl {
     uint64_t last_native_chunk = 0;
     uint64_t last_vis_sig = 0;              // visibility_signature() at the last rebuild
     uint64_t vis_rebuilds = 0;              // rebuilds caused by a visibility change (diagnostics)
+    uint64_t swap_filter_skips = 0;         // rebuilds where the game's list was another cell's
     const uint8_t* clock_hours = nullptr;   // CClock::ms_nGameClockHours
     // LQ index of the game's current (native) cell list, rebuilt when the native chunk changes
     LqIndex native_lq_index;
@@ -720,6 +721,7 @@ LcsWorldHd::Stats LcsWorldHd::get_stats() const {
         st.ready_cells = m_impl->ready_cell_count.load(std::memory_order_relaxed);
         st.lq_replaced = m_impl->last_lq_replaced;
         st.visibility_rebuilds = m_impl->vis_rebuilds;
+        st.swap_filter_skips = m_impl->swap_filter_skips;
     }
     return st;
 }
@@ -2117,11 +2119,25 @@ void LcsWorldHd::rebuild_combined_chunk(uint64_t ws_ptr) {
                 }
             }
             const auto* fb = reinterpret_cast<const uint64_t*>(it->second.payload + 0x10ULL);
+            size_t file_count = 0;
             for (size_t b = 0; b < kNumRenderBuckets; ++b) {
                 for (uint64_t p = fb[b]; p < fb[b + 1]; p += kGeomInstSize) {
                     const uint16_t id = *reinterpret_cast<const uint16_t*>(p) & 0x7fffu;
+                    ++file_count;
                     if (!native_ids.count(id)) swapped_out.insert(id);
                 }
+            }
+            // A swap replaces a handful of buildings. When most of the cell is missing, the game's list
+            // is still another cell's (it lags behind while driving fast between cells): filtering then
+            // dropped nearly every building around the player until the game caught up.
+            static const bool s_swap_log = std::getenv("LCS_WHD_SWAP_LOG") != nullptr;
+            if (s_swap_log && !swapped_out.empty()) {
+                std::cout << "  [WhdSwap] cell=(" << cur_cx << "," << cur_cy << ") file=" << file_count
+                          << " native=" << native_ids.size() << " missing=" << swapped_out.size() << "\n";
+            }
+            if (swapped_out.size() > 32 || swapped_out.size() * 5 > file_count) {
+                swapped_out.clear();
+                ++m_impl->swap_filter_skips;
             }
         }
     }
