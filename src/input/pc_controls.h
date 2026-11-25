@@ -77,6 +77,9 @@ public:
     const ModernKBOptions& options() const { return m_options; }
     ModernKBOptions& options_mut() { return m_options; }
     const KeybindSet& keybinds() const { return m_binds; }
+    // Rebinding from the controls menu (save_profile() persists it).
+    KeybindSet& keybinds_mut() { return m_binds; }
+    void reset_keybinds() { m_binds = KeybindSet{}; }
 
     void set_context(bool in_menu, bool in_vehicle, bool in_cutscene);
     bool in_menu() const { return m_in_menu; }

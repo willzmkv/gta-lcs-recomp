@@ -24,6 +24,10 @@
 #include <string>
 #include <vector>
 
+#if defined(LCS_PLATFORM_WINDOWS)
+#include <windows.h>  // GetAsyncKeyState / GetKeyNameTextA for key rebinding (NOMINMAX from CMake)
+#endif
+
 namespace ui
 {
     namespace
@@ -52,6 +56,86 @@ namespace ui
         int g_cfgLastRows = 0;
         int g_schemePreset = 4;  // 0=Xbox, 1=PS5, 2=PS2, 3=Switch, 4=Teclado & Mouse
         int g_schemePreview = 0; // 0=A pe, 1=Mira, 2=Corpo a corpo, 3=Veiculos
+
+        // Keyboard / mouse rebinding (Settings > Controle): the bind being captured, and whether every
+        // key was released since the capture started (so Enter / the click that started it is not taken).
+        int *g_bindCapture = nullptr;
+        bool g_bindCaptureArmed = false;
+
+        // Display name of a Win32 virtual-key code as PCControls binds it (16 / 17 / 18 = either Shift /
+        // Ctrl / Alt).
+        std::string vkDisplayName(int vk)
+        {
+            switch (vk)
+            {
+            case 0: return "—";
+            case 1: return "LMB";
+            case 2: return "RMB";
+            case 4: return "MMB";
+            case 5: return "MOUSE 4";
+            case 6: return "MOUSE 5";
+            case 8: return "BACKSPACE";
+            case 9: return "TAB";
+            case 13: return "ENTER";
+            case 16: return "SHIFT";
+            case 17: return "CTRL";
+            case 18: return "ALT";
+            case 20: return "CAPS LOCK";
+            case 27: return "ESC";
+            case 32: return "ESPAÇO";
+            case 33: return "PAGE UP";
+            case 34: return "PAGE DOWN";
+            case 35: return "END";
+            case 36: return "HOME";
+            case 37: return "SETA ESQ.";
+            case 38: return "SETA CIMA";
+            case 39: return "SETA DIR.";
+            case 40: return "SETA BAIXO";
+            case 45: return "INSERT";
+            case 46: return "DELETE";
+            case 160: return "SHIFT ESQ.";
+            case 161: return "SHIFT DIR.";
+            case 162: return "CTRL ESQ.";
+            case 163: return "CTRL DIR.";
+            case 164: return "ALT ESQ.";
+            case 165: return "ALT GR";
+            default: break;
+            }
+            if ((vk >= 'A' && vk <= 'Z') || (vk >= '0' && vk <= '9')) return std::string(1, static_cast<char>(vk));
+            if (vk >= 0x60 && vk <= 0x69) return "NUM " + std::to_string(vk - 0x60);
+            if (vk >= 0x70 && vk <= 0x87) return "F" + std::to_string(vk - 0x6f);
+            char buf[64] = {};
+#if defined(LCS_PLATFORM_WINDOWS)
+            const UINT sc = MapVirtualKeyA(static_cast<UINT>(vk), 0 /* MAPVK_VK_TO_VSC */);
+            if (sc && GetKeyNameTextA(static_cast<LONG>(sc << 16), buf, sizeof(buf)) > 0) return buf;
+#endif
+            std::snprintf(buf, sizeof(buf), "VK %d", vk);
+            return buf;
+        }
+
+        // While a bind is being captured: the first key or mouse button pressed after everything was
+        // released, as PCControls binds it (left / right Shift and Ctrl become either); 27 (Esc) cancels.
+        int pollCapturedVk()
+        {
+#if defined(LCS_PLATFORM_WINDOWS)
+            int pressed = 0;
+            for (int vk = 1; vk < 255; ++vk)
+            {
+                if (vk == 16 || vk == 17 || vk == 18) continue; // generic codes: the L/R ones report
+                if (GetAsyncKeyState(vk) & 0x8000) { pressed = vk; break; }
+            }
+            if (!g_bindCaptureArmed)
+            {
+                if (pressed == 0) g_bindCaptureArmed = true;
+                return 0;
+            }
+            if (pressed == 160 || pressed == 161) return 16;
+            if (pressed == 162 || pressed == 163) return 17;
+            return pressed;
+#else
+            return 0;
+#endif
+        }
         bool g_mapShowLegend = true;
         int g_modsRow = 0;
         int g_trainerCat = 0; // 0=Jogador, 1=Armas, 2=Veiculos, 3=Teleporte, 4=Camera, 5=Mundo
@@ -1912,15 +1996,15 @@ namespace ui
             };
             constexpr int kSubCount = 8;
 
-            if (ImGui::IsKeyPressed(ImGuiKey_PageUp, false) || ImGui::IsKeyPressed(ImGuiKey_Z, false))
+            if (!g_bindCapture && (ImGui::IsKeyPressed(ImGuiKey_PageUp, false) || ImGui::IsKeyPressed(ImGuiKey_Z, false)))
             {
                 g_cfgSubTab = (g_cfgSubTab - 1 + kSubCount) % kSubCount;
                 g_cfgRow = 0;
                 triggerViewTransition(-1.0f);
                 playMenuSfx(lcs::game::MenuSfx::Move);
             }
-            if (ImGui::IsKeyPressed(ImGuiKey_PageDown, false) || ImGui::IsKeyPressed(ImGuiKey_C, false) ||
-                ImGui::IsKeyPressed(ImGuiKey_Tab, false))
+            if (!g_bindCapture && (ImGui::IsKeyPressed(ImGuiKey_PageDown, false) || ImGui::IsKeyPressed(ImGuiKey_C, false) ||
+                ImGui::IsKeyPressed(ImGuiKey_Tab, false)))
             {
                 g_cfgSubTab = (g_cfgSubTab + 1) % kSubCount;
                 g_cfgRow = 0;
@@ -2245,10 +2329,30 @@ namespace ui
             // Vertical divider / scrollbar track
             dl->AddLine(ImVec2(divX, listTop), ImVec2(divX, listTop + listH), u32(kHairline, 0.22f * fadeA), L.u(2.0f));
 
+            // A key being rebound takes the next key or mouse button (Esc cancels); meanwhile the list
+            // ignores navigation so W/S/arrows/Enter can be bound too.
+            const bool capturing = (g_bindCapture != nullptr);
+            if (capturing)
+            {
+                const int vk = pollCapturedVk();
+                if (vk == 27)
+                {
+                    g_bindCapture = nullptr;
+                    playMenuSfx(lcs::game::MenuSfx::Back);
+                }
+                else if (vk != 0)
+                {
+                    *g_bindCapture = vk;
+                    g_bindCapture = nullptr;
+                    lcs::input::PCControls::instance().save_profile();
+                    playMenuSfx(lcs::game::MenuSfx::Move);
+                }
+            }
+
             // Keyboard & Controller D-Pad navigation
             const int prevRow = g_cfgRow;
             bool navMoved = false;
-            if (g_cfgLastRows > 0)
+            if (g_cfgLastRows > 0 && !capturing)
             {
                 if (ImGui::IsKeyPressed(ImGuiKey_UpArrow) || ImGui::IsKeyPressed(ImGuiKey_W))
                 {
@@ -2262,10 +2366,11 @@ namespace ui
                 }
                 g_cfgRow = std::clamp(g_cfgRow, 0, g_cfgLastRows - 1);
             }
-            const int kbStep =
+            const int kbStep = capturing ? 0 :
                 (ImGui::IsKeyPressed(ImGuiKey_LeftArrow) || ImGui::IsKeyPressed(ImGuiKey_A)) ? -1 :
                 (ImGui::IsKeyPressed(ImGuiKey_RightArrow) || ImGui::IsKeyPressed(ImGuiKey_D)) ? 1 : 0;
-            const bool kbAct = ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_Space, false);
+            const bool kbAct = !capturing &&
+                (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_Space, false));
 
             ImGui::SetCursorScreenPos(ImVec2(leftX, listTop));
             ImGui::BeginChild("##Gta6CfgList", ImVec2(leftW, listH), false);
@@ -2391,6 +2496,32 @@ namespace ui
                 ImGui::SetCursorScreenPos(ImVec2(p0.x, p1.y));
             };
 
+            // Keyboard / mouse bind: Enter or a click starts the capture of the next key (see above).
+            auto keyRow = [&](const char *label, int &bind) {
+                ImVec2 p0, p1;
+                bool barOnRow = false;
+                const bool sel = beginRow(label, "TECLA",
+                                          "Enter ou clique para trocar; depois pressione a nova tecla ou botão do mouse. Esc cancela.",
+                                          p0, p1, barOnRow);
+                const bool clicked = !capturing && ImGui::IsMouseHoveringRect(p0, p1) && ImGui::IsMouseClicked(ImGuiMouseButton_Left);
+                if (!capturing && ((sel && kbAct) || clicked))
+                {
+                    g_bindCapture = &bind;
+                    g_bindCaptureArmed = false;
+                    g_cfgRow = rowIdx - 1;
+                    playMenuSfx(lcs::game::MenuSfx::Confirm);
+                }
+                const bool waiting = (g_bindCapture == &bind);
+                const std::string txt = waiting ? std::string(ui::loc::tx("PRESSIONE UMA TECLA...")) : vkDisplayName(bind);
+                ImGui::PushFont(fontSemibold(), L.uf(20.0f));
+                const ImVec2 ts = ImGui::CalcTextSize(txt.c_str());
+                childDl->AddText(ImVec2(p1.x - L.u(18.0f) - ts.x, p0.y + (rowH - ts.y) * 0.5f),
+                                 waiting ? u32(kCrimson, fadeA) : (barOnRow ? u32(kSelectText, fadeA) : u32(kWhite, fadeA)),
+                                 txt.c_str());
+                ImGui::PopFont();
+                ImGui::SetCursorScreenPos(ImVec2(p0.x, p1.y));
+            };
+
             switch (g_cfgSubTab)
             {
             case 1: // CONTROLE
@@ -2402,6 +2533,45 @@ namespace ui
                 section("CONTROLE (XINPUT / DUALSENSE)");
                 sliderRow("##vib", "Vibração do controle", cfg.pad_vibration, 0, 200, 10, "%",
                           "VIBRAÇÃO", "Intensidade da vibração háptica em controles Xbox e DualSense.");
+                {
+                    auto &kb = lcs::input::PCControls::instance().keybinds_mut();
+                    section("TECLADO & MOUSE — A PÉ");
+                    keyRow("Andar para frente", kb.move_forward);
+                    keyRow("Andar para trás", kb.move_backward);
+                    keyRow("Esquerda", kb.move_left);
+                    keyRow("Direita", kb.move_right);
+                    keyRow("Correr", kb.sprint);
+                    keyRow("Andar devagar", kb.walk);
+                    keyRow("Pular (freio de mão no veículo)", kb.jump);
+                    keyRow("Entrar / sair do veículo", kb.enter_vehicle);
+                    keyRow("Atirar", kb.fire);
+                    keyRow("Mirar", kb.aim);
+                    keyRow("Arma anterior", kb.prev_weapon);
+                    keyRow("Próxima arma", kb.next_weapon);
+                    keyRow("Olhar para trás", kb.look_behind);
+                    keyRow("Trocar câmera", kb.camera_mode);
+                    keyRow("Mapa", kb.map);
+                    section("TECLADO & MOUSE — VEÍCULO");
+                    keyRow("Olhar para a esquerda", kb.look_left);
+                    keyRow("Olhar para a direita", kb.look_right);
+                    keyRow("Buzina / sub-missão", kb.horn);
+                    keyRow("Próxima estação de rádio", kb.radio_next);
+                    keyRow("Sub-missão", kb.sub_mission);
+                    {
+                        ImVec2 p0, p1;
+                        bool barOnRow = false;
+                        const bool sel = beginRow("Restaurar teclas padrão", "RESTAURAR PADRÃO",
+                                                  "Volta todas as teclas do teclado e do mouse para o padrão.", p0, p1, barOnRow);
+                        const bool clicked = !capturing && ImGui::IsMouseHoveringRect(p0, p1) && ImGui::IsMouseClicked(ImGuiMouseButton_Left);
+                        if ((sel && kbAct) || clicked)
+                        {
+                            lcs::input::PCControls::instance().reset_keybinds();
+                            lcs::input::PCControls::instance().save_profile();
+                            playMenuSfx(lcs::game::MenuSfx::Confirm);
+                        }
+                        ImGui::SetCursorScreenPos(ImVec2(p0.x, p1.y));
+                    }
+                }
                 break;
 
             case 2: // JOGABILIDADE
@@ -3426,7 +3596,7 @@ namespace ui
                 {
                     items[g_mmSel].action();
                 }
-                else if (!g_justClosedToMain && (ImGui::IsKeyPressed(ImGuiKey_Escape, false) || ImGui::IsKeyPressed(ImGuiKey_Backspace, false)))
+                else if (!g_justClosedToMain && !g_bindCapture && (ImGui::IsKeyPressed(ImGuiKey_Escape, false) || ImGui::IsKeyPressed(ImGuiKey_Backspace, false)))
                 {
                     playMenuSfx(lcs::game::MenuSfx::Back);
                     triggerViewTransition(1.0f);
@@ -3540,6 +3710,7 @@ namespace ui
     {
         const bool wasOpen = g_open;
         g_open = false;
+        g_bindCapture = nullptr;
         g_justClosedToMain = true;
         g_jogoSubView = 0;
         g_jogoConfirmSlot = -1;
@@ -3601,7 +3772,7 @@ namespace ui
             g_tab = GlobalTab::Configuracoes;
 
         // Ignore Escape/Backspace on the opening frame so stale keys never close the menu instantly
-        if (!g_justOpened && (ImGui::IsKeyPressed(ImGuiKey_Escape, false) || ImGui::IsKeyPressed(ImGuiKey_Backspace, false)))
+        if (!g_justOpened && !g_bindCapture && (ImGui::IsKeyPressed(ImGuiKey_Escape, false) || ImGui::IsKeyPressed(ImGuiKey_Backspace, false)))
         {
             if (!inGameplay)
             {
@@ -3634,8 +3805,12 @@ namespace ui
         }
         g_justOpened = false;
 
-        // Global top-level tab switching with Q / E / L1 / R1 (disabled only while inside a Save/Load sub-view)
-        if (!inGameplay)
+        // Global top-level tab switching with Q / E / L1 / R1 (disabled while inside a Save/Load sub-view
+        // and while a key is being rebound)
+        if (g_bindCapture)
+        {
+        }
+        else if (!inGameplay)
         {
             if (ImGui::IsKeyPressed(ImGuiKey_Q, false) || ImGui::IsKeyPressed(ImGuiKey_E, false))
             {
