@@ -107,6 +107,7 @@ bool load(const std::string& path) {
         else if (key == "ps2.trails" || key == "graphics.ps2_trails") g_settings.ps2_trails = std::clamp(parse_int(val, g_settings.ps2_trails), 0, 1);
         else if (key == "ps2.trails_intensity" || key == "graphics.ps2_trails_intensity") g_settings.ps2_trails_intensity = std::clamp(parse_int(val, g_settings.ps2_trails_intensity), 0, 200);
         else if (key == "ps2.speed_blur" || key == "graphics.ps2_speed_blur") g_settings.ps2_speed_blur = std::clamp(parse_int(val, g_settings.ps2_speed_blur), 0, 1);
+        else if (key == "camera.speed_fx") g_settings.camera_speed_fx = std::clamp(parse_int(val, g_settings.camera_speed_fx), 0, 1);
         else if (key == "audio.volume") g_settings.audio_volume = std::clamp(parse_int(val, g_settings.audio_volume), 0, 100);
         else if (key == "audio.music_volume" || key == "audio.movie_volume")
             g_settings.audio_music = std::clamp(parse_int(val, g_settings.audio_music), 0, 100);
@@ -169,6 +170,7 @@ bool save(const std::string& path) {
         {"ps2.trails", std::to_string(g_settings.ps2_trails)},
         {"ps2.trails_intensity", std::to_string(g_settings.ps2_trails_intensity)},
         {"ps2.speed_blur", std::to_string(g_settings.ps2_speed_blur)},
+        {"camera.speed_fx", std::to_string(g_settings.camera_speed_fx)},
         {"audio.volume", std::to_string(g_settings.audio_volume)},
         {"audio.music_volume", std::to_string(g_settings.audio_music)},
         {"audio.sfx_volume", std::to_string(g_settings.audio_sfx)},

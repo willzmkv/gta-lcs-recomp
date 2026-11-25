@@ -2513,6 +2513,8 @@ namespace ui
                           "INTENSIDADE DOS TRAILS", "Controla a persistência temporal dos rastros de luz e movimento (100% = calibração original do PS2).");
                 toggleRow("##ps2_spd", "Motion Blur de Alta Velocidade PS2", cfg.ps2_speed_blur,
                           "MOTION BLUR DE VELOCIDADE", "Adiciona desfoque radial periférico progressivo ao dirigir veículos em alta velocidade.");
+                toggleRow("##cam_spdfx", "Câmera de Alta Velocidade", cfg.camera_speed_fx,
+                          "CÂMERA DE ALTA VELOCIDADE", "Como no GTA San Andreas e no Vice City Stories: em alta velocidade a câmera abre o campo de visão e treme levemente.");
                 break;
             }
             case 5: // INTERFACE
