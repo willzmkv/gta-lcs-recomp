@@ -324,9 +324,11 @@ uint64_t LCSPs2Effects::on_mblur_post(uint64_t cmblur_ptr, uint64_t /*rsl_cam_pt
     if (cfg.ps2_speed_blur != 0) {
         const uint64_t veh = get_player_vehicle();
         if (veh != 0) {
-            const float vx = *reinterpret_cast<const float*>(veh + 0x78ULL);
-            const float vy = *reinterpret_cast<const float*>(veh + 0x7cULL);
-            const float vz = *reinterpret_cast<const float*>(veh + 0x80ULL);
+            // CPhysical::m_vecMoveSpeed (CPhysical::ApplyMoveSpeed reads +0x90..+0x98; +0x7c is the
+            // model index), in units per 1/50 s.
+            const float vx = *reinterpret_cast<const float*>(veh + 0x90ULL);
+            const float vy = *reinterpret_cast<const float*>(veh + 0x94ULL);
+            const float vz = *reinterpret_cast<const float*>(veh + 0x98ULL);
             const float speed_mps = std::sqrt(vx * vx + vy * vy + vz * vz) * 50.0f;
             if (speed_mps > 16.0f) {
                 speed_blur_factor = std::clamp((speed_mps - 16.0f) / 30.0f, 0.0f, 1.0f);
