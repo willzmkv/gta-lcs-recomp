@@ -1631,9 +1631,9 @@ void LCSTrainer::request_refresh_save_slots() {
     enqueue_cpu_action([this]() { refresh_save_slots_sync(); });
 }
 
-void LCSTrainer::request_save_slot(int slot) {
+void LCSTrainer::request_save_slot(int slot, bool from_save_pickup) {
     if (slot < 0 || slot > 8) return;
-    enqueue_cpu_action([this, slot]() {
+    enqueue_cpu_action([this, slot, from_save_pickup]() {
         if (!m_cpu || !m_pc_save_helper_addr || !m_fn_save_slot) return;
         const uint32_t gs = m_game_state_addr ? *reinterpret_cast<const uint32_t*>(m_game_state_addr) : 0;
         const int32_t replay = m_allow_replay_addr ? *reinterpret_cast<const int32_t*>(m_allow_replay_addr) : 0;
@@ -1649,7 +1649,7 @@ void LCSTrainer::request_save_slot(int slot) {
             push_notice(ui::loc::tx("Não foi possível salvar neste estado do jogo"), 1);
             return;
         }
-        if (on_mission) {
+        if (on_mission && !from_save_pickup) {
             push_notice(ui::loc::tx("Não é possível salvar durante uma missão ativa"), 1);
             return;
         }

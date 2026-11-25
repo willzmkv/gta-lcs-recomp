@@ -195,7 +195,9 @@ public:
     std::vector<RealBriefEntry> read_real_briefs() const;
     std::vector<SaveSlotInfo> read_save_slots() const;
     void request_refresh_save_slots();
-    void request_save_slot(int slot);
+    // from_save_pickup: opened by the save pickup's script, which keeps the on-mission flag raised
+    // while its menu is up (it already decided the player may save), so that flag is not checked.
+    void request_save_slot(int slot, bool from_save_pickup = false);
     void request_load_slot(int slot);
     void request_new_game();
     void play_menu_sfx(MenuSfx sfx);

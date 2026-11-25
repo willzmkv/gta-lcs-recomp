@@ -1024,7 +1024,7 @@ namespace ui
                         isSave ? "SALVAR" : "CARREGAR", "CANCELAR", g_jogoConfirmBtn,
                         [&]() {
                             if (isSave)
-                                trainer.request_save_slot(g_jogoConfirmSlot);
+                                trainer.request_save_slot(g_jogoConfirmSlot, g_saveZone);
                             else
                             {
                                 trainer.request_load_slot(g_jogoConfirmSlot);
@@ -1037,13 +1037,15 @@ namespace ui
                 else
                 {
                     const int maxSlots = isSave ? 8 : 9;
+                    // The save pickup's script keeps the on-mission flag raised while its menu is open.
+                    const bool missionBlocks = snap.in_mission && !g_saveZone;
                     const char *subMsg = isSave
-                        ? (snap.in_mission ? "AVISO: Não é possível salvar durante uma missão ativa."
-                                           : "Selecione um slot para salvar seu progresso atual em Liberty City.")
+                        ? (missionBlocks ? "AVISO: Não é possível salvar durante uma missão ativa."
+                                         : "Selecione um slot para salvar seu progresso atual em Liberty City.")
                         : "Selecione um slot válido em Liberty City (Slots 1–8 ou AutoSave).";
                     drawGta6SlotScreen(
                         dl, L, mouseMoved, isSave ? 2 : 0, "JOGO /",
-                        isSave ? "SALVAR" : "CARREGAR", subMsg, (isSave && snap.in_mission),
+                        isSave ? "SALVAR" : "CARREGAR", subMsg, (isSave && missionBlocks),
                         maxSlots, slots, g_jogoSlotSel, isSave ? "SALVAR" : "CARREGAR",
                         [&](int idx) {
                             const int st = (idx < static_cast<int>(slots.size())) ? slots[idx].state : 1;
@@ -1051,7 +1053,7 @@ namespace ui
                             {
                                 if (!snap.attached || !snap.in_gameplay)
                                     trainer.push_notice(ui::loc::tx("Entre no gameplay para poder salvar."), 1);
-                                else if (snap.in_mission)
+                                else if (missionBlocks)
                                     trainer.push_notice(ui::loc::tx("Não é possível salvar durante uma missão!"), 1);
                                 else
                                 {
