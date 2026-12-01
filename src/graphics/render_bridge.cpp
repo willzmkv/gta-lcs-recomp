@@ -1055,14 +1055,6 @@ bool RenderBridge::round_wheel_mesh(int32_t& count, uint32_t index_type, const v
     }
     if (rmax < 1.0f) return false;
     const float rmin_split = 0.3f * rmax;  // hub centres and spokes are not split
-    // Bike wheels only split edges that run along one circle (both ends within 3% of the same
-    // radius): the Sanchez's spoke heads sit between its rim rings, and splitting the edges across
-    // them (LCS_WHEEL_ROUND_BIKE_RINGS=0 does) tore its rim open.
-    static const bool s_bike_rings = [] {
-        const char* e = std::getenv("LCS_WHEEL_ROUND_BIKE_RINGS");
-        return !(e && e[0] == '0');
-    }();
-    const bool rings_only = s_bike_rings && m_tyre_textures[m_bound_textures[0]] == 3;
 
     auto angle_delta = [&](float a0, float a1) {
         float d = a1 - a0;
@@ -1070,11 +1062,72 @@ bool RenderBridge::round_wheel_mesh(int32_t& count, uint32_t index_type, const v
         while (d < -kPi) d += 2.0f * kPi;
         return d;
     };
+    // Bike wheels only split edges between vertices on the wheel's angular grid: the corners of its
+    // polygon (the outermost vertices, evenly spaced) and, in later passes, the midpoints between
+    // them; the diagonals across the rim rings must be split too, or the PCJ-600's rim texture
+    // waves. The Sanchez (quantised with z at twice y's scale) tore its rim open with any edge across
+    // its rings split, its overlapping faces fighting through each other: for such meshes, and
+    // without an even grid, only edges along one circle (both ends within 3% of the same radius)
+    // are split. LCS_WHEEL_ROUND_BIKE_GRID=0 splits every edge.
+    static const bool s_bike_grid = [] {
+        const char* e = std::getenv("LCS_WHEEL_ROUND_BIKE_GRID");
+        return !(e && e[0] == '0');
+    }();
+    const bool bike = s_bike_grid && m_tyre_textures[m_bound_textures[0]] == 3;
+    float grid0 = 0.0f, grid_step = 0.0f;  // radians; 0: no even grid
+    int cur_pass = 0;
+    if (bike) {
+        std::vector<float> corners;
+        for (uint32_t v : tri) {
+            float r = 0.0f, a = 0.0f;
+            radius_angle(v, r, a);
+            if (r >= 0.9f * rmax) corners.push_back(a);
+        }
+        std::sort(corners.begin(), corners.end());
+        std::vector<float> distinct;
+        for (float a : corners) {
+            if (distinct.empty() || a - distinct.back() > 0.01f) distinct.push_back(a);
+        }
+        if (distinct.size() >= 2 && distinct.front() + 2.0f * kPi - distinct.back() <= 0.01f) distinct.pop_back();
+        if (distinct.size() >= 6 && distinct.size() <= 64) {
+            const float step = 2.0f * kPi / static_cast<float>(distinct.size());
+            bool even = true;
+            for (float a : distinct) {
+                const float t = angle_delta(distinct.front(), a) / step;
+                if (std::fabs(t - std::round(t)) * step > 0.01f) even = false;
+            }
+            if (even) {
+                grid0 = distinct.front();
+                grid_step = step;
+            }
+        }
+        if (std::getenv("LCS_DIAG_BIKE_WHEEL")) {
+            std::cout << "[BikeWheel] vbo " << pa.vbo_id << ": " << distinct.size() << " corner angles, grid "
+                      << (grid_step > 0.0f ? "even" : "uneven (rings only)") << "\n";
+        }
+    }
+    auto on_grid = [&](float a) {
+        const float s = grid_step / static_cast<float>(1 << cur_pass);
+        const float t = angle_delta(grid0, a) / s;
+        return std::fabs(t - std::round(t)) * s <= 0.01f;
+    };
     auto splits = [&](uint32_t p, uint32_t q) -> bool {
         float rp = 0, ap = 0, rq = 0, aq = 0;
         radius_angle(p, rp, ap);
         radius_angle(q, rq, aq);
-        if (rings_only && std::fabs(rp - rq) > 0.03f * std::max(rp, rq)) return false;
+        if (bike) {
+            const bool ring = std::fabs(rp - rq) <= 0.03f * std::max(rp, rq);
+            if (grid_step <= 0.0f) {
+                if (!ring) return false;
+            } else if (!(on_grid(ap) && on_grid(aq))) {
+                return false;
+            } else if (std::fabs(kz - 1.0f) >= 0.05f && !ring) {
+                int16_t pp[3], pq[3];
+                pos(p, pp);
+                pos(q, pq);
+                if (pp[0] != pq[0]) return false;  // across the tyre's width
+            }
+        }
         return rp > rmin_split && rq > rmin_split && std::fabs(angle_delta(ap, aq)) > 0.02f;
     };
     auto degenerate = [&](uint32_t a, uint32_t b, uint32_t c) {
@@ -1084,6 +1137,7 @@ bool RenderBridge::round_wheel_mesh(int32_t& count, uint32_t index_type, const v
     };
 
     for (int pass = 0; pass < s_passes; ++pass) {
+        cur_pass = pass;
         std::unordered_map<uint64_t, uint32_t> mids;
         auto mid = [&](uint32_t p, uint32_t q) -> uint32_t {
             const uint64_t k = (static_cast<uint64_t>(std::min(p, q)) << 32) | std::max(p, q);
