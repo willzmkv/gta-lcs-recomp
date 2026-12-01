@@ -2737,6 +2737,85 @@ int main(int argc, char* argv[]) {
                         }
                     }
                 }
+                // World-drop detector (always on, cheap): when a gameplay frame draws far fewer calls than
+                // the last ~2 s (the static world vanishing at speed, HANDOFF_RODADA4.md), lcs_worlddrop.log
+                // gets a line with where and how it happened plus a screenshot (lcs_worlddrop_N.bmp), at most
+                // once every 10 s, and a second line when the draws come back.
+                {
+                    static uint64_t s_wd_prev = 0;
+                    static float s_wd_avg = 0.0f;
+                    static int s_wd_low = 0, s_wd_count = 0, s_wd_recover = -1;
+                    static uint64_t s_wd_last_ms = 0;
+                    const uint64_t tot = bridge.get_draw_call_count();
+                    const float fd = static_cast<float>(tot - s_wd_prev);
+                    s_wd_prev = tot;
+                    auto& trn = lcs::game::LCSTrainer::instance();
+                    const bool playing = trn.is_in_gameplay() && !s_in_cutscene_ctx && !pc_controls.in_menu();
+                    const uint64_t now_ms = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                        std::chrono::steady_clock::now().time_since_epoch()).count());
+                    if (!playing) {
+                        s_wd_avg = 0.0f;
+                        s_wd_low = 0;
+                        s_wd_recover = -1;
+                    } else {
+                        if (s_wd_recover >= 0) {
+                            ++s_wd_recover;
+                            if (fd >= s_wd_avg * 0.7f || s_wd_recover >= 600) {
+                                if (FILE* f = std::fopen("lcs_worlddrop.log", "a")) {
+                                    std::fprintf(f, "  drop %d: %s after %d frames (draws=%.0f avg=%.0f)\n", s_wd_count,
+                                                 fd >= s_wd_avg * 0.7f ? "recovered" : "still low", s_wd_recover, fd, s_wd_avg);
+                                    std::fclose(f);
+                                }
+                                s_wd_recover = -1;
+                            }
+                        } else if (s_wd_avg > 400.0f && fd < s_wd_avg * 0.35f) {
+                            if (++s_wd_low >= 3 && now_ms - s_wd_last_ms >= 10000) {
+                                s_wd_last_ms = now_ms;
+                                s_wd_recover = 0;
+                                ++s_wd_count;
+                                static const uint64_t s_wd_cam = image_game.find_symbol("TheCamera");
+                                static const uint64_t s_wd_fov = image_game.find_symbol("_ZN5CDraw7ms_fFOVE");
+                                static const uint64_t s_wd_w_old = image_game.find_symbol("_ZN8CWeather14OldWeatherTypeE");
+                                static const uint64_t s_wd_w_new = image_game.find_symbol("_ZN8CWeather14NewWeatherTypeE");
+                                static const uint64_t s_wd_rain = image_game.find_symbol("_ZN8CWeather4RainE");
+                                const auto dg = trn.read_diag();
+                                const auto hd = lcs::game::LcsWorldHd::instance().get_stats();
+                                const float* cam = s_wd_cam ? reinterpret_cast<const float*>(s_wd_cam) : nullptr;
+                                if (FILE* f = std::fopen("lcs_worlddrop.log", "a")) {
+                                    std::fprintf(f,
+                                        "drop %d: draws=%.0f avg=%.0f pos=(%.1f,%.1f,%.1f) cam=(%.1f,%.1f,%.1f) cam_fwd_z=%.2f"
+                                        " fov=%.1f clock=%02d:%02d weather=%d->%d rain=%.2f in_vehicle=%d kmh=%.0f"
+                                        " hd_radius=%d hd_center=%d,%d hd_cached=%d hd_ready=%d hd_inst=%d hd_vis_rebuilds=%llu"
+                                        " hd_swap_skips=%llu\n",
+                                        s_wd_count, fd, s_wd_avg, dg.pos[0], dg.pos[1], dg.pos[2],
+                                        cam ? cam[12] : 0.0f, cam ? cam[13] : 0.0f, cam ? cam[14] : 0.0f, cam ? cam[6] : 0.0f,
+                                        s_wd_fov ? *reinterpret_cast<const float*>(s_wd_fov) : -1.0f,
+                                        dg.clock_hour, dg.clock_minute,
+                                        s_wd_w_old ? *reinterpret_cast<const int16_t*>(s_wd_w_old) : -1,
+                                        s_wd_w_new ? *reinterpret_cast<const int16_t*>(s_wd_w_new) : -1,
+                                        s_wd_rain ? *reinterpret_cast<const float*>(s_wd_rain) : -1.0f,
+                                        dg.in_vehicle ? 1 : 0, dg.vehicle_speed_kmh,
+                                        hd.radius, hd.center_cx, hd.center_cy, hd.cached_cells, hd.ready_cells,
+                                        hd.combined_instances, static_cast<unsigned long long>(hd.visibility_rebuilds),
+                                        static_cast<unsigned long long>(hd.swap_filter_skips));
+                                    std::fclose(f);
+                                }
+                                const std::string shot = "lcs_worlddrop_" + std::to_string(s_wd_count) + ".bmp";
+#if defined(LCS_ENABLE_D3D12)
+                                if (lcs::graphics::d3d12::is_d3d12_initialized()) {
+                                    lcs::graphics::d3d12::set_d3d12_screenshot_request(shot.c_str());
+                                } else
+#endif
+                                {
+                                    lcs::graphics::capture_window_bmp(shot.c_str());
+                                }
+                            }
+                        } else {
+                            s_wd_low = 0;
+                        }
+                        if (s_wd_recover < 0) s_wd_avg = (s_wd_avg == 0.0f) ? fd : s_wd_avg * 0.97f + fd * 0.03f;
+                    }
+                }
                 if (const char* dv_env = std::getenv("LCS_DIAG_VERIFY"); dv_env && *dv_env == '1') {
                     static uint64_t s_prev_tot_draws = 0;
                     const uint64_t cur_tot_draws = bridge.get_draw_call_count();
@@ -3540,7 +3619,63 @@ int main(int argc, char* argv[]) {
                                     }
                                 }
                             }
-                            if (s_vframes == 150 && !std::getenv("LCS_DIAG_DRIVE_TAXI")) {
+                            // LCS_DIAG_DRIVE_FLY=m/s: carry the car north at that speed, 40 m above Portland
+                            // (position set every frame, move speed set too so the speed effects react), for
+                            // 10 s of game time. [DriveFly] logs draws / HD World state every 0.25 s and a frame
+                            // is captured every second (scratch/fly_N.bmp): the world vanishing at speed.
+                            if (const char* fe = std::getenv("LCS_DIAG_DRIVE_FLY"); fe && s_vframes >= 150 && s_veh) {
+                                static uint32_t s_fl0 = 0, s_fl_prev = 0;
+                                static int s_fl_q = -1, s_fl_shot = -1;
+                                static uint64_t s_fl_min_draws = ~0ULL;
+                                const float speed = static_cast<float>(std::atof(fe));
+                                // LCS_DIAG_DRIVE_FLY_Z=z: height (default 40 m; ~16 is the street)
+                                static const float fly_z = std::getenv("LCS_DIAG_DRIVE_FLY_Z") ? static_cast<float>(std::atof(std::getenv("LCS_DIAG_DRIVE_FLY_Z"))) : 40.0f;
+                                if (s_fl0 == 0) {
+                                    // The verify stages run with the HD World off and short distances: use the
+                                    // shipped ones (LCS_DIAG_FLY_HD=radius, default 3) and let the cells load for 3 s.
+                                    const char* hd = std::getenv("LCS_DIAG_FLY_HD");
+                                    lcs::settings::get().view_distance = 100;
+                                    lcs::settings::get().detail_distance = 100;
+                                    lcs::game::LcsWorldHd::instance().set_radius(hd ? std::atoi(hd) : 3);
+                                    lcs::game::LcsDistance::instance().sync_settings_now();
+                                    s_fl0 = game_ms() + 3000u;
+                                    s_fl_prev = s_fl0;
+                                }
+                                const uint32_t now_ms = game_ms();
+                                const float t = std::max(0.0f, static_cast<int32_t>(now_ms - s_fl0) / 1000.0f);
+                                const uint64_t veh = s_veh;
+                                tr.enqueue_cpu_action([veh, speed, t]() {
+                                    float* mat = reinterpret_cast<float*>(veh + 0x10ULL);  // facing north (+Y)
+                                    mat[0] = 1.0f; mat[1] = 0.0f; mat[2] = 0.0f;
+                                    mat[4] = 0.0f; mat[5] = 1.0f; mat[6] = 0.0f;
+                                    mat[8] = 0.0f; mat[9] = 0.0f; mat[10] = 1.0f;
+                                    mat[12] = 1046.5f; mat[13] = -492.0f + speed * t; mat[14] = fly_z;
+                                    float* vel = reinterpret_cast<float*>(veh + 0x90ULL);  // units per 1/50 s
+                                    vel[0] = 0.0f; vel[1] = speed / 50.0f; vel[2] = 0.0f;
+                                });
+                                if (t > 1.0f) s_fl_min_draws = std::min<uint64_t>(s_fl_min_draws, s_last_frame_draws);
+                                const int q = static_cast<int>(t * 4.0f);
+                                if (q != s_fl_q) {
+                                    s_fl_q = q;
+                                    const auto st = lcs::game::LcsWorldHd::instance().get_stats();
+                                    std::cout << "  [DriveFly] t=" << t << " y=" << (-492.0f + speed * t)
+                                              << " kmh=" << speed_kmh() << " draws=" << s_last_frame_draws
+                                              << " hd_center=" << st.center_cx << "," << st.center_cy
+                                              << " hd_cached=" << st.cached_cells << " hd_ready=" << st.ready_cells
+                                              << " hd_inst=" << st.combined_instances << "\n" << std::flush;
+                                }
+                                if (static_cast<int>(t) != s_fl_shot) {
+                                    s_fl_shot = static_cast<int>(t);
+                                    cap_frame(("scratch/fly_" + std::to_string(s_fl_shot) + ".bmp").c_str());
+                                }
+                                s_fl_prev = now_ms;
+                                if (t >= 10.0f) {
+                                    std::cout << "  [DriveFlyResult] speed=" << speed << " min_draws=" << s_fl_min_draws << "\n"
+                                              << "  [VerifyDone] Drive fly probe complete.\n" << std::flush;
+                                    break;
+                                }
+                            }
+                            if (s_vframes == 150 && !std::getenv("LCS_DIAG_DRIVE_TAXI") && !std::getenv("LCS_DIAG_DRIVE_FLY")) {
                                 if (!s_veh || !s_in_vehicle_ctx) {
                                     std::cout << "  [VerifyDone] Drive probe: not in a vehicle.\n" << std::flush;
                                     break;
