@@ -1046,12 +1046,19 @@ void LcsDistance::install(const lcs::cpu::ElfImage& image_game, lcs::cpu::Dynarm
     //     70 x 70 x 20 m of it (LOCATE_PLAYER_ANY_MEANS_CHAR_3D), and with the population ranges
     //     above (peds kept up to 140-340 m away) the mission picked a far ped, dropped it the next
     //     frame, picked another...: "Find a fare" and the fare's blip flickered every frame. The
-    //     accept path (+0x3ec1a0, after the height check) now rejects peds more than 60 m away
-    //     horizontally, so a fare is always one the mission keeps. LCS_TAXI_FARE_FIX=0 leaves it alone.
+    //     accept path (+0x3ec1a0, after its +-5 m height check) now rejects peds more than 60 m away
+    //     horizontally, so a fare is always one the mission keeps. It also rejects peds more than 1.5 m
+    //     above or below the player: the fare only gets in when a stopped taxi is within 7 x 7 x 2 m of
+    //     it (LOCATE_STOPPED_PLAYER_IN_CAR_3D), and with the denser population the mission often
+    //     highlighted a ped on another level (a plaza, steps, a street below) that never boarded. The
+    //     mission searches every frame, so a fare up or down a slope is picked once the taxi gets near
+    //     its level. LCS_TAXI_FARE_FIX=0 leaves it alone.
     if (const char* e = std::getenv("LCS_TAXI_FARE_FIX"); !(e && e[0] == '0')) {
         constexpr uint64_t kSiteRva = 0x3ec1a0ULL, kContRva = 0x3ec1b0ULL, kRejectRva = 0x3ec0d4ULL;
         float fare_radius = 60.0f;  // LCS_TAXI_FARE_RADIUS=m overrides it (diagnostics)
         if (const char* r = std::getenv("LCS_TAXI_FARE_RADIUS")) fare_radius = std::max(1.0f, static_cast<float>(std::atof(r)));
+        float fare_height = 1.5f;   // LCS_TAXI_FARE_HEIGHT=m overrides it (diagnostics)
+        if (const char* h = std::getenv("LCS_TAXI_FARE_HEIGHT")) fare_height = std::max(0.5f, static_cast<float>(std::atof(h)));
         // ldr x8, [x27]; mov x11, #0xb587; movk x11, #0x586f, lsl #16; movk x11, #0x86fb, lsl #32
         static constexpr uint32_t kExpected[4] = {0xf9400368u, 0xd296b0ebu, 0xf2ab0debu, 0xf2d0df6bu};
         const auto* site = reinterpret_cast<const uint32_t*>(m_load_bias + kSiteRva);
@@ -1066,7 +1073,8 @@ void LcsDistance::install(const lcs::cpu::ElfImage& image_game, lcs::cpu::Dynarm
             if (page) {
                 std::memset(page, 0, 0x1000);
                 // Ped position at [x29 - 0x70], player position (FindPlayerCoors) at [x29 - 0x60].
-                // On the reject path w8 = -1 and x11 = the "last returned ped" pointer are already set.
+                // On the reject path w8 = -1 and x11 = the "last returned ped" pointer are already set;
+                // the restores between the compares and the branch leave the flags alone.
                 static constexpr uint32_t kCode[] = {
                     0xADBE87E0u, // 0x00: stp   q0, q1, [sp, #-48]!
                     0x3D800BE2u, // 0x04: str   q2, [sp, #32]
@@ -1078,32 +1086,38 @@ void LcsDistance::install(const lcs::cpu::ElfImage& image_game, lcs::cpu::Dynarm
                     0x1E223821u, // 0x1c: fsub  s1, s1, s2
                     0x1E210821u, // 0x20: fmul  s1, s1, s1
                     0x1F000400u, // 0x24: fmadd s0, s0, s0, s1      dx^2 + dy^2
-                    0x1C000201u, // 0x28: ldr   s1, radius^2 (0x68)
+                    0x1C000281u, // 0x28: ldr   s1, radius^2 (0x78)
                     0x1E212000u, // 0x2c: fcmp  s0, s1
-                    0x3DC00BE2u, // 0x30: ldr   q2, [sp, #32]
-                    0xACC187E0u, // 0x34: ldp   q0, q1, [sp], #48
-                    0x5400010Cu, // 0x38: b.gt  far (0x58)
-                    0xF9400368u, // 0x3c: ldr   x8, [x27]           (the replaced instructions)
-                    0xD296B0EBu, // 0x40: mov   x11, #0xb587
-                    0xF2AB0DEBu, // 0x44: movk  x11, #0x586f, lsl #16
-                    0xF2D0DF6Bu, // 0x48: movk  x11, #0x86fb, lsl #32
-                    0x58000130u, // 0x4c: ldr   x16, cont (0x70)    +0x3ec1b0
-                    0xD61F0200u, // 0x50: br    x16
-                    0xD503201Fu, // 0x54: nop
-                    0x58000110u, // 0x58: far: ldr x16, reject (0x78)  +0x3ec0d4
-                    0xD61F0200u, // 0x5c: br    x16
+                    0x540000ECu, // 0x30: b.gt  restore (0x4c)      too far
+                    0xBC5983A0u, // 0x34: ldur  s0, [x29, #-0x68]   ped z
+                    0xBC5A83A1u, // 0x38: ldur  s1, [x29, #-0x58]   player z
+                    0x1E213800u, // 0x3c: fsub  s0, s0, s1
+                    0x1E20C000u, // 0x40: fabs  s0, s0
+                    0x1C0001C1u, // 0x44: ldr   s1, height (0x7c)
+                    0x1E212000u, // 0x48: fcmp  s0, s1
+                    0x3DC00BE2u, // 0x4c: restore: ldr q2, [sp, #32]
+                    0xACC187E0u, // 0x50: ldp   q0, q1, [sp], #48
+                    0x540000ECu, // 0x54: b.gt  far (0x70)
+                    0xF9400368u, // 0x58: ldr   x8, [x27]           (the replaced instructions)
+                    0xD296B0EBu, // 0x5c: mov   x11, #0xb587
+                    0xF2AB0DEBu, // 0x60: movk  x11, #0x586f, lsl #16
+                    0xF2D0DF6Bu, // 0x64: movk  x11, #0x86fb, lsl #32
+                    0x580000D0u, // 0x68: ldr   x16, cont (0x80)    +0x3ec1b0
+                    0xD61F0200u, // 0x6c: br    x16
+                    0x580000D0u, // 0x70: far: ldr x16, reject (0x88)  +0x3ec0d4
+                    0xD61F0200u, // 0x74: br    x16
                 };
                 std::memcpy(page, kCode, sizeof(kCode));
-                const float r2 = fare_radius * fare_radius;
-                std::memcpy(page + 0x68, &r2, sizeof(r2));
+                const float limits[2] = {fare_radius * fare_radius, fare_height};
+                std::memcpy(page + 0x78, limits, sizeof(limits));
                 const uint64_t lits[2] = {m_load_bias + kContRva, m_load_bias + kRejectRva};
-                std::memcpy(page + 0x70, lits, sizeof(lits));
+                std::memcpy(page + 0x80, lits, sizeof(lits));
                 const uint64_t page_va = reinterpret_cast<uint64_t>(page);
-                cpu.invalidate_cache(page_va, 0x80);
+                cpu.invalidate_cache(page_va, 0x90);
                 struct { uint32_t ldr_x16, br_x16; uint64_t target; } detour{0x58000050u, 0xd61f0200u, page_va};
                 patch_mem(cpu, m_load_bias + kSiteRva, &detour, sizeof(detour));
-                std::cout << "  - GET_RANDOM_CHAR_IN_ZONE limited to peds within " << fare_radius
-                          << " m (taxi fares).\n";
+                std::cout << "  - GET_RANDOM_CHAR_IN_ZONE limited to peds within " << fare_radius << " m, +-"
+                          << fare_height << " m high (taxi fares).\n";
             }
         }
     }
