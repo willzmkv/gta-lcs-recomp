@@ -206,3 +206,13 @@ Arquivos do usuário: vídeo `H:\Gravações OBS6-12-01 10-54-28.mp4`; prints 
    sintéticos via `upload_d3d12_texture_rgba8`), com platô/degradê nas colunas exatas de início/fim de
    cada segmento (u × `vc_ins_vec4_texture_params.x` / 255) e trocar a textura ligada no desenho.
 4. **Scope da sniper com linhas de repetição** (print 105709): investigar as texturas/sprites do scope.
+5. **Pausa durante cutscene**: a tela de pausa abre, mas o áudio da cutscene continua; ao sair da pausa
+   os modelos ficam travados enquanto o áudio segue, até pular a cutscene. (Relato de 2026-12-01.)
+
+## 7. Depois de todas as correções: menu estilo GTA VI
+
+Pedido do usuário: voltar ao menu (ImGui global menu) e deixá-lo mais parecido com o do GTA VI, usando
+cores e assets reais do LCS, com a skill `impeccable` para as decisões de design. Referências em alta
+qualidade: `C:/Users/dejot/Pictures/Screenshots/Screenshot 2026-11-23 155825.png` até `160059.png`
+(14 prints: 155825, 155834, 155853, 155859, 155903, 155907, 155910, 155915, 155933, 160022, 160040,
+160045, 160051, 160059).
