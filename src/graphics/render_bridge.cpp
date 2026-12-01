@@ -972,12 +972,58 @@ bool RenderBridge::round_wheel_mesh(int32_t& count, uint32_t index_type, const v
         return v < base_verts ? vbo->data.data() + v * stride : added.data() + (v - base_verts) * stride;
     };
     auto pos = [&](uint32_t v, int16_t out[3]) { std::memcpy(out, vtx(v) + pa.pointer, 6); };
+    float cy = 0.0f, cz = 0.0f;  // the wheel's axis in y/z (car wheels: the origin)
     auto radius_angle = [&](uint32_t v, float& r, float& a) {
         int16_t p[3];
         pos(v, p);
-        r = std::sqrt(static_cast<float>(p[1]) * p[1] + static_cast<float>(p[2]) * p[2]);
-        a = std::atan2(static_cast<float>(p[2]), static_cast<float>(p[1]));
+        const float y = static_cast<float>(p[1]) - cy, z = static_cast<float>(p[2]) - cz;
+        r = std::sqrt(y * y + z * z);
+        a = std::atan2(z, y);
     };
+    constexpr float kPi = 3.14159265358979f;
+    // Bikes have no wheel texture of their own: their wheels use the bike's texture, like the rest of
+    // the bike (kind 3), and their positions are quantised around an offset. Only meshes shaped like
+    // a wheel are rounded, about the centre of their y/z bounds: as wide in y as in z, narrower in x
+    // than the radius, a sixth of the vertices on the rim and the rim covering every octant. The
+    // verdict is cached with the mesh like the rounded copy.
+    if (m_tyre_textures[m_bound_textures[0]] == 3) {
+        std::vector<uint32_t> uniq(tri);
+        std::sort(uniq.begin(), uniq.end());
+        uniq.erase(std::unique(uniq.begin(), uniq.end()), uniq.end());
+        float lo[3] = {1e9f, 1e9f, 1e9f}, hi[3] = {-1e9f, -1e9f, -1e9f};
+        for (uint32_t v : uniq) {
+            int16_t p[3];
+            pos(v, p);
+            for (int k = 0; k < 3; ++k) {
+                lo[k] = std::min(lo[k], static_cast<float>(p[k]));
+                hi[k] = std::max(hi[k], static_cast<float>(p[k]));
+            }
+        }
+        cy = 0.5f * (lo[1] + hi[1]);
+        cz = 0.5f * (lo[2] + hi[2]);
+        const float span_y = hi[1] - lo[1], span_z = hi[2] - lo[2];
+        const float radius = 0.25f * (span_y + span_z);
+        size_t rim = 0;
+        uint32_t octants = 0;
+        for (uint32_t v : uniq) {
+            float r = 0.0f, a = 0.0f;
+            radius_angle(v, r, a);
+            if (r >= 0.8f * radius) {
+                ++rim;
+                octants |= 1u << (static_cast<int>((a + kPi) / (2.0f * kPi) * 8.0f) & 7);
+            }
+        }
+        const bool wheel = uniq.size() >= 16 && radius >= 64.0f && std::fabs(span_y - span_z) <= 0.08f * (span_y + span_z) &&
+                           hi[0] - lo[0] <= 0.9f * radius && octants == 0xffu && rim * 6 >= uniq.size();
+        static const bool s_diag = std::getenv("LCS_DIAG_BIKE_WHEEL") != nullptr;
+        static int s_diag_n = 0;
+        if (s_diag && s_diag_n++ < 80) {
+            std::cout << "[BikeWheel] tex " << m_bound_textures[0] << " vbo " << pa.vbo_id << " tris " << count / 3
+                      << " verts " << uniq.size() << " radius " << radius << " width " << hi[0] - lo[0] << " span " << span_y << "/"
+                      << span_z << " rim " << rim << " oct " << std::hex << octants << std::dec << (wheel ? " WHEEL" : "") << "\n";
+        }
+        if (!wheel) return false;
+    }
     float rmax = 0.0f;
     for (uint32_t v : tri) {
         float r = 0.0f, a = 0.0f;
@@ -987,7 +1033,6 @@ bool RenderBridge::round_wheel_mesh(int32_t& count, uint32_t index_type, const v
     if (rmax < 1.0f) return false;
     const float rmin_split = 0.3f * rmax;  // hub centres and spokes are not split
 
-    constexpr float kPi = 3.14159265358979f;
     auto angle_delta = [&](float a0, float a1) {
         float d = a1 - a0;
         while (d > kPi) d -= 2.0f * kPi;
@@ -1022,8 +1067,8 @@ bool RenderBridge::round_wheel_mesh(int32_t& count, uint32_t index_type, const v
             std::memcpy(pp, v.data() + pa.pointer, 6);
             std::memcpy(pq, vq + pa.pointer, 6);
             const int16_t np3[3] = {static_cast<int16_t>((pp[0] + pq[0]) / 2),
-                                    static_cast<int16_t>(std::clamp(std::lround(r * std::cos(a)), -32767L, 32767L)),
-                                    static_cast<int16_t>(std::clamp(std::lround(r * std::sin(a)), -32767L, 32767L))};
+                                    static_cast<int16_t>(std::clamp(std::lround(cy + r * std::cos(a)), -32767L, 32767L)),
+                                    static_cast<int16_t>(std::clamp(std::lround(cz + r * std::sin(a)), -32767L, 32767L))};
             std::memcpy(v.data() + pa.pointer, np3, 6);
             int16_t na3[3], nb3[3];
             std::memcpy(na3, v.data() + na.pointer, 6);
