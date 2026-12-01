@@ -168,6 +168,9 @@ void on_upload_post(uint64_t lgl) {
     const std::string name = lower(base);
     const bool on = !name.empty() && whitelisted(name);
     lcs::graphics::RenderBridge::instance().set_texture_stochastic(gl_id, on);
+    // The car wheels: tyre tread and hubcaps (wheel_<type>_q), rounded by RenderBridge::round_wheel_mesh.
+    const bool hubcap = name.size() > 8 && name.rfind("wheel_", 0) == 0 && name.compare(name.size() - 2, 2, "_q") == 0;
+    lcs::graphics::RenderBridge::instance().set_texture_is_tyre(gl_id, name == "tyres" ? 1 : (hubcap ? 2 : 0));
     if (g_diag_names) {
         std::lock_guard<std::mutex> lock(g_seen_mtx);
         if (g_seen.insert(std::string(path)).second) {

@@ -17,6 +17,7 @@
 #include <fstream>
 #include <iostream>
 #include <map>
+#include <set>
 
 namespace lcs::graphics {
 
@@ -102,6 +103,34 @@ void smooth_tyre_bands(std::vector<uint8_t>& rgba, uint32_t w, uint32_t h) {
                 for (uint32_t y = 0; y < band; ++y) {
                     rgba[((static_cast<size_t>(b0) + y) * w + x) * 4u + c] =
                         static_cast<uint8_t>(std::clamp(std::lround(tmp[y]), 0L, 255L));
+                }
+            }
+        }
+    }
+
+    // Around the tyre: the texture is also four strips of w/4 columns, and every wheel mesh maps one
+    // strip (tread, sidewall) per polygon from its right end to its left, so each polygon edge put
+    // the strip's left end next to its right end. The end columns of each strip (w/32 per side)
+    // become their mean and the next w/16 columns fade back: every edge meets the same colour.
+    const uint32_t strip = w / 4;
+    if (strip >= 4) {
+        const uint32_t plateau = std::max(1u, strip / 8);
+        const uint32_t fadec = std::max(2u, strip / 4);
+        const std::vector<uint8_t> src(rgba);
+        for (uint32_t b = 0; b + strip <= w; b += strip) {
+            for (uint32_t y = 0; y < h; ++y) {
+                for (uint32_t c = 0; c < 3; ++c) {
+                    auto at = [&](uint32_t x) { return (static_cast<size_t>(y) * w + x) * 4u + c; };
+                    float target = 0.0f;
+                    for (uint32_t k = 0; k < plateau; ++k) target += src[at(b + k)] + src[at(b + strip - 1u - k)];
+                    target /= 2.0f * static_cast<float>(plateau);
+                    for (uint32_t k = 0; k < plateau + fadec && k < strip / 2; ++k) {
+                        const float wgt = k < plateau ? 1.0f : 1.0f - (static_cast<float>(k - plateau) + 0.5f) / static_cast<float>(fadec);
+                        for (const uint32_t x : {b + k, b + strip - 1u - k}) {
+                            const float v = src[at(x)];
+                            rgba[at(x)] = static_cast<uint8_t>(std::clamp(std::lround(v + (target - v) * wgt), 0L, 255L));
+                        }
+                    }
                 }
             }
         }
@@ -872,6 +901,348 @@ void RenderBridge::set_color_grading(float brightness_mul, float contrast_mul, f
 
 void RenderBridge::set_upload_filter(UploadFilter filter) {
     t_upload_filter = filter;
+}
+
+void RenderBridge::set_texture_is_tyre(uint32_t tex_id, uint8_t kind) {
+    if (tex_id == 0 || tex_id > (1u << 22)) return;
+    if (tex_id >= m_tyre_textures.size()) {
+        if (!kind) return;
+        m_tyre_textures.resize(static_cast<size_t>(tex_id) + 256u, 0);
+    }
+    m_tyre_textures[tex_id] = kind;
+}
+
+// The wheel models are 16-sided: tyre and hub show straight edges all around. Every edge that runs
+// around the wheel's axis (x) is split at its middle and the new vertex is put on the circle (mid
+// angle, mean radius; normal and texcoord interpolated), twice by default: 64 sides
+// (LCS_WHEEL_ROUND=1: 32, =0: off). Done once per mesh on the CPU copy of the game's buffers, the
+// rounded vertices and indices appended to them and drawn instead of the original range; the
+// original files are untouched and the copy is rebuilt whenever the game rewrites the buffers.
+bool RenderBridge::round_wheel_mesh(int32_t& count, uint32_t index_type, const void*& indices) {
+    static const int s_passes = [] {
+        const char* e = std::getenv("LCS_WHEEL_ROUND");
+        return e ? std::clamp(std::atoi(e), 0, 2) : 2;
+    }();
+    if (s_passes == 0 || index_type != 0x1403 || count < 3) return false;
+    auto& attribs = get_program_attribs(m_bound_program);
+    int32_t pos_loc = -1, uv_loc = -1, nrm_loc = -1;
+    if (auto it = m_programs.find(m_bound_program); it != m_programs.end()) {
+        const auto& al = it->second.attrib_locations;
+        if (auto f = al.find("in_position"); f != al.end()) pos_loc = f->second;
+        if (auto f = al.find("in_texcoord"); f != al.end()) uv_loc = f->second;
+        if (auto f = al.find("in_normal"); f != al.end()) nrm_loc = f->second;
+    }
+    if (pos_loc < 0 || pos_loc >= 16 || uv_loc < 0 || uv_loc >= 16 || nrm_loc < 0 || nrm_loc >= 16) return false;
+    const auto& pa = attribs[pos_loc];
+    const auto& ta = attribs[uv_loc];
+    const auto& na = attribs[nrm_loc];
+    if (!pa.enabled || !ta.enabled || !na.enabled || pa.vbo_id == 0 || ta.vbo_id != pa.vbo_id || na.vbo_id != pa.vbo_id) return false;
+    if (pa.type != 0x1402 || ta.type != 0x1401 || na.type != 0x1402 || pa.stride <= 0 ||
+        ta.stride != pa.stride || na.stride != pa.stride) {
+        return false;
+    }
+    GLBufferObject* vbo = lookup_buffer_fast(pa.vbo_id);
+    GLBufferObject* ebo = lookup_buffer_fast(m_bound_element_buffer);
+    if (!vbo || !ebo) return false;
+    const uint64_t first = reinterpret_cast<uint64_t>(indices);
+    const uint64_t key = (static_cast<uint64_t>(pa.vbo_id) * 0x9E3779B1ull) ^ (static_cast<uint64_t>(m_bound_element_buffer) << 21) ^
+                         first ^ (static_cast<uint64_t>(count) << 44);
+    auto& entry = m_wheel_rounded[key];
+    if (entry.vbo_version == vbo->version && entry.ebo_version == ebo->version && entry.vbo_version != 0) {
+        if (!entry.ok) return false;
+        count = entry.count;
+        indices = reinterpret_cast<const void*>(entry.first);
+        return true;
+    }
+    entry = WheelRoundEntry{vbo->version, ebo->version, 0, 0, false};
+
+    const size_t stride = static_cast<size_t>(pa.stride);
+    const size_t base_verts = vbo->data.size() / stride;
+    if (first + static_cast<size_t>(count) * 2u > ebo->data.size() || base_verts == 0) return false;
+    std::vector<uint32_t> tri(static_cast<size_t>(count));
+    for (int32_t k = 0; k < count; ++k) {
+        uint16_t v = 0;
+        std::memcpy(&v, ebo->data.data() + first + static_cast<size_t>(k) * 2u, 2);
+        if (v >= base_verts) return false;
+        tri[static_cast<size_t>(k)] = v;
+    }
+
+    std::vector<uint8_t> added;  // vertices appended after the buffer's own
+    auto vtx = [&](uint32_t v) -> const uint8_t* {
+        return v < base_verts ? vbo->data.data() + v * stride : added.data() + (v - base_verts) * stride;
+    };
+    auto pos = [&](uint32_t v, int16_t out[3]) { std::memcpy(out, vtx(v) + pa.pointer, 6); };
+    auto radius_angle = [&](uint32_t v, float& r, float& a) {
+        int16_t p[3];
+        pos(v, p);
+        r = std::sqrt(static_cast<float>(p[1]) * p[1] + static_cast<float>(p[2]) * p[2]);
+        a = std::atan2(static_cast<float>(p[2]), static_cast<float>(p[1]));
+    };
+    float rmax = 0.0f;
+    for (uint32_t v : tri) {
+        float r = 0.0f, a = 0.0f;
+        radius_angle(v, r, a);
+        rmax = std::max(rmax, r);
+    }
+    if (rmax < 1.0f) return false;
+    const float rmin_split = 0.3f * rmax;  // hub centres and spokes are not split
+
+    constexpr float kPi = 3.14159265358979f;
+    auto angle_delta = [&](float a0, float a1) {
+        float d = a1 - a0;
+        while (d > kPi) d -= 2.0f * kPi;
+        while (d < -kPi) d += 2.0f * kPi;
+        return d;
+    };
+    auto splits = [&](uint32_t p, uint32_t q) -> bool {
+        float rp = 0, ap = 0, rq = 0, aq = 0;
+        radius_angle(p, rp, ap);
+        radius_angle(q, rq, aq);
+        return rp > rmin_split && rq > rmin_split && std::fabs(angle_delta(ap, aq)) > 0.02f;
+    };
+    auto degenerate = [&](uint32_t a, uint32_t b, uint32_t c) {
+        int16_t pa3[3], pb3[3], pc3[3];
+        pos(a, pa3); pos(b, pb3); pos(c, pc3);
+        return std::memcmp(pa3, pb3, 6) == 0 || std::memcmp(pb3, pc3, 6) == 0 || std::memcmp(pa3, pc3, 6) == 0;
+    };
+
+    for (int pass = 0; pass < s_passes; ++pass) {
+        std::unordered_map<uint64_t, uint32_t> mids;
+        auto mid = [&](uint32_t p, uint32_t q) -> uint32_t {
+            const uint64_t k = (static_cast<uint64_t>(std::min(p, q)) << 32) | std::max(p, q);
+            if (auto f = mids.find(k); f != mids.end()) return f->second;
+            std::vector<uint8_t> v(vtx(p), vtx(p) + stride);
+            const uint8_t* vq = vtx(q);
+            float rp = 0, ap = 0, rq = 0, aq = 0;
+            radius_angle(p, rp, ap);
+            radius_angle(q, rq, aq);
+            const float r = 0.5f * (rp + rq);
+            const float a = ap + 0.5f * angle_delta(ap, aq);
+            int16_t pp[3], pq[3];
+            std::memcpy(pp, v.data() + pa.pointer, 6);
+            std::memcpy(pq, vq + pa.pointer, 6);
+            const int16_t np3[3] = {static_cast<int16_t>((pp[0] + pq[0]) / 2),
+                                    static_cast<int16_t>(std::clamp(std::lround(r * std::cos(a)), -32767L, 32767L)),
+                                    static_cast<int16_t>(std::clamp(std::lround(r * std::sin(a)), -32767L, 32767L))};
+            std::memcpy(v.data() + pa.pointer, np3, 6);
+            int16_t na3[3], nb3[3];
+            std::memcpy(na3, v.data() + na.pointer, 6);
+            std::memcpy(nb3, vq + na.pointer, 6);
+            float n[3] = {0.5f * (na3[0] + nb3[0]), 0.5f * (na3[1] + nb3[1]), 0.5f * (na3[2] + nb3[2])};
+            const float la = std::sqrt(static_cast<float>(na3[0]) * na3[0] + static_cast<float>(na3[1]) * na3[1] + static_cast<float>(na3[2]) * na3[2]);
+            const float lb = std::sqrt(static_cast<float>(nb3[0]) * nb3[0] + static_cast<float>(nb3[1]) * nb3[1] + static_cast<float>(nb3[2]) * nb3[2]);
+            const float ln = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+            const float scale = ln > 1e-3f ? 0.5f * (la + lb) / ln : 1.0f;
+            const int16_t nn[3] = {static_cast<int16_t>(std::lround(n[0] * scale)), static_cast<int16_t>(std::lround(n[1] * scale)),
+                                   static_cast<int16_t>(std::lround(n[2] * scale))};
+            std::memcpy(v.data() + na.pointer, nn, 6);
+            uint8_t* uv = v.data() + ta.pointer;
+            uv[0] = static_cast<uint8_t>((uv[0] + vq[ta.pointer] + 1) / 2);
+            uv[1] = static_cast<uint8_t>((uv[1] + vq[ta.pointer + 1] + 1) / 2);
+            const uint32_t id = static_cast<uint32_t>(base_verts + added.size() / stride);
+            added.insert(added.end(), v.begin(), v.end());
+            mids.emplace(k, id);
+            return id;
+        };
+        std::vector<uint32_t> out;
+        out.reserve(tri.size() * 3);
+        for (size_t t = 0; t + 2 < tri.size(); t += 3) {
+            uint32_t a = tri[t], b = tri[t + 1], c = tri[t + 2];
+            if (degenerate(a, b, c)) { out.insert(out.end(), {a, b, c}); continue; }
+            bool sab = splits(a, b), sbc = splits(b, c), sca = splits(c, a);
+            const int n = sab + sbc + sca;
+            if (n == 0) { out.insert(out.end(), {a, b, c}); continue; }
+            // rotate (keeping the winding) so the split edges come first: ab, then bc
+            for (int r = 0; r < 3; ++r) {
+                const bool ok = (n == 1 && sab) || (n == 2 && sab && sbc) || n == 3;
+                if (ok) break;
+                std::tie(a, b, c) = std::make_tuple(b, c, a);
+                std::tie(sab, sbc, sca) = std::make_tuple(sbc, sca, sab);
+            }
+            const uint32_t mab = mid(a, b);
+            if (n == 1) {
+                out.insert(out.end(), {a, mab, c, mab, b, c});
+            } else if (n == 2) {
+                const uint32_t mbc = mid(b, c);
+                out.insert(out.end(), {mab, b, mbc, a, mab, mbc, a, mbc, c});
+            } else {
+                const uint32_t mbc = mid(b, c), mca = mid(c, a);
+                out.insert(out.end(), {a, mab, mca, mab, b, mbc, mca, mbc, c, mab, mbc, mca});
+            }
+        }
+        tri.swap(out);
+        if (base_verts + added.size() / stride >= 65535u) return false;
+    }
+    if (added.empty()) return false;
+
+    // Append the new vertices and the rounded index list (2-byte aligned) to the game's buffers.
+    vbo->data.insert(vbo->data.end(), added.begin(), added.end());
+    if (ebo->data.size() & 1u) ebo->data.push_back(0);
+    const uint64_t new_first = ebo->data.size();
+    for (uint32_t v : tri) {
+        const uint16_t s16 = static_cast<uint16_t>(v);
+        ebo->data.push_back(static_cast<uint8_t>(s16 & 0xffu));
+        ebo->data.push_back(static_cast<uint8_t>(s16 >> 8));
+    }
+    vbo->version++;
+    ebo->version++;
+    entry = WheelRoundEntry{vbo->version, ebo->version, new_first, static_cast<int32_t>(tri.size()), true};
+    static int s_logged = 0;
+    if (s_logged++ < 6) {
+        std::cout << "[RenderBridge] Wheel mesh rounded: vbo " << pa.vbo_id << ", " << count / 3 << " -> " << tri.size() / 3
+                  << " triangles, +" << added.size() / stride << " vertices.\n";
+    }
+    count = entry.count;
+    indices = reinterpret_cast<const void*>(new_first);
+    return true;
+}
+
+// LCS_DIAG_TYRE_MESH=1: the first draws with the tyre texture log their vertex layout (attribute
+// names, formats) and the vertices they use (position, normal, texcoord, raw values).
+void RenderBridge::diag_tyre_mesh(int32_t count, uint32_t index_type, const void* indices) {
+    static int s_logged = 0;
+    if (count <= 0) return;
+    // Every distinct tyre mesh: the texcoord byte ranges it uses.
+    {
+        static std::set<uint64_t> s_seen;
+        auto& at = get_program_attribs(m_bound_program);
+        int32_t uv_loc = -1;
+        if (auto it = m_programs.find(m_bound_program); it != m_programs.end()) {
+            if (auto t = it->second.attrib_locations.find("in_texcoord"); t != it->second.attrib_locations.end()) uv_loc = t->second;
+        }
+        const GLBufferObject* eb = lookup_buffer_fast(m_bound_element_buffer);
+        if (uv_loc >= 0 && uv_loc < 16 && at[uv_loc].enabled && eb && index_type == 0x1403) {
+            const auto& ta = at[uv_loc];
+            const uint64_t key = (static_cast<uint64_t>(ta.vbo_id) << 32) ^ reinterpret_cast<uint64_t>(indices);
+            const GLBufferObject* vb = lookup_buffer_fast(ta.vbo_id);
+            if (vb && s_seen.insert(key).second && s_seen.size() <= 24) {
+                int umin = 255, umax = 0, vmin = 255, vmax = 0;
+                const size_t first = reinterpret_cast<uint64_t>(indices);
+                for (int32_t k = 0; k < count && first + (k + 1) * 2u <= eb->data.size(); ++k) {
+                    uint16_t v = 0;
+                    std::memcpy(&v, eb->data.data() + first + k * 2u, 2);
+                    const size_t o = static_cast<size_t>(ta.pointer) + v * static_cast<size_t>(ta.stride);
+                    if (o + 2u > vb->data.size()) continue;
+                    umin = std::min<int>(umin, vb->data[o]); umax = std::max<int>(umax, vb->data[o]);
+                    vmin = std::min<int>(vmin, vb->data[o + 1]); vmax = std::max<int>(vmax, vb->data[o + 1]);
+                }
+                std::cout << "[TyreMeshUV] vbo=" << ta.vbo_id << " first=" << first << " count=" << count << " u=" << umin
+                          << ".." << umax << " v=" << vmin << ".." << vmax << "\n" << std::flush;
+            }
+        }
+    }
+    // Full dump of the first mesh: x, radius, angle, u, v of every vertex it uses (scratch/tyre_mesh.txt).
+    static bool s_dumped = false;
+    if (!s_dumped && m_tyre_textures[m_bound_textures[0]] == 1) {
+        s_dumped = true;
+        auto& at = get_program_attribs(m_bound_program);
+        int32_t pl = -1, tl = -1;
+        if (auto it = m_programs.find(m_bound_program); it != m_programs.end()) {
+            if (auto f = it->second.attrib_locations.find("in_position"); f != it->second.attrib_locations.end()) pl = f->second;
+            if (auto f = it->second.attrib_locations.find("in_texcoord"); f != it->second.attrib_locations.end()) tl = f->second;
+        }
+        const GLBufferObject* eb = lookup_buffer_fast(m_bound_element_buffer);
+        const GLBufferObject* vb = (pl >= 0 && pl < 16) ? lookup_buffer_fast(at[pl].vbo_id) : nullptr;
+        if (eb && vb && tl >= 0 && tl < 16 && index_type == 0x1403) {
+            if (FILE* f = std::fopen("scratch/tyre_mesh.txt", "w")) {
+                const size_t first = reinterpret_cast<uint64_t>(indices);
+                std::fprintf(f, "# index v x r angle_deg u v\n");
+                for (int32_t k = 0; k < count && first + (k + 1) * 2u <= eb->data.size(); ++k) {
+                    uint16_t v = 0;
+                    std::memcpy(&v, eb->data.data() + first + k * 2u, 2);
+                    int16_t p[3];
+                    std::memcpy(p, vb->data.data() + at[pl].pointer + v * at[pl].stride, 6);
+                    const uint8_t* uv = vb->data.data() + at[tl].pointer + v * at[tl].stride;
+                    const float r = std::sqrt(static_cast<float>(p[1]) * p[1] + static_cast<float>(p[2]) * p[2]);
+                    const float a = std::atan2(static_cast<float>(p[2]), static_cast<float>(p[1])) * 57.29578f;
+                    std::fprintf(f, "%d %u %d %.0f %.1f %u %u\n", k, v, p[0], r, a, uv[0], uv[1]);
+                }
+                std::fclose(f);
+            }
+        }
+    }
+    if (s_logged >= 3) return;
+    ++s_logged;
+    auto& attribs = get_program_attribs(m_bound_program);
+    std::map<int32_t, std::string> names;
+    if (auto it = m_programs.find(m_bound_program); it != m_programs.end()) {
+        for (const auto& [n, loc] : it->second.attrib_locations) names[loc] = n;
+        if (auto ul = it->second.uniform_locations.find("vc_ins_vec4_texture_params"); ul != it->second.uniform_locations.end()) {
+            uint32_t off = 0, sz = 0;
+            if (get_uniform_layout_offset(m_bound_program, ul->second, off, sz) && off + 16 <= it->second.uniform_staging.size()) {
+                float tp[4];
+                std::memcpy(tp, it->second.uniform_staging.data() + off, sizeof(tp));
+                std::cout << "  texture_params=" << tp[0] << "," << tp[1] << "," << tp[2] << "," << tp[3] << "\n";
+            }
+        }
+        if (s_logged == 1) {
+            if (auto sh = m_shaders.find(it->second.vertex_shader); sh != m_shaders.end()) {
+                size_t pos = 0;
+                const std::string& src = sh->second.source;
+                while (pos < src.size()) {
+                    const size_t end = std::min(src.find('\n', pos), src.size());
+                    const std::string line = src.substr(pos, end - pos);
+                    if (line.find("texcoord") != std::string::npos || line.find("TexCoord") != std::string::npos ||
+                        line.find("uv") != std::string::npos) {
+                        std::cout << "  vs: " << line << "\n";
+                    }
+                    pos = end + 1;
+                }
+            }
+        }
+    }
+    std::cout << "[TyreMesh] program=" << m_bound_program << " count=" << count << " index_type=0x" << std::hex
+              << index_type << std::dec << " ebo=" << m_bound_element_buffer << " offset="
+              << reinterpret_cast<uint64_t>(indices) << "\n";
+    for (uint32_t i = 0; i < 16; ++i) {
+        const auto& a = attribs[i];
+        if (!a.enabled) continue;
+        std::cout << "  attr " << i << " '" << names[static_cast<int32_t>(i)] << "' size=" << a.size << " type=0x"
+                  << std::hex << a.type << std::dec << " norm=" << a.normalized << " stride=" << a.stride
+                  << " off=" << a.pointer << " vbo=" << a.vbo_id << "\n";
+    }
+    const GLBufferObject* ebo = lookup_buffer_fast(m_bound_element_buffer);
+    if (!ebo) return;
+    const size_t isz = (index_type == 0x1405) ? 4u : (index_type == 0x1403 ? 2u : 1u);
+    const size_t ioff = reinterpret_cast<uint64_t>(indices);
+    std::vector<uint32_t> idx;
+    for (int32_t k = 0; k < count && ioff + (k + 1) * isz <= ebo->data.size(); ++k) {
+        uint32_t v = 0;
+        std::memcpy(&v, ebo->data.data() + ioff + k * isz, isz);
+        idx.push_back(v);
+    }
+    std::cout << "  indices:";
+    for (size_t k = 0; k < std::min<size_t>(idx.size(), 48); ++k) std::cout << " " << idx[k];
+    std::cout << "\n";
+    std::set<uint32_t> uniq(idx.begin(), idx.end());
+    int shown = 0;
+    for (uint32_t v : uniq) {
+        if (++shown > 40) break;
+        std::cout << "  v" << v << ":";
+        for (uint32_t i = 0; i < 16; ++i) {
+            const auto& a = attribs[i];
+            if (!a.enabled || !a.vbo_id) continue;
+            const GLBufferObject* vb = lookup_buffer_fast(a.vbo_id);
+            if (!vb) continue;
+            const size_t comp = (a.type == 0x1406 || a.type == 0x1404 || a.type == 0x1405) ? 4u
+                                : (a.type == 0x1402 || a.type == 0x1403) ? 2u : 1u;
+            const size_t stride = a.stride ? static_cast<size_t>(a.stride) : comp * static_cast<size_t>(a.size);
+            const size_t base = static_cast<size_t>(a.pointer) + v * stride;
+            std::cout << " [" << i << "]";
+            for (int32_t c = 0; c < a.size; ++c) {
+                const size_t o = base + c * comp;
+                if (o + comp > vb->data.size()) break;
+                const uint8_t* p = vb->data.data() + o;
+                if (a.type == 0x1406) { float f; std::memcpy(&f, p, 4); std::cout << " " << f; }
+                else if (a.type == 0x1402) { int16_t s; std::memcpy(&s, p, 2); std::cout << " " << s; }
+                else if (a.type == 0x1403) { uint16_t s; std::memcpy(&s, p, 2); std::cout << " " << s; }
+                else if (a.type == 0x1400) { std::cout << " " << static_cast<int>(static_cast<int8_t>(*p)); }
+                else { std::cout << " " << static_cast<int>(*p); }
+            }
+        }
+        std::cout << "\n";
+    }
+    std::cout << std::flush;
 }
 
 void RenderBridge::set_texture_stochastic(uint32_t tex_id, bool enabled) {
@@ -2634,6 +3005,11 @@ void RenderBridge::gl_draw_elements(uint32_t mode, int32_t count, uint32_t type,
         }
         m_draw_records.push_back(rec);
     }
+    if (m_bound_textures[0] < m_tyre_textures.size() && m_tyre_textures[m_bound_textures[0]]) {
+        static const bool s_diag_tyre = std::getenv("LCS_DIAG_TYRE_MESH") != nullptr;
+        if (s_diag_tyre) diag_tyre_mesh(count, type, indices);
+        round_wheel_mesh(count, type, indices);  // may switch to the rounded copy of the mesh
+    }
     dispatch_d3d12_draw(mode, 0, count, true, type, indices);
 }
 
@@ -2682,6 +3058,11 @@ bool RenderBridge::get_uniform_layout_offset(uint32_t program_id, int32_t locati
 void RenderBridge::draw_elements_batched_compact(uint32_t mode, int32_t count, uint32_t type,
                                                  const void* indices, uint32_t uniform_copy_bytes) {
     m_draw_calls++;
+    if (m_bound_textures[0] < m_tyre_textures.size() && m_tyre_textures[m_bound_textures[0]]) {
+        static const bool s_diag_tyre = std::getenv("LCS_DIAG_TYRE_MESH") != nullptr;
+        if (s_diag_tyre) diag_tyre_mesh(count, type, indices);
+        round_wheel_mesh(count, type, indices);  // may switch to the rounded copy of the mesh
+    }
     dispatch_d3d12_draw(mode, 0, count, true, type, indices, uniform_copy_bytes);
 }
 

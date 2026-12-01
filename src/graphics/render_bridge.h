@@ -156,6 +156,9 @@ public:
     // uploading thread, and the decoded pixels are filtered before the mip chain is built.
     enum class UploadFilter { None, TyreBands };
     static void set_upload_filter(UploadFilter filter);
+    // The texture is the tyre tread (lcs_stochastic.cpp, by name): the wheel meshes drawn with it.
+    // 1 = tyre tread, 2 = hubcap, 0 = neither
+    void set_texture_is_tyre(uint32_t tex_id, uint8_t kind);
     void set_stochastic_mode(int mode);
     void set_anisotropy(int max_anisotropy);  // mipmapped textures; 0/1 = trilinear
     void queue_ps2_post_process(const Ps2PostProcessParams& params);
@@ -418,6 +421,17 @@ private:
     uint32_t m_cached_prog_id = 0;
     GLProgramObject* m_cached_prog = nullptr;
     std::vector<GLBufferObject*> m_buffer_ptrs;
+    std::vector<uint8_t> m_tyre_textures;  // GL texture names of the tyre tread (set_texture_is_tyre)
+    struct WheelRoundEntry {
+        uint64_t vbo_version = 0;
+        uint64_t ebo_version = 0;
+        uint64_t first = 0;      // byte offset of the rounded index list in the element buffer
+        int32_t count = 0;
+        bool ok = false;
+    };
+    std::unordered_map<uint64_t, WheelRoundEntry> m_wheel_rounded;  // per wheel mesh draw
+    void diag_tyre_mesh(int32_t count, uint32_t index_type, const void* indices);
+    bool round_wheel_mesh(int32_t& count, uint32_t index_type, const void*& indices);
     uint64_t m_buffer_delete_epoch = 0;
     uint64_t m_buffer_table_epoch = 1;
 
