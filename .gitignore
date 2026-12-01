@@ -103,3 +103,6 @@ Thumbs.db
 
 # World-drop detector output (lcs.exe, see docs/HANDOFF_RODADA4.md)
 /lcs_worlddrop*
+
+# Save pictures written by lcs.exe (lcs_save_thumbs.cpp)
+/thumbs/

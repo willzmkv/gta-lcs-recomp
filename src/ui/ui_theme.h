@@ -1,5 +1,4 @@
-// Shared visual theme for the GTA 6-style Global Menu adapted to GTA: Liberty City Stories
-// (Crimson Red #E5251E, Deep Obsidian Black #0B0B0E, Dark Graphite, Pure White #F5F5F7).
+// Shared visual theme of the pause menu: GTA VI's layout in GTA: Liberty City Stories' colours.
 #pragma once
 
 #include "imgui.h"
@@ -11,28 +10,34 @@ namespace ui
 {
     namespace palette
     {
-        // GTA 6 Layout x Liberty City Stories Color Palette
-        constexpr uint32_t kBgTopLeft = 0x0B0B0Eu;   // Charcoal / obsidian top-left backdrop
-        constexpr uint32_t kBgMid = 0x160A0Cu;       // Deep graphite-wine center
-        constexpr uint32_t kBgBotRight = 0x3B0A0Au;  // Deep nocturnal crimson bottom-right
-        constexpr uint32_t kTopBarBg = 0x0A0A0Du;    // Matte black global top bar
-        constexpr uint32_t kPanelGlass = 0x0A0A0Eu;  // Left hub panel glassmorphism
-        constexpr uint32_t kSilhouette = 0x080303u;  // Liberty City skyline silhouette
+        // GTA VI's pause menu layout in Liberty City Stories' colours: a dusk over Liberty City in the
+        // game's crimson. The screens sit on a diagonal gradient (dark wine bottom-left, warm crimson
+        // glow top-right) with the city's skyline as a darker silhouette along the bottom.
+        constexpr uint32_t kBgDeep = 0x1B0B10u;      // gradient, bottom-left
+        constexpr uint32_t kBgMid = 0x3C1520u;       // gradient, top-left / bottom-right
+        constexpr uint32_t kBgWarm = 0x7E2A34u;      // gradient, top-right glow
+        constexpr uint32_t kSkyline = 0x13070Au;     // skyline silhouette (alpha ~0.6)
+        constexpr uint32_t kHubPanel = 0x150B10u;    // hub panel over the blurred game
+        constexpr uint32_t kBgTopLeft = kBgDeep;     // older names, same world
+        constexpr uint32_t kBgBotRight = kBgWarm;
+        constexpr uint32_t kTopBarBg = 0x12080Cu;    // tab bar, cards
+        constexpr uint32_t kPanelGlass = kHubPanel;
+        constexpr uint32_t kSilhouette = kSkyline;
 
-        constexpr uint32_t kSelectBar = 0xF5F5F7u;   // GTA 6 high-contrast pure white selection bar
-        constexpr uint32_t kSelectText = 0x0A0A0Cu;  // Deep black text on selection bar
-        constexpr uint32_t kCrimson = 0xE5251Eu;     // Primary LCS Crimson accent
-        constexpr uint32_t kCrimsonHi = 0xFF3B30u;   // Hover / bright LCS Crimson
-        constexpr uint32_t kCrimsonDark = 0x9E110Cu; // Border / deep crimson
+        constexpr uint32_t kSelectBar = 0xFFFFFFu;   // selection: white fading to the backdrop
+        constexpr uint32_t kSelectText = 0x1A0C11u;  // ink on the selection
+        constexpr uint32_t kCrimson = 0xE5251Eu;     // LCS crimson: active tab, toggles, sliders, rules
+        constexpr uint32_t kCrimsonHi = 0xFF4B3Eu;   // hover / emphasis
+        constexpr uint32_t kCrimsonDark = 0x9E110Cu;
 
-        constexpr uint32_t kWhite = 0xFFFFFFu;       // Pure white text
-        constexpr uint32_t kDim = 0xC8C8D0u;         // Secondary gray text
-        constexpr uint32_t kMuted = 0x8E8E9Au;       // Muted hint / counter text
-        constexpr uint32_t kHairline = 0xFFFFFFu;    // Hairline divider (use with alpha 0.14..0.22)
+        constexpr uint32_t kWhite = 0xFFFFFFu;
+        constexpr uint32_t kDim = 0xEDDADDu;         // secondary text, tinted from the backdrop
+        constexpr uint32_t kMuted = 0xBE9CA3u;       // tertiary text, counters' totals
+        constexpr uint32_t kHairline = 0xFFFFFFu;    // dividers (alpha 0.12..0.18)
 
-        constexpr uint32_t kPillOff = 0x2A2A32u;     // Inactive toggle track
-        constexpr uint32_t kStateOn = 0x2ECC71u;     // Clean green ON badge
-        constexpr uint32_t kAmber = 0xF39C12u;
+        constexpr uint32_t kPillOff = 0x4A2A32u;     // toggle track, off
+        constexpr uint32_t kStateOn = 0x2ECC71u;
+        constexpr uint32_t kAmber = 0xF5B342u;
 
         // Legacy aliases for shared helpers (FPS counter, notices)
         constexpr uint32_t kHeaderBg = kTopBarBg;

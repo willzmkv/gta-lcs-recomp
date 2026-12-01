@@ -1,6 +1,7 @@
 #include "ui/imgui_overlay.h"
 
 #include "game/lcs_prompts.h"
+#include "game/lcs_save_thumbs.h"
 #include "game/lcs_subtitles.h"
 #include "game/lcs_trainer.h"
 #include "graphics/render_bridge.h"
@@ -69,6 +70,27 @@ UploadedTexture g_mm_bg_tex;
 UploadedTexture g_mm_toni_tex;
 UploadedTexture g_mm_logo_tex;
 UploadedTexture g_radar_sprites[64]; // Indexed directly by 1-based CRadar::pRadarSprites ID
+UploadedTexture g_skyline_tex;
+UploadedTexture g_loading_tex[4];
+UploadedTexture g_menu_icons[static_cast<int>(ui::assets::MenuIcon::Count)];
+struct LoadedArt {
+    bool tried = false;
+    UploadedTexture up;
+    ui::assets::CharacterArt art;
+};
+LoadedArt g_char_art[static_cast<int>(ui::assets::Character::Count)];
+struct LoadedThumb {
+    UploadedTexture up;
+    std::filesystem::file_time_type stamp{};
+    bool present = false;
+};
+LoadedThumb g_thumbs[9];
+// Textures replaced while frames that drew them may still be in flight: freed a few frames later.
+struct RetiredTexture {
+    UploadedTexture up;
+    int frames = 0;
+};
+std::vector<RetiredTexture> g_retired;
 std::unordered_map<std::string, UploadedTexture> g_prompt_textures;
 
 bool alloc_srv_slot(D3D12_CPU_DESCRIPTOR_HANDLE* out_cpu, D3D12_GPU_DESCRIPTOR_HANDLE* out_gpu) {
@@ -94,6 +116,27 @@ bool alloc_srv_slot(D3D12_CPU_DESCRIPTOR_HANDLE* out_cpu, D3D12_GPU_DESCRIPTOR_H
 
 void imgui_srv_alloc(ImGui_ImplDX12_InitInfo*, D3D12_CPU_DESCRIPTOR_HANDLE* out_cpu, D3D12_GPU_DESCRIPTOR_HANDLE* out_gpu) {
     alloc_srv_slot(out_cpu, out_gpu);
+}
+
+void imgui_srv_free(ImGui_ImplDX12_InitInfo*, D3D12_CPU_DESCRIPTOR_HANDLE cpu, D3D12_GPU_DESCRIPTOR_HANDLE);
+
+void free_uploaded_texture(UploadedTexture& t) {
+    if (t.tex.id && g_imgui_srv_heap && g_imgui_srv_stride) {
+        const UINT64 gpu_base = g_imgui_srv_heap->GetGPUDescriptorHandleForHeapStart().ptr;
+        const UINT64 slot = (static_cast<UINT64>(t.tex.id) - gpu_base) / g_imgui_srv_stride;
+        D3D12_CPU_DESCRIPTOR_HANDLE cpu = g_imgui_srv_heap->GetCPUDescriptorHandleForHeapStart();
+        cpu.ptr += static_cast<SIZE_T>(slot) * g_imgui_srv_stride;
+        imgui_srv_free(nullptr, cpu, D3D12_GPU_DESCRIPTOR_HANDLE{});
+    }
+    t = UploadedTexture{};
+}
+
+void age_retired_textures() {
+    for (auto& r : g_retired) {
+        if (++r.frames > 4) free_uploaded_texture(r.up);
+    }
+    g_retired.erase(std::remove_if(g_retired.begin(), g_retired.end(), [](const RetiredTexture& r) { return r.frames > 4; }),
+                    g_retired.end());
 }
 
 void imgui_srv_free(ImGui_ImplDX12_InitInfo*, D3D12_CPU_DESCRIPTOR_HANDLE cpu, D3D12_GPU_DESCRIPTOR_HANDLE) {
@@ -227,6 +270,124 @@ bool load_png_file(const std::string& path, UploadedTexture& out) {
     return ok;
 }
 
+// The pause menu's art, from the user's iPad files (assets/ipad/Textures_Shared/menu), reworked as it
+// loads: the sub-menu background's skyline (buildings RGB 23 on a sky of 30) becomes a white alpha
+// mask, the menu glyphs become white keeping their alpha. Nothing is written back.
+// A cut-out artwork, first use only. The edges the figure touches (more than 3% of their length
+// opaque) are the ones it is cut along.
+const ui::assets::CharacterArt& load_character_art(ui::assets::Character who) {
+    LoadedArt& la = g_char_art[static_cast<int>(who)];
+    if (la.tried) return la.art;
+    la.tried = true;
+    static constexpr const char* kNames[] = {"toni", "maria", "vincenzo", "toshiko", "mcray", "casa", "mickey", "bouncer", "hopper"};
+    static constexpr int kFallback[] = {1, 2, 0, 3, 0, 1, 2, 3, 0};  // menu_sub_N - 1
+    const int i = static_cast<int>(who);
+    // Toni: the main menu's own art (mainmenu/toni_main.png, clean edges) before the cut-out one.
+    std::string path = std::string("launcher/assets/characters/art_") + kNames[i] + ".png";
+    if (who == ui::assets::Character::Toni && std::filesystem::exists("launcher/assets/mainmenu/toni_main.png")) {
+        path = "launcher/assets/mainmenu/toni_main.png";
+    }
+    int w = 0, h = 0, ch = 0;
+    stbi_uc* px = std::filesystem::exists(path) ? stbi_load(path.c_str(), &w, &h, &ch, 4) : nullptr;
+    if (px) {
+        // Trim to the figure (the main menu art sits in a 2000x1125 canvas).
+        int x0 = w, y0 = h, x1 = -1, y1 = -1;
+        for (int y = 0; y < h; ++y) {
+            for (int x = 0; x < w; ++x) {
+                if (px[(static_cast<size_t>(y) * w + x) * 4 + 3] > 12) {
+                    x0 = std::min(x0, x); x1 = std::max(x1, x);
+                    y0 = std::min(y0, y); y1 = std::max(y1, y);
+                }
+            }
+        }
+        if (x1 >= x0 && (x0 > 0 || y0 > 0 || x1 < w - 1 || y1 < h - 1)) {
+            const int cw = x1 - x0 + 1, chh = y1 - y0 + 1;
+            for (int y = 0; y < chh; ++y) {
+                std::memmove(px + static_cast<size_t>(y) * cw * 4, px + (static_cast<size_t>(y + y0) * w + x0) * 4,
+                             static_cast<size_t>(cw) * 4);
+            }
+            w = cw;
+            h = chh;
+        }
+        auto edge = [&](bool column, int index) {
+            const int n = column ? h : w;
+            int opaque = 0;
+            for (int k = 0; k < n; ++k) {
+                const int x = column ? index : k, y = column ? k : index;
+                opaque += px[(static_cast<size_t>(y) * w + x) * 4 + 3] > 128;
+            }
+            return opaque * 33 > n;
+        };
+        la.art.cutLeft = edge(true, 0);
+        la.art.cutRight = edge(true, w - 1);
+        la.art.cutBottom = edge(false, h - 1);
+        if (upload_rgba_to_d3d12(px, w, h, la.up)) la.art.tex = la.up.tex;
+        stbi_image_free(px);
+    }
+    if (!la.art.tex.valid()) {
+        la.art.tex = g_char_tex[kFallback[i]].tex;  // the iPad portraits are cut on the left and at the bottom
+        la.art.cutLeft = true;
+        la.art.cutRight = false;
+        la.art.cutBottom = true;
+    }
+    return la.art;
+}
+
+const ui::assets::RealTexture& load_save_thumb(int slot) {
+    static const ui::assets::RealTexture kNone{};
+    if (slot < 0 || slot >= 9) return kNone;
+    LoadedThumb& t = g_thumbs[slot];
+    const std::string path = lcs::game::save_thumbs::path_for_slot(slot);
+    std::error_code ec;
+    const auto stamp = std::filesystem::last_write_time(path, ec);
+    if (ec) {
+        if (t.present) g_retired.push_back({std::move(t.up), 0});
+        t = LoadedThumb{};
+        return kNone;
+    }
+    if (t.present && stamp == t.stamp) return t.up.tex;
+    if (t.present) g_retired.push_back({std::move(t.up), 0});
+    t = LoadedThumb{};
+    t.stamp = stamp;
+    t.present = true;
+    int w = 0, h = 0, ch = 0;
+    if (stbi_uc* px = stbi_load(path.c_str(), &w, &h, &ch, 4)) {
+        upload_rgba_to_d3d12(px, w, h, t.up);
+        stbi_image_free(px);
+    }
+    return t.up.tex;
+}
+
+void load_menu_art() {
+    const std::string dir = "assets/ipad/Textures_Shared/menu/";
+    auto load_rgba = [](const std::string& path, int& w, int& h) -> stbi_uc* {
+        if (!std::filesystem::exists(path)) return nullptr;
+        int ch = 0;
+        return stbi_load(path.c_str(), &w, &h, &ch, 4);
+    };
+    int w = 0, h = 0;
+    if (stbi_uc* px = load_rgba(dir + "Sub_menu_background.png", w, h)) {
+        for (int i = 0; i < w * h; ++i) {
+            const int lum = (px[i * 4] + px[i * 4 + 1] + px[i * 4 + 2]) / 3;
+            px[i * 4 + 3] = static_cast<stbi_uc>(std::clamp((30 - lum) * 255 / 7, 0, 255));
+            px[i * 4] = px[i * 4 + 1] = px[i * 4 + 2] = 255;
+        }
+        upload_rgba_to_d3d12(px, w, h, g_skyline_tex);
+        stbi_image_free(px);
+    }
+    for (int i = 0; i < 4; ++i) load_png_file(dir + "Loading_Screen_" + std::to_string(i + 1) + ".png", g_loading_tex[i]);
+    static constexpr const char* kIcons[] = {"menu_Save", "menu_Load", "menu_Settings", "menu_Stats", "menu_Brief",
+                                             "menu_Quit", "menu_Cheats", "menu_Display2", "menu_StartGame"};
+    static_assert(sizeof(kIcons) / sizeof(kIcons[0]) == static_cast<size_t>(ui::assets::MenuIcon::Count));
+    for (size_t k = 0; k < sizeof(kIcons) / sizeof(kIcons[0]); ++k) {
+        if (stbi_uc* px = load_rgba(dir + kIcons[k] + ".png", w, h)) {
+            for (int i = 0; i < w * h; ++i) px[i * 4] = px[i * 4 + 1] = px[i * 4 + 2] = 255;
+            upload_rgba_to_d3d12(px, w, h, g_menu_icons[k]);
+            stbi_image_free(px);
+        }
+    }
+}
+
 // Load the user's 2000x2000 HD Liberty City map (fallback to 64 RADAR00..63 tiles if missing)
 bool load_real_liberty_city_map(UploadedTexture& out) {
     const std::string hd_path = "launcher/assets/liberty_city_hd_map.png";
@@ -310,6 +471,7 @@ void load_all_real_assets() {
         load_png_file("assets/ipad/Textures_Shared/menu/menu_LCSLogo.png", g_logo_tex);
     }
     load_png_file("launcher/assets/mainmenu/lcs_panels_bg.jpg", g_mm_bg_tex);
+    load_menu_art();
     load_png_file("launcher/assets/mainmenu/toni_main.png", g_mm_toni_tex);
     load_png_file("launcher/assets/mainmenu/lcs_logo.png", g_mm_logo_tex);
 
@@ -590,6 +752,10 @@ bool is_blocking_game_input() {
     return ui::globalMenuBlocksInput() || lcs::game::LCSTrainer::instance().is_in_main_menu();
 }
 
+float menu_backdrop_blur() {
+    return ui::globalMenuBackdropBlur();
+}
+
 bool has_visible_overlay() {
     // CRITICAL: Never invoke ImGui_ImplDX12_RenderDrawData during boot splash/Legal loading,
     // which would submit a synchronous command list while the game is loading textures/fonts!
@@ -660,6 +826,7 @@ void render_d3d12(ID3D12GraphicsCommandList* cmd_list) {
     }
     lcs::graphics::sync_menu_cursor_visibility();
 
+    age_retired_textures();
     ImGui_ImplDX12_NewFrame();
     ImGui_ImplWin32_NewFrame();
     // Keep io.DisplaySize matched to Win32 client rect so io.MousePos and InputEventsQueue
@@ -773,6 +940,51 @@ const RealTexture& mainMenuLogoTexture() {
     return lcs::ui_overlay::g_mm_logo_tex.tex;
 #else
     static RealTexture empty{}; return empty;
+#endif
+}
+
+const CharacterArt& characterArt(Character who) {
+#if defined(LCS_PLATFORM_WINDOWS)
+    const int i = static_cast<int>(who);
+    static CharacterArt empty{};
+    if (i < 0 || i >= static_cast<int>(Character::Count)) return empty;
+    return lcs::ui_overlay::load_character_art(who);
+#else
+    (void)who; static CharacterArt empty{}; return empty;
+#endif
+}
+
+const RealTexture& saveThumbTexture(int slot) {
+#if defined(LCS_PLATFORM_WINDOWS)
+    return lcs::ui_overlay::load_save_thumb(slot);
+#else
+    (void)slot; static RealTexture empty{}; return empty;
+#endif
+}
+
+const RealTexture& skylineTexture() {
+#if defined(LCS_PLATFORM_WINDOWS)
+    return lcs::ui_overlay::g_skyline_tex.tex;
+#else
+    static RealTexture empty{}; return empty;
+#endif
+}
+
+const RealTexture& loadingScreenTexture(int idx) {
+#if defined(LCS_PLATFORM_WINDOWS)
+    return lcs::ui_overlay::g_loading_tex[((idx % 4) + 4) % 4].tex;
+#else
+    (void)idx; static RealTexture empty{}; return empty;
+#endif
+}
+
+const RealTexture& menuIconTexture(MenuIcon icon) {
+#if defined(LCS_PLATFORM_WINDOWS)
+    const int i = static_cast<int>(icon);
+    if (i >= 0 && i < static_cast<int>(MenuIcon::Count)) return lcs::ui_overlay::g_menu_icons[i].tex;
+    static RealTexture empty{}; return empty;
+#else
+    (void)icon; static RealTexture empty{}; return empty;
 #endif
 }
 

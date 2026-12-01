@@ -131,6 +131,8 @@ public:
     GameSnapshot read_snapshot() const;
     std::vector<LiveRadarBlip> read_radar_blips() const;
     bool is_in_gameplay() const;
+    // The script's on-mission flag as of the last tick.
+    bool in_mission() const { return m_in_mission_now; }
     bool is_in_main_menu() const;
     void set_video_playing(bool playing) { m_video_playing = playing; }
     int get_recent_save_slot() const;
@@ -334,6 +336,7 @@ private:
     std::string m_cached_last_mission;
     std::string m_cached_objective;
     bool m_was_in_mission = false;
+    bool m_in_mission_now = false;
     std::vector<std::string> m_pre_mission_snapshot;
     std::vector<RealBriefEntry> m_mission_resumo;
     std::vector<RealBriefEntry> m_cached_real_briefs;

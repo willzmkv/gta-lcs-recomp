@@ -25,6 +25,27 @@ namespace ui::assets
     const RealTexture &mainMenuToniTexture();     // Toni Cipriani AK-47 transparent foreground art
     const RealTexture &mainMenuLogoTexture();     // GTA Liberty City Stories full title logo PNG
     const RealTexture &radarSprite(int spriteId); // Real 1-indexed CRadar::RadarSprites PNGs (touch_fe + hud)
+    // Liberty City skyline from the iPad sub-menu background (menu/Sub_menu_background.png) as a
+    // white mask: alpha 1 on the buildings, 0 on the sky; the top half holds the skyline.
+    const RealTexture &skylineTexture();
+    const RealTexture &loadingScreenTexture(int idx); // 0..3 -> menu/Loading_Screen_1..4.png (4:3 art)
+    // The iPad menu's own glyphs (menu/menu_<name>.png) recoloured white, alpha kept.
+    enum class MenuIcon { Save, Load, Settings, Stats, Brief, Quit, Cheats, Display, StartGame, Count };
+    const RealTexture &menuIconTexture(MenuIcon icon);
+    // A character cut out of an official LCS artwork (launcher/assets/characters/art_<name>.png, made
+    // from the user's upscaled artworks), falling back to the iPad portraits (menu_sub_N.png). The
+    // cut flags say which edges of the art the figure is cut along, so it can stand against that
+    // edge of the screen. Loaded on first use.
+    struct CharacterArt
+    {
+        RealTexture tex;
+        bool cutLeft = false, cutRight = false, cutBottom = false;
+    };
+    enum class Character { Toni, Maria, Vincenzo, Toshiko, McRay, Casa, Mickey, Bouncer, Hopper, Count };
+    const CharacterArt &characterArt(Character who);
+    // The picture saved with a slot's save (thumbs/slot_<n>.bmp, lcs_save_thumbs.cpp), reloaded when
+    // the file changes; invalid when there is none.
+    const RealTexture &saveThumbTexture(int slot);
     // 0=Xbox, 1=PS5, 2=PS2, 3=Keyboard & Mouse, 4=Nintendo Switch -> Kenney PNG for token
     const RealTexture &inputPromptTexture(int platformPreset, const char *token);
     // The key / button a GXT ::TOKEN:: (or a plain key name) stands for on that platform, for the

@@ -40,6 +40,7 @@
 #include "game/lcs_physics_timing.h"
 #include "game/lcs_shadows.h"
 #include "game/lcs_speed_cam.h"
+#include "game/lcs_save_thumbs.h"
 #include "game/lcs_stochastic.h"
 #include "game/lcs_subtitles.h"
 #include "game/lcs_prompts.h"
@@ -2002,6 +2003,7 @@ int main(int argc, char* argv[]) {
     lcs::game::install_shadow_quality(image_game, cpu);
     lcs::game::install_speed_camera(image_game, cpu);
     lcs::game::install_stochastic_texture_hooks(image_game, cpu);
+    lcs::game::save_thumbs::install(image_game, cpu);  // after physics timing: wraps its CHud::Draw wrapper
     lcs::subtitles::install_hooks(image_game, cpu);
     lcs::game::LCSTrainer::instance().install_brief_hooks(image_game, cpu);
 
@@ -4682,7 +4684,14 @@ int main(int argc, char* argv[]) {
                                 break;
                             }
                         } else if (s_vstage == 10 && s_in_cutscene_ctx) {
-                            if ((s_last_frame_draws >= 50 && lcs::subtitles::has_active_items()) || s_vframes >= 1800) {
+                            // LCS_DIAG_MENU_SHOTS: the intro runs ~10 s with the menu closed (save pictures)
+                            static const bool s_ms = std::getenv("LCS_DIAG_MENU_SHOTS") != nullptr;
+                            if (s_ms && ui::globalMenuOpen()) {
+                                ui::closeGlobalMenu();
+                                lcs::graphics::set_menu_active(false);
+                            }
+                            if (((s_last_frame_draws >= 50 && lcs::subtitles::has_active_items()) || s_vframes >= 1800) &&
+                                (!s_ms || s_vframes >= 1200)) {
                                 std::cout << "  [VerifyIntro] draws=" << s_last_frame_draws << " hasSub=" << lcs::subtitles::has_active_items() << " f=" << s_vframes << "\n" << std::flush;
                                 cap_frame("scratch/verify_cut_sub.bmp");
                                 lcs::input::InputSystem::instance().queue_joy_button_down(0, 0);
@@ -4724,7 +4733,8 @@ int main(int argc, char* argv[]) {
                                     std::cout << "  [VerifyUnlocked] f=" << s_vframes << " inVeh=" << s_in_vehicle_ctx
                                               << " ws=" << static_cast<int>(ws_active)
                                               << " dev=" << static_cast<int>(lcs::game::LCSPrompts::instance().active_device()) << "\n" << std::flush;
-                                    s_vstage = std::getenv("LCS_DIAG_SCOPE") ? 160 : 115; s_vframes = 0;
+                                    s_vstage = std::getenv("LCS_DIAG_SCOPE") ? 160 : (std::getenv("LCS_DIAG_MENU_SHOTS") ? 170 : 115);
+                                    s_vframes = 0;
                                 }
                             } else {
                                 s_dis_zero_f = 0;
@@ -4733,6 +4743,42 @@ int main(int argc, char* argv[]) {
                                               << " ws=" << static_cast<int>(ws_active) << " gp=" << tr.is_in_gameplay()
                                               << " dis=" << dis << " draws=" << s_last_frame_draws << "\n" << std::flush;
                                 }
+                            }
+                        } else if (s_vstage == 170) {
+                            // LCS_DIAG_MENU_SHOTS=1: every screen of the pause menu in gameplay, one capture each
+                            // (scratch/menu_<n>_<name>.bmp), 70 frames apart for the view transitions.
+                            struct MenuShot { const char* name; int tab; int sub; };
+                            static constexpr MenuShot kShots[] = {
+                                {"jogo", 0, 0}, {"jogo_painel", 0, 4}, {"jogo_salvar", 0, 1}, {"jogo_carregar", 0, 2}, {"jogo_novo", 0, 3},
+                                {"mapa", 1, -1}, {"registro", 2, -1}, {"progresso", 3, -1},
+                                {"cfg0", 4, 0}, {"cfg1", 4, 1}, {"cfg2", 4, 2}, {"cfg3", 4, 3}, {"cfg4", 4, 4},
+                                {"cfg5", 4, 5}, {"cfg6", 4, 6}, {"cfg7", 4, 7}, {"mods", 5, -1}, {"trainer", 6, -1},
+                            };
+                            constexpr int kCount = static_cast<int>(sizeof(kShots) / sizeof(kShots[0]));
+                            // ~12 s of play first so the save pictures (lcs_save_thumbs.cpp) have frames; then
+                            // slot 1's picture is written (thumbs/, never the save itself) for the SALVAR card.
+                            constexpr int kWarm = 1400;
+                            if (s_vframes == 1 && ui::globalMenuOpen()) {
+                                ui::closeGlobalMenu();
+                                lcs::graphics::set_menu_active(false);
+                            }
+                            if (s_vframes == kWarm) lcs::game::save_thumbs::commit(0);
+                            const int i = s_vframes < kWarm ? -1 : static_cast<int>(s_vframes - kWarm) / 70;
+                            const int f = s_vframes < kWarm ? -1 : static_cast<int>(s_vframes - kWarm) % 70;
+                            if (i < 0) {
+                            } else if (i >= kCount) {
+                                ui::closeGlobalMenu();
+                                std::cout << "  [VerifyDone] Menu shots complete.\n" << std::flush;
+                                break;
+                            } else {
+                                const MenuShot& ms = kShots[i];
+                                if (f == 1) {
+                                    ui::openGlobalMenu(static_cast<ui::GlobalTab>(ms.tab));
+                                    lcs::graphics::set_menu_active(true);
+                                    if (ms.tab == 0) ui::debugShowJogoSubView(ms.sub);
+                                    if (ms.tab == 4) ui::debugShowConfigSubTab(ms.sub, 0);
+                                }
+                                if (f == 66) cap_frame(("scratch/menu_" + std::to_string(i) + "_" + ms.name + ".bmp").c_str());
                             }
                         } else if (s_vstage == 160) {
                             // LCS_DIAG_SCOPE=1: sniper rifle, hold aim (R1) on foot, capture the scope
@@ -4945,6 +4991,8 @@ int main(int argc, char* argv[]) {
                 lcs::game::LCSPs2Effects::instance().update(dt);
                 lcs::game::LcsWorldHd::instance().on_frame(rendered_frames);
                 lcs::game::LCSTrainer::instance().tick(dt);
+                lcs::game::save_thumbs::tick(static_cast<float>(dt), pc_controls.in_cutscene(),
+                                             lcs::game::LCSTrainer::instance().in_mission(), ui::globalMenuOpen());
                 lcs::game::tick_fixed_rate_effects();
                 if (lcs::game::LCSTrainer::instance().consume_quit_request()) {
                     std::cout << "  [GlobalMenu] Quit to Windows requested.\n" << std::flush;

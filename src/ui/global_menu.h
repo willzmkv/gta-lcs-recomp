@@ -30,9 +30,13 @@ namespace ui
     bool globalMenuBlocksInput();
     // Diagnostics (rig captures): select a Settings sub-tab and row directly.
     void debugShowConfigSubTab(int sub_tab, int row);
+    // Diagnostics: show a JOGO sub-view (0 hub, 1 save, 2 load, 3 new game confirmation).
+    void debugShowJogoSubView(int sub_view);
     // Display name of a Win32 virtual key / mouse button as the key rebinding rows show it.
     std::string keyDisplayName(int vk);
     GlobalTab globalMenuActiveTab();
+    // 0..1: how much the game behind the menu is blurred (the hub and its JOGO panel show it, eased).
+    float globalMenuBackdropBlur();
 
     void drawMainMenu();
     void drawGlobalMenu();

@@ -97,6 +97,7 @@ set(SOURCES
     src/game/lcs_shadows.cpp
     src/game/lcs_speed_cam.cpp
     src/game/lcs_stochastic.cpp
+    src/game/lcs_save_thumbs.cpp
     src/game/lcs_dialogue_speakers.cpp
     src/game/lcs_subtitles.cpp
     src/ui/ui_loc.cpp

@@ -2,6 +2,7 @@
 
 #include "core/config.h"
 #include "game/lcs_prompts.h"
+#include "game/lcs_save_thumbs.h"
 #include "game/lcs_trainer.h"
 #include "graphics/render_bridge.h"
 #include "graphics/window.h"
@@ -38,7 +39,7 @@ namespace ui
 
         // Selection indices per screen
         int g_hubSel = 0;
-        int g_jogoSubView = 0;      // 0=Hub, 1=Salvar Jogo, 2=Carregar Jogo, 3=Confirmar Novo Jogo
+        int g_jogoSubView = 0;      // 0 hub, 4 JOGO panel, 1 save, 2 load, 3 new game?, 5 quit? (drawTabJogo)
         bool g_saveZone = false;    // opened by the save pickup: SALVAR only, back closes the menu
         void (*g_saveZoneOnClose)() = nullptr;
         int g_jogoSlotSel = 0;      // 0..8 (Slots 1..8 + Slot 9 AutoSave)
@@ -173,6 +174,8 @@ namespace ui
         float g_mmBarX = -1.0f;
         float g_mmBarW = 0.0f;
         bool g_justClosedToMain = false;
+        bool g_backRequested = false;  // a footer VOLTAR clicked: handled like Esc on the next frame
+        float g_blurAmount = 0.0f;     // globalMenuBackdropBlur, eased towards the screen's need
         double g_lastSliderSfxTime = -10.0;
 
         inline void playMenuSfx(lcs::game::MenuSfx sfx)
@@ -235,36 +238,163 @@ namespace ui
             return L;
         }
 
-        // ---- Shared GTA 6 x LCS visual primitives ------------------------------------------------------------------
+        // ---- Shared visual primitives: GTA VI's menu language in Liberty City Stories' colours ----------------------
 
-        // REAL official GTA: Liberty City Stories character PNG (menu_sub_1..4.png) flush to the LEFT edge.
-        // Note: R* stored ~3:4 portraits horizontally stretched in 512x512 POT textures; kPortraitAspectFix
-        // restores the true un-squashed proportion and scales tall to ~90% screen height.
-        void drawRealCharacterArt(ImDrawList *dl, const Layout &L, int charIdx,
-                                  float heightFrac = 0.89f, float alphaFrac = 0.72f, float offsetX = 0.0f)
+        // Upper case for the menu's condensed labels: ASCII, Latin-1 accents (á -> Á) and Cyrillic; other
+        // scripts (Japanese) pass through.
+        std::string upperUtf8(const char *text)
         {
-            const auto &ch = ui::assets::characterTexture(charIdx);
-            if (!ch.valid())
-                return;
-            const float aspectFix = (ch.w == ch.h) ? 0.74f : 1.0f;
-            const float topSafe = L.u(70.0f);
-            const float artH = std::min(L.sh - topSafe, L.sh * heightFrac);
-            const float artW = artH * (static_cast<float>(ch.w) / static_cast<float>(std::max(1, ch.h))) * aspectFix;
-            const ImVec2 p0(offsetX, L.sh - artH);
-            const ImVec2 p1(offsetX + artW, L.sh);
-            const int a = static_cast<int>(std::clamp(alphaFrac, 0.0f, 1.0f) * 255.0f);
-            dl->AddImage(ch.id, p0, p1, ImVec2(0, 0), ImVec2(1, 1), IM_COL32(255, 255, 255, a));
+            std::string out(text ? text : "");
+            for (size_t i = 0; i < out.size(); ++i)
+            {
+                unsigned char c = static_cast<unsigned char>(out[i]);
+                if (c >= 'a' && c <= 'z')
+                {
+                    out[i] = static_cast<char>(c - 32);
+                }
+                else if (c == 0xC3 && i + 1 < out.size())
+                {
+                    const unsigned char d = static_cast<unsigned char>(out[i + 1]);
+                    if (d >= 0xA0 && d <= 0xBE && d != 0xB7) out[i + 1] = static_cast<char>(d - 0x20);
+                    ++i;
+                }
+                else if ((c == 0xD0 || c == 0xD1) && i + 1 < out.size())
+                {
+                    const unsigned char d = static_cast<unsigned char>(out[i + 1]);
+                    if (c == 0xD0 && d >= 0xB0 && d <= 0xBF) out[i + 1] = static_cast<char>(d - 0x20);
+                    else if (c == 0xD1 && d >= 0x80 && d <= 0x8F) { out[i] = static_cast<char>(0xD0); out[i + 1] = static_cast<char>(d + 0x20); }
+                    else if (c == 0xD1 && d >= 0x90 && d <= 0x9F) { out[i] = static_cast<char>(0xD0); out[i + 1] = static_cast<char>(d - 0x10); }
+                    ++i;
+                }
+                else if (c >= 0x80)
+                {
+                    while (i + 1 < out.size() && (static_cast<unsigned char>(out[i + 1]) & 0xC0) == 0x80) ++i;
+                }
+            }
+            return out;
         }
 
-        // GTA 6 diagonal gradient backdrop adapted to LCS Charcoal -> Nocturnal Crimson + Real LCS Character PNG
-        void drawBackdrop(ImDrawList *dl, const Layout &L, int charIdx = -1)
+        // A character cut out of an official artwork (ui::assets::characterArt), as tall as `heightFrac` of the
+        // screen and standing on its bottom edge. It stands against the screen edge on the side the art is
+        // cut along (the left one when it is cut on neither side), at most `maxWidthFrac` of the screen wide.
+        // `inner` gets the x of its edge facing the rest of the screen. Returns true when it stands on the right.
+        bool drawCharacterArt(ImDrawList *dl, const Layout &L, ui::assets::Character who, float heightFrac, float maxWidthFrac,
+                              float alpha, float slide, float &inner)
+        {
+            const auto &art = ui::assets::characterArt(who);
+            const bool right = art.cutRight && !art.cutLeft;
+            inner = right ? L.sw - L.ox : L.ox;
+            if (!art.tex.valid())
+                return right;
+            const auto &ch = art.tex;
+            const float aspectFix = (ch.w == ch.h) ? 0.74f : 1.0f;  // the iPad portraits are stretched to squares
+            const float aspect = static_cast<float>(ch.w) / static_cast<float>(std::max(1, ch.h)) * aspectFix;
+            const float artH = std::min(L.sh * heightFrac, L.contentW * maxWidthFrac / aspect);
+            const float artW = artH * aspect;
+            const float x = right ? (L.sw - L.ox - artW - slide) : (L.ox + slide);
+            const int a = static_cast<int>(std::clamp(alpha, 0.0f, 1.0f) * 255.0f);
+            dl->AddImage(ch.id, ImVec2(x, L.sh - artH), ImVec2(x + artW, L.sh), ImVec2(0, 0), ImVec2(1, 1), IM_COL32(255, 255, 255, a));
+            inner = right ? x : x + artW;
+            return right;
+        }
+
+        // The menu's backdrop: a diagonal dusk gradient (dark wine bottom-left, crimson glow top-right) with
+        // Liberty City's skyline (the iPad sub-menu art) as a darker silhouette along the bottom, where
+        // GTA VI has its palms.
+        void drawBackdrop(ImDrawList *dl, const Layout &L)
         {
             using namespace palette;
             dl->AddRectFilledMultiColor(ImVec2(0, 0), ImVec2(L.sw, L.sh),
-                                        u32(kBgTopLeft, 1.0f), u32(kBgMid, 1.0f),
-                                        u32(kBgBotRight, 1.0f), u32(kBgTopLeft, 1.0f));
-            if (charIdx >= 0)
-                drawRealCharacterArt(dl, L, charIdx, 0.89f, 0.72f, 0.0f);
+                                        u32(kBgMid), u32(kBgWarm), u32(kBgMid), u32(kBgDeep));
+            const auto &sky = ui::assets::skylineTexture();
+            if (sky.valid())
+            {
+                // The texture's top half holds the skyline (1024x256): kept at its own aspect, as wide as
+                // the screen, standing on the bottom edge.
+                const float h = L.sw * 0.25f;
+                dl->AddImage(sky.id, ImVec2(0, L.sh - h), ImVec2(L.sw, L.sh), ImVec2(0, 0), ImVec2(1, 0.5f),
+                             u32(kSkyline, 0.62f));
+            }
+        }
+
+        // The selection: white on the left fading towards the backdrop on the right (GTA VI's rows).
+        void drawSelectionFill(ImDrawList *dl, ImVec2 p0, ImVec2 p1, float alpha)
+        {
+            using namespace palette;
+            dl->AddRectFilledMultiColor(p0, p1, u32(kSelectBar, 0.96f * alpha), u32(kSelectBar, 0.42f * alpha),
+                                        u32(kSelectBar, 0.42f * alpha), u32(kSelectBar, 0.96f * alpha));
+        }
+
+        // A sub-tab (GTA VI's settings tabs): a slanted chip, white with ink text when active, outlined otherwise.
+        void drawTabChip(ImDrawList *dl, const Layout &L, ImVec2 p0, ImVec2 p1, bool active, bool hov, float alpha)
+        {
+            using namespace palette;
+            const float k = (p1.y - p0.y) * 0.16f;
+            const ImVec2 a(p0.x + k, p0.y), b(p1.x + k, p0.y), c(p1.x - k, p1.y), d(p0.x - k, p1.y);
+            if (active)
+            {
+                dl->AddQuadFilled(a, b, c, d, u32(kSelectBar, 0.97f * alpha));
+            }
+            else
+            {
+                dl->AddQuadFilled(a, b, c, d, u32(kWhite, (hov ? 0.12f : 0.04f) * alpha));
+                dl->AddQuad(a, b, c, d, u32(kWhite, (hov ? 0.55f : 0.30f) * alpha), std::max(1.0f, L.u(1.2f)));
+            }
+        }
+
+        // A heading's rule: a 2 px crimson line fading out to the right.
+        void drawHeaderRule(ImDrawList *dl, const Layout &L, float x0, float x1, float y, float alpha)
+        {
+            using namespace palette;
+            const float t = std::max(1.0f, L.u(2.0f));
+            dl->AddRectFilledMultiColor(ImVec2(x0, y), ImVec2(x1, y + t), u32(kCrimson, alpha), u32(kCrimson, 0.0f),
+                                        u32(kCrimson, 0.0f), u32(kCrimson, alpha));
+        }
+
+        // A screen's title, with an optional breadcrumb above it ("JOGO /" over "SALVAR").
+        void drawPageTitle(ImDrawList *dl, const Layout &L, float x, float alpha, const char *crumb, const char *title)
+        {
+            using namespace palette;
+            float y = L.u(30.0f);
+            if (crumb && crumb[0])
+            {
+                ImGui::PushFont(fontCondensed(), L.uf(30.0f));
+                dl->AddText(ImVec2(x, y), u32(kDim, 0.62f * alpha), crumb);
+                y += ImGui::GetFontSize() * 1.12f;
+                ImGui::PopFont();
+            }
+            ImGui::PushFont(fontCondensed(), L.uf(crumb && crumb[0] ? 44.0f : 36.0f));
+            dl->AddText(ImVec2(x, y), u32(kWhite, alpha), title);
+            ImGui::PopFont();
+        }
+
+        // "1 / 25": the position white, the total muted.
+        void drawCounter(ImDrawList *dl, const Layout &L, float x, float y, int cur, int total, float alpha)
+        {
+            using namespace palette;
+            char a[16], b[24];
+            std::snprintf(a, sizeof(a), "%d", cur);
+            std::snprintf(b, sizeof(b), "  /  %d", total);
+            ImGui::PushFont(fontRegular(), L.uf(22.0f));
+            dl->AddText(ImVec2(x, y), u32(kWhite, alpha), a);
+            dl->AddText(ImVec2(x + ImGui::CalcTextSize(a).x, y), u32(kMuted, alpha), b);
+            ImGui::PopFont();
+        }
+
+        // A folded map (three panels, the middle one raised), drawn to sit with the iPad menu glyphs.
+        void drawMapGlyph(ImDrawList *dl, ImVec2 c, float size, ImU32 col)
+        {
+            const float w = size * 0.92f, h = size * 0.80f;
+            const float x0 = c.x - w * 0.5f, y0 = c.y - h * 0.5f;
+            const float pw = w / 3.0f, lift = h * 0.10f, gap = std::max(1.0f, size * 0.06f);
+            for (int i = 0; i < 3; ++i)
+            {
+                const float a = x0 + i * pw + (i > 0 ? gap * 0.5f : 0.0f);
+                const float b = x0 + (i + 1) * pw - (i < 2 ? gap * 0.5f : 0.0f);
+                const float top0 = y0 + (i == 1 ? 0.0f : lift), top1 = y0 + (i == 1 ? lift : 0.0f);
+                const float bot0 = y0 + h - (i == 1 ? lift : 0.0f), bot1 = y0 + h - (i == 1 ? 0.0f : lift);
+                dl->AddQuadFilled(ImVec2(a, top0), ImVec2(b, top1), ImVec2(b, bot1), ImVec2(a, bot0), col);
+            }
         }
 
         struct PromptPart
@@ -527,12 +657,15 @@ namespace ui
             return kbToken;
         }
 
-        // Round button prompt badge / Kenney icon that automatically tracks the live active device
-        float drawFooterPrompt(ImDrawList *dl, const Layout &L, float rightX, float cy, const char *label, const char *keyTxt)
+        // A footer prompt (label + the active device's button), right-aligned at rightX. With `clicked`,
+        // the prompt is also a button for the mouse and reports a click there.
+        float drawFooterPrompt(ImDrawList *dl, const Layout &L, float rightX, float cy, const char *label, const char *keyTxt,
+                               bool *clicked = nullptr)
         {
             using namespace palette;
-            label = ui::loc::tx(label);
-            ImGui::PushFont(fontCondensed(), L.uf(19.0f));
+            const std::string labelUp = upperUtf8(ui::loc::tx(label));
+            label = labelUp.c_str();
+            ImGui::PushFont(fontCondensed(), L.uf(22.0f));
             const ImVec2 ls = ImGui::CalcTextSize(label);
             ImGui::PopFont();
 
@@ -540,99 +673,84 @@ namespace ui
             const char *tok = deviceTokenForAction(plat, keyTxt);
             const float badgeW = drawPromptCluster(dl, L, plat, tok, rightX, cy, true);
             const float bx0 = rightX - badgeW;
-
             const float lx = bx0 - L.u(10.0f) - ls.x;
-            ImGui::PushFont(fontCondensed(), L.uf(19.0f));
-            dl->AddText(ImVec2(lx, cy - ls.y * 0.5f), u32(kWhite), label);
+
+            bool hov = false;
+            if (clicked)
+            {
+                const float h = std::max(ls.y, L.u(32.0f));
+                ImGui::SetCursorScreenPos(ImVec2(lx - L.u(6.0f), cy - h * 0.5f));
+                *clicked = ImGui::InvisibleButton((std::string("##fp_") + label).c_str(), ImVec2(rightX - lx + L.u(12.0f), h));
+                hov = ImGui::IsItemHovered();
+            }
+            ImGui::PushFont(fontCondensed(), L.uf(22.0f));
+            dl->AddText(ImVec2(lx, cy - ls.y * 0.5f), hov ? u32(kCrimsonHi) : u32(kWhite), label);
             ImGui::PopFont();
 
-            return lx - L.u(26.0f);
+            return lx - L.u(28.0f);
         }
 
-        // Global top bar: [Q/L1/LB] JOGO | MAPA | RESUMO | PROGRESSO | CONFIGURACOES | MODS | TRAINER [E/R1/RB]
-        // When opened from the Startup Main Menu (!in_gameplay), restricts top tabs to CONFIGURACOES | MODS.
-        void drawGlobalTopBar(ImDrawList *dl, const Layout &L, bool inGameplay)
+        bool isMapGroup(GlobalTab t) { return t == GlobalTab::Mapa || t == GlobalTab::Registro || t == GlobalTab::Progresso; }
+
+        // GTA VI's tab bar for MAPA / REGISTRO / PROGRESSO: [Q/LB] MAPA  REGISTRO  PROGRESSO [E/RB], the
+        // active tab in crimson with a short rule under it.
+        void drawGlobalTopBar(ImDrawList *dl, const Layout &L)
         {
             using namespace palette;
-            const float barH = L.rf(62.0f);
-            dl->AddRectFilled(ImVec2(0, 0), ImVec2(L.sw, barH), u32(kTopBarBg, 0.96f));
-            dl->AddLine(ImVec2(0, barH), ImVec2(L.sw, barH), u32(kHairline, 0.14f), 1.0f);
+            const float barH = L.rf(92.0f);
+            dl->AddRectFilled(ImVec2(0, 0), ImVec2(L.sw, barH), u32(kTopBarBg, 0.84f));
 
             struct TopTabEntry { GlobalTab tab; const char *name; };
-            const TopTabEntry kAllTabs[] = {
-                {GlobalTab::Jogo,          ui::loc::get(ui::loc::Text::TabGame)},
-                {GlobalTab::Mapa,          ui::loc::get(ui::loc::Text::TabMap)},
-                {GlobalTab::Registro,      ui::loc::get(ui::loc::Text::TabBrief)},
-                {GlobalTab::Progresso,     ui::loc::get(ui::loc::Text::TabStats)},
-                {GlobalTab::Configuracoes, ui::loc::get(ui::loc::Text::TabSettings)},
-                {GlobalTab::Mods,          ui::loc::get(ui::loc::Text::TabMods)},
-                {GlobalTab::Trainer,       ui::loc::get(ui::loc::Text::TabTrainer)},
+            const TopTabEntry tabs[] = {
+                {GlobalTab::Mapa,      ui::loc::get(ui::loc::Text::TabMap)},
+                {GlobalTab::Registro,  ui::loc::get(ui::loc::Text::TabBrief)},
+                {GlobalTab::Progresso, ui::loc::get(ui::loc::Text::TabStats)},
             };
-            const TopTabEntry kFrontEndTabs[] = {
-                {GlobalTab::Configuracoes, ui::loc::get(ui::loc::Text::TabSettings)},
-                {GlobalTab::Mods,          ui::loc::get(ui::loc::Text::TabMods)},
-            };
-            const TopTabEntry *tabs = inGameplay ? kAllTabs : kFrontEndTabs;
-            const int kN = inGameplay ? 7 : 2;
-
-            ImGui::PushFont(fontCondensed(), std::min(L.uf(23.0f), L.sw * 0.014f * 1.15f));
+            constexpr int kN = 3;
+            ImGui::PushFont(fontCondensed(), L.uf(30.0f));
+            float widths[kN]{};
             float totalW = 0.0f;
-            float widths[7]{};
-            const float gap = L.u(32.0f);
+            const float gap = L.u(46.0f);
             for (int i = 0; i < kN; ++i)
             {
                 widths[i] = ImGui::CalcTextSize(tabs[i].name).x;
-                totalW += widths[i];
+                totalW += widths[i] + (i ? gap : 0.0f);
             }
-            totalW += gap * (kN - 1);
-
             float x = (L.sw - totalW) * 0.5f;
             const float cy = barH * 0.5f;
             const int plat = activePromptPreset();
-
-            // Left tab switch icon (Q / LB / L1 / L)
-            drawPromptCluster(dl, L, plat, deviceTokenForAction(plat, "Q"), x - L.u(20.0f), cy, true);
+            drawPromptCluster(dl, L, plat, deviceTokenForAction(plat, "Q"), x - L.u(40.0f), cy, true);
 
             float targetX = x, targetW = widths[0];
             for (int i = 0; i < kN; ++i)
             {
                 const bool active = (g_tab == tabs[i].tab);
-                const float tw = widths[i];
-                const ImVec2 p0(x - L.u(8.0f), 0.0f);
-                const ImVec2 p1(x + tw + L.u(8.0f), barH);
+                const ImVec2 p0(x - L.u(10.0f), 0.0f);
                 ImGui::SetCursorScreenPos(p0);
-                if (ImGui::InvisibleButton((std::string("##gtab_") + std::to_string(i)).c_str(), ImVec2(p1.x - p0.x, p1.y - p0.y)))
+                if (ImGui::InvisibleButton((std::string("##gtab_") + std::to_string(i)).c_str(), ImVec2(widths[i] + L.u(20.0f), barH)) &&
+                    !active)
                 {
-                    if (g_tab != tabs[i].tab)
-                    {
-                        const float dir = (static_cast<int>(tabs[i].tab) > static_cast<int>(g_tab)) ? 1.0f : -1.0f;
-                        g_tab = tabs[i].tab;
-                        triggerViewTransition(dir);
-                        playMenuSfx(lcs::game::MenuSfx::Confirm);
-                    }
+                    const float dir = (static_cast<int>(tabs[i].tab) > static_cast<int>(g_tab)) ? 1.0f : -1.0f;
+                    g_tab = tabs[i].tab;
+                    triggerViewTransition(dir);
+                    playMenuSfx(lcs::game::MenuSfx::Confirm);
                 }
                 const bool hov = ImGui::IsItemHovered();
                 const ImVec2 ts = ImGui::CalcTextSize(tabs[i].name);
-                dl->AddText(ImVec2(x, cy - ts.y * 0.5f),
-                            active ? u32(kWhite) : (hov ? u32(kCrimsonHi) : u32(kDim, 0.85f)),
-                            tabs[i].name);
+                dl->AddText(ImVec2(x, cy - ts.y * 0.5f), active ? u32(kCrimsonHi) : u32(kWhite, hov ? 1.0f : 0.92f), tabs[i].name);
                 if (active)
                 {
-                    targetX = x - L.u(2.0f);
-                    targetW = tw + L.u(4.0f);
+                    targetX = x;
+                    targetW = widths[i];
                 }
-                x += tw + gap;
+                x += widths[i] + gap;
             }
-
-            // Smoothly gliding GTA crimson underline under the active top tab
             glideFloat(g_topTabX, targetX, 20.0f);
             glideFloat(g_topTabW, targetW, 20.0f);
-            dl->AddRectFilled(ImVec2(g_topTabX, barH - L.u(4.0f)),
-                              ImVec2(g_topTabX + g_topTabW, barH),
-                              u32(kCrimson));
-
-            // Right tab switch icon (E / RB / R1 / R)
-            drawPromptCluster(dl, L, plat, deviceTokenForAction(plat, "E"), x - gap + L.u(20.0f), cy, false);
+            const float ruleY = cy + L.u(22.0f);
+            dl->AddRectFilled(ImVec2(g_topTabX + g_topTabW * 0.15f, ruleY), ImVec2(g_topTabX + g_topTabW * 0.85f, ruleY + L.u(2.0f)),
+                              u32(kCrimsonHi));
+            drawPromptCluster(dl, L, plat, deviceTokenForAction(plat, "E"), x - gap + L.u(40.0f), cy, false);
             ImGui::PopFont();
         }
 
@@ -654,7 +772,7 @@ namespace ui
             }
 
             const char *txt = ui::loc::tx(val ? "Sim" : "Não");
-            ImGui::PushFont(fontRegular(), L.uf(20.0f));
+            ImGui::PushFont(fontRegular(), L.uf(23.0f));
             const ImVec2 ts = ImGui::CalcTextSize(txt);
             dl->AddText(ImVec2(p0.x - L.u(14.0f) - ts.x, rightEdge.y + (rowH - ts.y) * 0.5f),
                         selected ? u32(kSelectText) : u32(kWhite), txt);
@@ -711,14 +829,14 @@ namespace ui
 
             char idxBuf[24];
             std::snprintf(idxBuf, sizeof(idxBuf), "%d / %d", sel + 1, count);
-            ImGui::PushFont(fontRegular(), L.uf(17.5f));
+            ImGui::PushFont(fontRegular(), L.uf(23.0f));
             const ImVec2 is = ImGui::CalcTextSize(idxBuf);
             const float ix = lx - L.u(18.0f) - is.x;
             dl->AddText(ImVec2(ix, cy - is.y * 0.5f), subCol, idxBuf);
             ImGui::PopFont();
 
             const char *optTxt = ui::loc::tx(opts[sel]);
-            ImGui::PushFont(fontSemibold(), L.uf(19.5f));
+            ImGui::PushFont(fontRegular(), L.uf(23.0f));
             const ImVec2 vs = ImGui::CalcTextSize(optTxt);
             dl->AddText(ImVec2(ix - L.u(14.0f) - vs.x, cy - vs.y * 0.5f), textCol, optTxt);
             ImGui::PopFont();
@@ -734,8 +852,8 @@ namespace ui
             bool changed = false;
             const float cy = rightEdge.y + rowH * 0.5f;
             const float numW = L.rf(58.0f);
-            const float trackW = L.u(165.0f);
-            const float trackH = L.u(9.0f);
+            const float trackW = L.u(186.0f);
+            const float trackH = L.u(10.0f);
             const float tx1 = rightEdge.x - numW;
             const float tx0 = tx1 - trackW;
 
@@ -780,7 +898,7 @@ namespace ui
 
             char buf[32];
             std::snprintf(buf, sizeof(buf), "%d%s", val, suffix ? suffix : "");
-            ImGui::PushFont(fontSemibold(), L.uf(19.5f));
+            ImGui::PushFont(fontRegular(), L.uf(23.0f));
             const ImVec2 ts = ImGui::CalcTextSize(buf);
             dl->AddText(ImVec2(rightEdge.x - ts.x, cy - ts.y * 0.5f),
                         selected ? u32(kSelectText) : u32(kWhite), buf);
@@ -804,49 +922,26 @@ namespace ui
             lcs::input::PCControls::instance().save_profile();
         }
 
-        // ---- Shared GTA 6-inspired Load/Save Slot Screen & Fullscreen Confirm (Art on Left, UI on Right) ---------
+        // ---- Save / load slot list (GTA VI "JOGO / SALVAR"): list on the left, the slot's card on the right --------
         void drawGta6SlotScreen(ImDrawList *dl, const Layout &L, bool mouseMoved,
-                                int charIdx, const char *eyebrow, const char *title,
-                                const char *subtitle, bool warnSubtitle,
+                                const char *eyebrow, const char *title,
+                                const char *warning,
                                 int maxSlots, const std::vector<lcs::game::SaveSlotInfo> &slots,
                                 int &slotSel, const char *confirmVerb,
                                 const std::function<void(int)> &onSelectSlot,
                                 const std::function<void()> &onBack)
         {
             using namespace palette;
-            // Fullscreen LCS crimson/charcoal GTA 6-inspired gradient + tall un-squashed character art on the left
-            dl->AddRectFilledMultiColor(ImVec2(0, 0), ImVec2(L.sw, L.sh),
-                                        u32(kBgTopLeft, 1.0f), u32(kBgMid, 1.0f),
-                                        u32(kBgBotRight, 1.0f), u32(kBgTopLeft, 1.0f));
-            drawRealCharacterArt(dl, L, charIdx, 0.91f, 0.96f, L.ox * 0.25f);
+            drawBackdrop(dl, L);
             eyebrow = ui::loc::tx(eyebrow);
             title = ui::loc::tx(title);
-            subtitle = ui::loc::tx(subtitle);
             confirmVerb = ui::loc::tx(confirmVerb);
 
             const float slideOff = L.u(g_tabSlide);
             const float fadeA = std::clamp(g_tabFade, 0.0f, 1.0f);
-            const float rx0 = std::max(L.sw * 0.43f, L.ux(760.0f)) + slideOff;
-            const float rx1 = L.sw - L.u(84.0f) + slideOff;
-            const float topY = L.u(68.0f);
-
-            eyebrow = ui::loc::tx(eyebrow);
-            title = ui::loc::tx(title);
-            subtitle = ui::loc::tx(subtitle);
-            confirmVerb = ui::loc::tx(confirmVerb);
-
-            ImGui::PushFont(fontCondensed(), L.uf(21.0f));
-            dl->AddText(ImVec2(rx0, topY), u32(kDim, 0.90f * fadeA), eyebrow);
-            ImGui::PopFont();
-
-            ImGui::PushFont(fontCondensed(), L.uf(42.0f));
-            dl->AddText(ImVec2(rx0, topY + L.rf(24.0f)), u32(kWhite, fadeA), title);
-            ImGui::PopFont();
-
-            ImGui::PushFont(fontRegular(), L.uf(19.0f));
-            dl->AddText(nullptr, 0.0f, ImVec2(rx0, topY + L.rf(76.0f)),
-                        warnSubtitle ? u32(kCrimsonHi, fadeA) : u32(kDim, fadeA), subtitle, nullptr, rx1 - rx0);
-            ImGui::PopFont();
+            const float x0 = L.ux(32.0f) + slideOff;
+            const float x1 = L.ux(975.0f) + slideOff;
+            drawPageTitle(dl, L, x0, fadeA, eyebrow, title);
 
             const int prevSlotSel = slotSel;
             slotSel = std::clamp(slotSel, 0, maxSlots - 1);
@@ -861,31 +956,30 @@ namespace ui
                 if (onSelectSlot)
                     onSelectSlot(slotSel);
             }
-            else if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) || ImGui::IsKeyPressed(ImGuiKey_Backspace, false))
-            {
-                playMenuSfx(lcs::game::MenuSfx::Back);
-                if (onBack)
-                    onBack();
-            }
 
-            const float listTop = topY + L.rf(122.0f);
-            const float listBot = L.sh - L.rf(120.0f);
-            const float rowH = std::min(L.rf(62.0f), (listBot - listTop) / static_cast<float>(maxSlots));
+            auto slotName = [&](int i) -> std::string {
+                const int st = (i < static_cast<int>(slots.size())) ? slots[i].state : 1;
+                std::string name;
+                if (st == 0 && !slots[i].name.empty()) name = slots[i].name;
+                else if (st == 2) name = ui::loc::tx("Arquivo corrompido");
+                else if (st == 3) name = ui::loc::tx("Compartimento indisponível");
+                else name = ui::loc::tx("Compartimento vazio");
+                if (i == 8 && st == 0) name = std::string("(") + ui::loc::tx("Salvamento automático") + ") " + name;
+                return name;
+            };
 
-            // Smoothly gliding slot highlight bar
+            const float listTop = L.u(175.0f);
+            const float rowH = std::min(L.rf(64.0f), (L.u(860.0f) - listTop) / static_cast<float>(maxSlots));
             glideFloat(g_slotBarY, listTop + slotSel * rowH, 24.0f);
-            dl->AddRectFilled(ImVec2(rx0, g_slotBarY), ImVec2(rx1, g_slotBarY + rowH - L.u(4.0f)),
-                              u32(kSelectBar, fadeA), L.u(3.0f));
-            dl->AddRectFilled(ImVec2(rx0, g_slotBarY), ImVec2(rx0 + L.u(5.0f), g_slotBarY + rowH - L.u(4.0f)),
-                              u32(kCrimson, fadeA), L.u(2.0f));
+            drawSelectionFill(dl, ImVec2(x0, g_slotBarY), ImVec2(x1, g_slotBarY + rowH), fadeA);
+            const float barMid = g_slotBarY + rowH * 0.5f;
 
             for (int i = 0; i < maxSlots; ++i)
             {
-                const ImVec2 p0(rx0, listTop + i * rowH);
-                const ImVec2 p1(rx1, p0.y + rowH - L.u(4.0f));
+                const ImVec2 p0(x0, listTop + i * rowH);
+                const ImVec2 p1(x1, p0.y + rowH);
                 ImGui::SetCursorScreenPos(p0);
-                if (ImGui::InvisibleButton((std::string("##gta6slot_") + std::to_string(i)).c_str(),
-                                           ImVec2(p1.x - p0.x, p1.y - p0.y)))
+                if (ImGui::InvisibleButton((std::string("##slot_") + std::to_string(i)).c_str(), ImVec2(p1.x - p0.x, rowH)))
                 {
                     slotSel = i;
                     if (onSelectSlot)
@@ -896,192 +990,277 @@ namespace ui
                     slotSel = i;
                     playMenuSfx(lcs::game::MenuSfx::Move);
                 }
+                const bool onBar = barMid >= p0.y && barMid < p1.y;
+                if (!onBar)
+                    dl->AddLine(ImVec2(p0.x, p1.y), p1, u32(kHairline, 0.13f * fadeA), 1.0f);
 
-                const bool sel = (i == slotSel);
                 const int st = (i < static_cast<int>(slots.size())) ? slots[i].state : 1;
-                std::string nameTxt;
-                if (st == 0 && !slots[i].name.empty())
-                    nameTxt = slots[i].name;
-                else if (st == 2)
-                    nameTxt = ui::loc::tx("Arquivo corrompido");
-                else if (st == 3)
-                    nameTxt = ui::loc::tx("Compartimento indisponível");
-                else
-                    nameTxt = ui::loc::tx("Compartimento vazio");
-
-                const std::string dateTxt = (st == 0) ? slots[i].date : "";
-
-                if (!sel)
+                const std::string name = slotName(i);
+                const float midY = p0.y + rowH * 0.5f;
+                const ImU32 col = onBar ? u32(kSelectText, fadeA) : (st == 0 ? u32(kWhite, fadeA) : u32(kDim, 0.80f * fadeA));
+                ImGui::PushFont(fontRegular(), L.uf(24.0f));
+                const ImVec2 nSz = ImGui::CalcTextSize(name.c_str());
+                dl->AddText(ImVec2(p0.x + L.u(18.0f), midY - nSz.y * 0.5f), col, name.c_str());
+                if (st == 0 && !slots[i].date.empty())
                 {
-                    dl->AddRectFilled(p0, p1, u32(kTopBarBg, 0.25f * fadeA), L.u(3.0f));
-                    dl->AddLine(ImVec2(p0.x, p1.y), p1, u32(kHairline, 0.16f * fadeA), 1.0f);
+                    const ImVec2 dSz = ImGui::CalcTextSize(slots[i].date.c_str());
+                    dl->AddText(ImVec2(p1.x - L.u(22.0f) - dSz.x, midY - dSz.y * 0.5f), col, slots[i].date.c_str());
                 }
-
-                char slotTag[32];
-                if (i == 8) std::snprintf(slotTag, sizeof(slotTag), "%s", ui::loc::tx("AUTOSAVE"));
-                else std::snprintf(slotTag, sizeof(slotTag), "SLOT %d", i + 1);
-
-                const float midY = p0.y + (p1.y - p0.y) * 0.5f;
-                ImGui::PushFont(sel ? fontSemibold() : fontRegular(), L.uf(17.0f));
-                const ImVec2 stSz = ImGui::CalcTextSize(slotTag);
-                dl->AddText(ImVec2(p0.x + L.u(18.0f), midY - stSz.y * 0.5f),
-                            sel ? u32(kCrimson, fadeA) : u32(kCrimsonHi, fadeA), slotTag);
                 ImGui::PopFont();
-
-                ImGui::PushFont(sel ? fontSemibold() : fontRegular(), L.uf(21.0f));
-                const ImVec2 nSz = ImGui::CalcTextSize(nameTxt.c_str());
-                dl->AddText(ImVec2(p0.x + L.rf(148.0f), midY - nSz.y * 0.5f),
-                            sel ? u32(kSelectText, fadeA) : (st == 0 ? u32(kWhite, fadeA) : u32(kDim, 0.78f * fadeA)),
-                            nameTxt.c_str());
+            }
+            drawCounter(dl, L, x0, L.u(880.0f), slotSel + 1, maxSlots, fadeA);
+            if (warning && warning[0])
+            {
+                ImGui::PushFont(fontRegular(), L.uf(20.0f));
+                dl->AddText(ImVec2(x0 + L.u(130.0f), L.u(882.0f)), u32(kCrimsonHi, fadeA), ui::loc::tx(warning));
                 ImGui::PopFont();
+            }
 
-                if (!dateTxt.empty())
+            // The selected slot's card: its name, the rule, a frame of the game's loading art, the date.
+            const float cx0 = L.ux(1180.0f) + slideOff;
+            const float cx1 = L.ux(1888.0f) + slideOff;
+            const int sst = (slotSel < static_cast<int>(slots.size())) ? slots[slotSel].state : 1;
+            const std::string head = upperUtf8(slotName(slotSel).c_str());
+            ImGui::PushFont(fontCondensed(), L.uf(32.0f));
+            dl->AddText(nullptr, 0.0f, ImVec2(cx0, L.u(178.0f)), u32(kWhite, fadeA), head.c_str(), nullptr, cx1 - cx0);
+            ImGui::PopFont();
+            drawHeaderRule(dl, L, cx0, cx1, L.u(226.0f), fadeA);
+            float ty = L.u(246.0f);
+            if (sst == 0)
+            {
+                // The scene saved with this slot (lcs_save_thumbs.cpp); without one, the game's loading art.
+                const auto &shot = ui::assets::saveThumbTexture(slotSel);
+                const auto &art = shot.valid() ? shot : ui::assets::loadingScreenTexture(slotSel);
+                if (art.valid())
                 {
-                    ImGui::PushFont(fontRegular(), L.uf(18.0f));
-                    const ImVec2 dSz = ImGui::CalcTextSize(dateTxt.c_str());
-                    dl->AddText(ImVec2(p1.x - L.u(18.0f) - dSz.x, midY - dSz.y * 0.5f),
-                                sel ? u32(kSelectText, fadeA) : u32(kDim, fadeA), dateTxt.c_str());
+                    // Shown 16:9; 4:3 art keeps the middle three quarters of its height.
+                    const float iw = cx1 - cx0, ih = iw * 9.0f / 16.0f;
+                    const float ar = static_cast<float>(art.w) / static_cast<float>(std::max(1, art.h));
+                    const float crop = std::clamp((1.0f - ar * 9.0f / 16.0f) * 0.5f, 0.0f, 0.4f);
+                    dl->AddImage(art.id, ImVec2(cx0, ty), ImVec2(cx1, ty + ih), ImVec2(0, crop), ImVec2(1, 1.0f - crop),
+                                 u32(kWhite, fadeA));
+                    ty += ih + L.u(22.0f);
+                }
+                if (!slots[slotSel].date.empty())
+                {
+                    const std::string when = std::string(ui::loc::tx("Salvo em")) + " " + slots[slotSel].date + ".";
+                    ImGui::PushFont(fontRegular(), L.uf(24.0f));
+                    dl->AddText(nullptr, 0.0f, ImVec2(cx0, ty), u32(kDim, fadeA), when.c_str(), nullptr, cx1 - cx0);
                     ImGui::PopFont();
                 }
             }
+            else
+            {
+                ImGui::PushFont(fontRegular(), L.uf(24.0f));
+                dl->AddText(nullptr, 0.0f, ImVec2(cx0, ty), u32(kDim, fadeA),
+                            ui::loc::tx(sst == 1 ? "Nenhum jogo salvo neste compartimento." : "Este compartimento não pode ser lido."),
+                            nullptr, cx1 - cx0);
+                ImGui::PopFont();
+            }
 
-            // Counter ("1 / 9") matching GTA 6 Image 5
-            char countBuf[24];
-            std::snprintf(countBuf, sizeof(countBuf), "%d / %d", slotSel + 1, maxSlots);
-            ImGui::PushFont(fontSemibold(), L.uf(19.0f));
-            dl->AddText(ImVec2(rx0, listTop + maxSlots * rowH + L.u(12.0f)), u32(kDim, 0.90f * fadeA), countBuf);
-            ImGui::PopFont();
-
+            bool back = false;
             float fx = L.sw - L.u(56.0f);
-            const float fy = L.sh - L.u(46.0f);
-            fx = drawFooterPrompt(dl, L, fx, fy, "VOLTAR", "ESC");
-            drawFooterPrompt(dl, L, fx, fy, confirmVerb, "ENTER");
+            const float fy = L.sh - L.u(43.0f);
+            fx = drawFooterPrompt(dl, L, fx, fy, "VOLTAR", "ESC", &back);
+            bool act = false;
+            drawFooterPrompt(dl, L, fx, fy, confirmVerb, "ENTER", &act);
+            if (back)
+            {
+                playMenuSfx(lcs::game::MenuSfx::Back);
+                if (onBack) onBack();
+            }
+            else if (act && onSelectSlot)
+            {
+                onSelectSlot(slotSel);
+            }
         }
 
-        void drawGta6ConfirmScreen(ImDrawList *dl, const Layout &L, bool mouseMoved,
-                                   int charIdx, const char *question, const char *subtitle,
+        // ---- Confirmation (GTA VI "INICIAR NOVO JOGO?"): the question over the backdrop beside a character. The
+        // iPad portraits are cut along their left edge, so they stand against the screen's left edge.
+        void drawGta6ConfirmScreen(ImDrawList *dl, const Layout &L, ui::assets::Character who, const char *question, const char *subtitle,
                                    const char *yesLabel, const char *noLabel,
-                                   int &confirmBtn,
                                    const std::function<void()> &onConfirm,
                                    const std::function<void()> &onCancel)
         {
             using namespace palette;
-            dl->AddRectFilledMultiColor(ImVec2(0, 0), ImVec2(L.sw, L.sh),
-                                        u32(kBgTopLeft, 1.0f), u32(kBgMid, 1.0f),
-                                        u32(kBgBotRight, 1.0f), u32(kBgTopLeft, 1.0f));
-            drawRealCharacterArt(dl, L, charIdx, 0.91f, 0.96f, L.ox * 0.25f);
+            drawBackdrop(dl, L);
+            const float fadeA = std::clamp(g_tabFade, 0.0f, 1.0f);
+            float artInner = 0.0f;
+            const bool artRight = drawCharacterArt(dl, L, who, 0.94f, 0.56f, fadeA, L.u(g_tabSlide) * 0.5f, artInner);
             question = ui::loc::tx(question);
             subtitle = ui::loc::tx(subtitle);
             yesLabel = ui::loc::tx(yesLabel);
             noLabel = ui::loc::tx(noLabel);
 
-            const float fadeA = std::clamp(g_tabFade, 0.0f, 1.0f);
-            const float rx0 = std::max(L.sw * 0.44f, L.ux(780.0f)) + L.u(g_tabSlide);
-            const float rx1 = L.sw - L.u(96.0f) + L.u(g_tabSlide);
-            const float midY = L.sh * 0.44f;
-
-            const int prevBtn = confirmBtn;
-            if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow) || ImGui::IsKeyPressed(ImGuiKey_A) ||
-                ImGui::IsKeyPressed(ImGuiKey_UpArrow) || ImGui::IsKeyPressed(ImGuiKey_W))
-                confirmBtn = 0;
-            if (ImGui::IsKeyPressed(ImGuiKey_RightArrow) || ImGui::IsKeyPressed(ImGuiKey_D) ||
-                ImGui::IsKeyPressed(ImGuiKey_DownArrow) || ImGui::IsKeyPressed(ImGuiKey_S))
-                confirmBtn = 1;
-            if (confirmBtn != prevBtn)
-                playMenuSfx(lcs::game::MenuSfx::Move);
-
             if (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false))
             {
-                playMenuSfx(confirmBtn == 0 ? lcs::game::MenuSfx::Confirm : lcs::game::MenuSfx::Back);
-                if (confirmBtn == 0 && onConfirm) onConfirm();
-                else if (confirmBtn == 1 && onCancel) onCancel();
-                return;
-            }
-            if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) || ImGui::IsKeyPressed(ImGuiKey_Backspace, false))
-            {
-                playMenuSfx(lcs::game::MenuSfx::Back);
-                if (onCancel) onCancel();
-                return;
-            }
-
-            ImGui::PushFont(fontCondensed(), L.uf(48.0f));
-            dl->AddText(ImVec2(rx0, midY - L.rf(78.0f)), u32(kWhite, fadeA), question);
-            ImGui::PopFont();
-
-            dl->AddLine(ImVec2(rx0, midY - L.u(12.0f)), ImVec2(rx1, midY - L.u(12.0f)),
-                        u32(kHairline, 0.35f * fadeA), L.u(1.5f));
-
-            ImGui::PushFont(fontRegular(), L.uf(22.0f));
-            dl->AddText(nullptr, 0.0f, ImVec2(rx0, midY + L.u(10.0f)), u32(kDim, 0.94f * fadeA),
-                        subtitle, nullptr, rx1 - rx0);
-            ImGui::PopFont();
-
-            const float btnY = midY + L.rf(108.0f);
-            const float btnH = L.rf(52.0f);
-            const ImVec2 yesP0(rx0, btnY);
-            const ImVec2 yesP1(rx0 + L.rf(230.0f), btnY + btnH);
-            const ImVec2 noP0(yesP1.x + L.u(20.0f), btnY);
-            const ImVec2 noP1(noP0.x + L.rf(200.0f), btnY + btnH);
-
-            ImGui::SetCursorScreenPos(yesP0);
-            if (ImGui::InvisibleButton("##gta6_conf_yes", ImVec2(yesP1.x - yesP0.x, btnH)))
-            {
-                confirmBtn = 0;
                 playMenuSfx(lcs::game::MenuSfx::Confirm);
                 if (onConfirm) onConfirm();
                 return;
             }
-            if (ImGui::IsItemHovered() && mouseMoved && confirmBtn != 0)
-            {
-                confirmBtn = 0;
-                playMenuSfx(lcs::game::MenuSfx::Move);
-            }
 
-            ImGui::SetCursorScreenPos(noP0);
-            if (ImGui::InvisibleButton("##gta6_conf_no", ImVec2(noP1.x - noP0.x, btnH)))
+            // The question beside the figure, never over it.
+            const float x0 = (artRight ? L.ux(180.0f) : std::clamp(artInner + L.u(56.0f), L.ux(760.0f), L.ux(1180.0f))) + L.u(g_tabSlide);
+            const float x1 = artRight ? std::min(artInner - L.u(56.0f), L.ux(1100.0f)) : L.ux(1840.0f);
+            const float midY = L.sh * 0.5f;
+            const std::string q = upperUtf8(question);
+            ImGui::PushFont(fontCondensed(), L.uf(64.0f));
+            const ImVec2 qs = ImGui::CalcTextSize(q.c_str());
+            dl->AddText(ImVec2(x0, midY - qs.y - L.u(4.0f)), u32(kWhite, fadeA), q.c_str());
+            ImGui::PopFont();
+            drawHeaderRule(dl, L, x0, std::max(x1, x0 + qs.x + L.u(60.0f)), midY + L.u(6.0f), fadeA);
+            ImGui::PushFont(fontRegular(), L.uf(24.0f));
+            dl->AddText(nullptr, 0.0f, ImVec2(x0, midY + L.u(30.0f)), u32(kDim, fadeA), subtitle, nullptr, x1 - x0);
+            ImGui::PopFont();
+
+            bool no = false, yes = false;
+            float fx = L.sw - L.u(56.0f);
+            const float fy = L.sh - L.u(43.0f);
+            fx = drawFooterPrompt(dl, L, fx, fy, noLabel, "ESC", &no);
+            drawFooterPrompt(dl, L, fx, fy, yesLabel, "ENTER", &yes);
+            if (yes)
             {
-                confirmBtn = 1;
+                playMenuSfx(lcs::game::MenuSfx::Confirm);
+                if (onConfirm) onConfirm();
+            }
+            else if (no)
+            {
                 playMenuSfx(lcs::game::MenuSfx::Back);
                 if (onCancel) onCancel();
-                return;
             }
-            if (ImGui::IsItemHovered() && mouseMoved && confirmBtn != 1)
-            {
-                confirmBtn = 1;
-                playMenuSfx(lcs::game::MenuSfx::Move);
-            }
-
-            const bool selYes = (confirmBtn == 0);
-            dl->AddRectFilled(yesP0, yesP1, selYes ? u32(kSelectBar, fadeA) : u32(kTopBarBg, 0.72f * fadeA), L.u(3.0f));
-            if (selYes)
-                dl->AddRectFilled(yesP0, ImVec2(yesP0.x + L.u(5.0f), yesP1.y), u32(kCrimson, fadeA));
-            else
-                dl->AddRect(yesP0, yesP1, u32(kHairline, 0.28f * fadeA), L.u(3.0f));
-            ImGui::PushFont(fontSemibold(), L.uf(20.5f));
-            const ImVec2 ySz = ImGui::CalcTextSize(yesLabel);
-            dl->AddText(ImVec2(yesP0.x + (yesP1.x - yesP0.x - ySz.x) * 0.5f, yesP0.y + (btnH - ySz.y) * 0.5f),
-                        selYes ? u32(kSelectText, fadeA) : u32(kWhite, fadeA), yesLabel);
-            ImGui::PopFont();
-
-            const bool selNo = (confirmBtn == 1);
-            dl->AddRectFilled(noP0, noP1, selNo ? u32(kSelectBar, fadeA) : u32(kTopBarBg, 0.72f * fadeA), L.u(3.0f));
-            if (selNo)
-                dl->AddRectFilled(noP0, ImVec2(noP0.x + L.u(5.0f), noP1.y), u32(kCrimson, fadeA));
-            else
-                dl->AddRect(noP0, noP1, u32(kHairline, 0.28f * fadeA), L.u(3.0f));
-            ImGui::PushFont(fontSemibold(), L.uf(20.5f));
-            const ImVec2 nSz = ImGui::CalcTextSize(noLabel);
-            dl->AddText(ImVec2(noP0.x + (noP1.x - noP0.x - nSz.x) * 0.5f, noP0.y + (btnH - nSz.y) * 0.5f),
-                        selNo ? u32(kSelectText, fadeA) : u32(kWhite, fadeA), noLabel);
-            ImGui::PopFont();
-
-            float fx = L.sw - L.u(56.0f);
-            const float fy = L.sh - L.u(46.0f);
-            fx = drawFooterPrompt(dl, L, fx, fy, "NÃO", "ESC");
-            drawFooterPrompt(dl, L, fx, fy, "SIM", "ENTER");
         }
 
-        // ---- Screen 1: JOGO (Hub Principal + Save / Load / New Game nativos) -----------------------------------------
+        // ---- The left panel over the blurred game (GTA VI's pause hub and its "JOGO" panel) ------------------
+        struct PanelItem
+        {
+            int icon; // -1 none, -2 the map glyph, else ui::assets::MenuIcon
+            const char *label;
+            std::function<void()> action;
+        };
+
+        float hubPanelWidth(const Layout &L) { return std::clamp(L.sw * 0.283f, L.u(440.0f), L.u(600.0f)); }
+
+        // Draws the panel (backdrop tint, panel, header) and its items; returns after an item's action ran.
+        void drawSidePanel(ImDrawList *dl, const Layout &L, bool mouseMoved, bool logoHeader, const char *title,
+                           std::vector<PanelItem> &items, int &sel, float &barY, bool dividers, const char *footerLeft)
+        {
+            using namespace palette;
+            const float fadeA = std::clamp(g_tabFade, 0.0f, 1.0f);
+            const float panelW = hubPanelWidth(L);
+            // The game shows through, blurred (the D3D12 menu blur pass), a touch darker.
+            dl->AddRectFilled(ImVec2(0, 0), ImVec2(L.sw, L.sh), u32(kBgDeep, 0.22f));
+            dl->AddRectFilled(ImVec2(0, 0), ImVec2(panelW, L.sh), u32(kHubPanel, 0.90f));
+
+            const float x0 = L.u(32.0f);
+            const float x1 = panelW - L.u(34.0f);
+            if (logoHeader)
+            {
+                const auto &logo = ui::assets::logoTexture();
+                if (logo.valid())
+                {
+                    const float h = L.u(150.0f);
+                    const float w = h * static_cast<float>(logo.w) / static_cast<float>(std::max(1, logo.h));
+                    dl->AddImage(logo.id, ImVec2(x0 - L.u(6.0f), L.u(26.0f)), ImVec2(x0 - L.u(6.0f) + w, L.u(26.0f) + h),
+                                 ImVec2(0, 0), ImVec2(1, 1), u32(kWhite, fadeA));
+                }
+            }
+            else if (title)
+            {
+                ImGui::PushFont(fontCondensed(), L.uf(42.0f));
+                dl->AddText(ImVec2(x0, L.u(38.0f)), u32(kWhite, fadeA), title);
+                ImGui::PopFont();
+            }
+
+            const int n = static_cast<int>(items.size());
+            const int prev = sel;
+            sel = std::clamp(sel, 0, n - 1);
+            if (ImGui::IsKeyPressed(ImGuiKey_UpArrow) || ImGui::IsKeyPressed(ImGuiKey_W))
+                sel = (sel - 1 + n) % n;
+            if (ImGui::IsKeyPressed(ImGuiKey_DownArrow) || ImGui::IsKeyPressed(ImGuiKey_S))
+                sel = (sel + 1) % n;
+            if (sel != prev)
+                playMenuSfx(lcs::game::MenuSfx::Move);
+            if (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false))
+            {
+                items[sel].action();
+                return;
+            }
+
+            const float startY = L.u(216.0f);
+            const float pitch = dividers ? L.rf(64.0f) : L.rf(72.0f);
+            const float barH = dividers ? pitch : L.rf(64.0f);
+            glideFloat(barY, startY + sel * pitch, 26.0f);
+            drawSelectionFill(dl, ImVec2(x0, barY), ImVec2(x1, barY + barH), fadeA);
+            const float barMid = barY + barH * 0.5f;
+            for (int i = 0; i < n; ++i)
+            {
+                const ImVec2 p0(x0, startY + i * pitch);
+                const ImVec2 p1(x1, p0.y + barH);
+                ImGui::SetCursorScreenPos(p0);
+                if (ImGui::InvisibleButton((std::string("##panel_") + std::to_string(i)).c_str(), ImVec2(p1.x - p0.x, barH)))
+                {
+                    sel = i;
+                    items[i].action();
+                    return;
+                }
+                if (ImGui::IsItemHovered() && mouseMoved && sel != i)
+                {
+                    sel = i;
+                    playMenuSfx(lcs::game::MenuSfx::Move);
+                }
+                const bool onBar = barMid >= p0.y && barMid < p1.y;
+                if (dividers && !onBar)
+                    dl->AddLine(ImVec2(p0.x, p1.y), p1, u32(kHairline, 0.12f * fadeA), 1.0f);
+                const ImU32 col = onBar ? u32(kSelectText, fadeA) : u32(kWhite, fadeA);
+                float tx = p0.x + L.u(18.0f);
+                if (items[i].icon != -1)
+                {
+                    const ImVec2 ic(p0.x + L.u(32.0f), p0.y + barH * 0.5f);
+                    const float sz = L.u(30.0f);
+                    if (items[i].icon == -2)
+                    {
+                        drawMapGlyph(dl, ic, sz, col);
+                    }
+                    else
+                    {
+                        const auto &tex = ui::assets::menuIconTexture(static_cast<ui::assets::MenuIcon>(items[i].icon));
+                        if (tex.valid())
+                            dl->AddImage(tex.id, ImVec2(ic.x - sz * 0.5f, ic.y - sz * 0.5f), ImVec2(ic.x + sz * 0.5f, ic.y + sz * 0.5f),
+                                         ImVec2(0, 0), ImVec2(1, 1), col);
+                    }
+                    tx = p0.x + L.u(60.0f);
+                }
+                ImGui::PushFont(fontRegular(), L.uf(25.0f));
+                const ImVec2 ts = ImGui::CalcTextSize(items[i].label);
+                dl->AddText(ImVec2(tx, p0.y + (barH - ts.y) * 0.5f), col, items[i].label);
+                ImGui::PopFont();
+            }
+
+            if (footerLeft)
+            {
+                const float fy = L.sh - L.u(88.0f);
+                dl->AddLine(ImVec2(x0, fy), ImVec2(x1, fy), u32(kHairline, 0.14f * fadeA), 1.0f);
+                ImGui::PushFont(fontRegular(), L.uf(22.0f));
+                dl->AddText(ImVec2(x0, fy + L.u(22.0f)), u32(kDim, 0.80f * fadeA), footerLeft);
+                ImGui::PopFont();
+            }
+        }
+
+        // ---- JOGO: the pause hub, its "JOGO" panel (save / load / new game) and their screens -----------------------
+        // g_jogoSubView: 0 hub, 4 JOGO panel, 1 save, 2 load, 3 new game confirmation, 5 quit confirmation.
+        int g_jogoPanelSel = 0;
+        float g_jogoPanelBarY = -1.0f;
+
+        void openJogoSub(int sub)
+        {
+            playMenuSfx(lcs::game::MenuSfx::Confirm);
+            g_jogoSubView = sub;
+            g_jogoSlotSel = 0;
+            g_jogoConfirmSlot = -1;
+            g_jogoConfirmBtn = 0;
+            triggerViewTransition(1.0f);
+        }
+
         void drawTabJogo(ImDrawList *dl, const Layout &L, bool mouseMoved)
         {
             using namespace palette;
@@ -1102,13 +1281,16 @@ namespace ui
                                       ui::loc::tx(isSave ? "SOBRESCREVER SLOT" : "CARREGAR SLOT"),
                                       g_jogoConfirmSlot + 1);
                     drawGta6ConfirmScreen(
-                        dl, L, mouseMoved, isSave ? 2 : 0, qTitle,
+                        dl, L, isSave ? ui::assets::Character::Maria : ui::assets::Character::Toshiko, qTitle,
                         isSave ? "Qualquer progresso existente neste slot será substituído pelo estado atual."
                                : "Todo o progresso atual não salvo em Liberty City será perdido.",
-                        isSave ? "SALVAR" : "CARREGAR", "CANCELAR", g_jogoConfirmBtn,
+                        isSave ? "SALVAR" : "CARREGAR", "CANCELAR",
                         [&]() {
                             if (isSave)
+                            {
                                 trainer.request_save_slot(g_jogoConfirmSlot, g_saveZone);
+                                lcs::game::save_thumbs::commit(g_jogoConfirmSlot);
+                            }
                             else
                             {
                                 trainer.request_load_slot(g_jogoConfirmSlot);
@@ -1123,14 +1305,10 @@ namespace ui
                     const int maxSlots = isSave ? 8 : 9;
                     // The save pickup's script keeps the on-mission flag raised while its menu is open.
                     const bool missionBlocks = snap.in_mission && !g_saveZone;
-                    const char *subMsg = isSave
-                        ? (missionBlocks ? "AVISO: Não é possível salvar durante uma missão ativa."
-                                         : "Selecione um slot para salvar seu progresso atual em Liberty City.")
-                        : "Selecione um slot válido em Liberty City (Slots 1–8 ou AutoSave).";
                     drawGta6SlotScreen(
-                        dl, L, mouseMoved, isSave ? 2 : 0, "JOGO /",
-                        isSave ? "SALVAR" : "CARREGAR", subMsg, (isSave && missionBlocks),
-                        maxSlots, slots, g_jogoSlotSel, isSave ? "SALVAR" : "CARREGAR",
+                        dl, L, mouseMoved, "JOGO /", isSave ? "SALVAR" : "CARREGAR",
+                        (isSave && missionBlocks) ? "Não é possível salvar durante uma missão ativa." : nullptr,
+                        maxSlots, slots, g_jogoSlotSel, isSave ? "SOBRESCREVER" : "CARREGAR",
                         [&](int idx) {
                             const int st = (idx < static_cast<int>(slots.size())) ? slots[idx].state : 1;
                             if (isSave)
@@ -1157,163 +1335,78 @@ namespace ui
                         },
                         [&]() {
                             if (g_saveZone) closeGlobalMenu();
-                            else g_jogoSubView = 0;
+                            else { g_jogoSubView = 4; triggerViewTransition(-1.0f); }
                         });
                 }
                 return;
             }
 
-            if (g_jogoSubView == 3)
+            if (g_jogoSubView == 3 || g_jogoSubView == 5)
             {
+                const bool quit = (g_jogoSubView == 5);
                 drawGta6ConfirmScreen(
-                    dl, L, mouseMoved, 1,
-                    ui::loc::get(ui::loc::Text::ConfirmNewGameTitle),
-                    ui::loc::get(ui::loc::Text::ConfirmNewGameBody),
-                    ui::loc::get(ui::loc::Text::ConfirmYes),
-                    ui::loc::get(ui::loc::Text::ConfirmNo),
-                    g_jogoConfirmBtn,
+                    dl, L, quit ? ui::assets::Character::Vincenzo : ui::assets::Character::Toni,
+                    quit ? "SAIR DO JOGO?" : ui::loc::get(ui::loc::Text::ConfirmNewGameTitle),
+                    quit ? "Todo progresso não salvo será perdido." : ui::loc::get(ui::loc::Text::ConfirmNewGameBody),
+                    ui::loc::get(ui::loc::Text::ConfirmYes), ui::loc::get(ui::loc::Text::ConfirmNo),
                     [&]() {
-                        trainer.request_new_game();
                         g_jogoSubView = 0;
                         closeGlobalMenu();
+                        if (quit) trainer.request_quit();
+                        else trainer.request_new_game();
                     },
-                    [&]() { g_jogoSubView = 0; });
+                    [&]() { g_jogoSubView = quit ? 0 : 4; triggerViewTransition(-1.0f); });
                 return;
             }
 
-            // Subtle dark vignette over the paused live game frame (frosted dark right side)
-            dl->AddRectFilledMultiColor(ImVec2(0, 0), ImVec2(L.sw, L.sh),
-                                        u32(kBgTopLeft, 0.35f), u32(kBgBotRight, 0.45f),
-                                        u32(kBgTopLeft, 0.65f), u32(kBgTopLeft, 0.55f));
-
-            // Left glassmorphism panel (~29% of screen width, matching GTA 6 Image 8)
-            const float panelW = std::clamp(L.sw * 0.29f, L.u(420.0f), L.u(580.0f));
-            const float fadeA = std::clamp(g_tabFade, 0.0f, 1.0f);
-            dl->AddRectFilled(ImVec2(0, 0), ImVec2(panelW, L.sh), u32(kPanelGlass, 0.88f * fadeA));
-            dl->AddLine(ImVec2(panelW, 0), ImVec2(panelW, L.sh), u32(kHairline, 0.14f * fadeA), 1.0f);
-
-            // Title top-left
-            ImGui::PushFont(fontCondensed(), L.uf(40.0f));
-            dl->AddText(ImVec2(L.u(56.0f), L.u(54.0f)), u32(kWhite, fadeA), ui::loc::get(ui::loc::Text::TabGame));
-            ImGui::PopFont();
-
-            const int uiLang = lcs::settings::get().game_language;
-            const char *saveLbl = (uiLang == 0) ? "Save Game" : (uiLang == 4) ? "Guardar Partida" : (uiLang == 1) ? "Sauvegarder" : (uiLang == 2) ? "Spiel speichern" : (uiLang == 3) ? "Salva partita" : (uiLang == 5) ? "Сохранить игру" : (uiLang == 6) ? "セーブ" : "Salvar Jogo";
-            const char *mapLbl  = (uiLang == 0) ? "Map" : (uiLang == 1) ? "Carte" : (uiLang == 2) ? "Karte" : (uiLang == 3) ? "Mappa" : (uiLang == 5) ? "Карта" : (uiLang == 6) ? "マップ" : "Mapa";
-            const char *briefLbl= (uiLang == 0) ? "Brief" : (uiLang == 1) ? "Briefing" : (uiLang == 2) ? "Bericht" : (uiLang == 3) ? "Diario" : (uiLang == 4) ? "Resumen" : (uiLang == 5) ? "Сводка" : (uiLang == 6) ? "概要" : "Resumo";
-            const char *statLbl = (uiLang == 0 || uiLang == 1) ? "Stats" : (uiLang == 2) ? "Statistik" : (uiLang == 3) ? "Statistiche" : (uiLang == 4) ? "Estadísticas" : (uiLang == 5) ? "Прогресс" : (uiLang == 6) ? "統計" : "Progresso";
-
-            struct HubItem { const char *label; std::function<void()> action; };
-            std::vector<HubItem> items = {
-                {ui::loc::get(ui::loc::Text::ResumeGame), [] {
-                    playMenuSfx(lcs::game::MenuSfx::Back);
-                    closeGlobalMenu();
-                }},
-                {saveLbl, [&] {
-                    playMenuSfx(lcs::game::MenuSfx::Confirm);
-                    trainer.request_refresh_save_slots();
-                    g_jogoSubView = 1;
-                    g_jogoSlotSel = 0;
-                    g_jogoConfirmSlot = -1;
-                    g_jogoConfirmBtn = 0;
-                    triggerViewTransition(1.0f);
-                }},
-                {ui::loc::get(ui::loc::Text::LoadGame), [&] {
-                    playMenuSfx(lcs::game::MenuSfx::Confirm);
-                    trainer.request_refresh_save_slots();
-                    g_jogoSubView = 2;
-                    g_jogoSlotSel = 0;
-                    g_jogoConfirmSlot = -1;
-                    g_jogoConfirmBtn = 0;
-                    triggerViewTransition(1.0f);
-                }},
-                {ui::loc::get(ui::loc::Text::StartNewGame), [] {
-                    playMenuSfx(lcs::game::MenuSfx::Confirm);
-                    g_jogoSubView = 3;
-                    g_jogoConfirmSlot = -1;
-                    g_jogoConfirmBtn = 0;
-                    triggerViewTransition(1.0f);
-                }},
-                {mapLbl, [] { playMenuSfx(lcs::game::MenuSfx::Confirm); g_tab = GlobalTab::Mapa; triggerViewTransition(1.0f); }},
-                {briefLbl, [] { playMenuSfx(lcs::game::MenuSfx::Confirm); g_tab = GlobalTab::Registro; triggerViewTransition(1.0f); }},
-                {statLbl, [] { playMenuSfx(lcs::game::MenuSfx::Confirm); g_tab = GlobalTab::Progresso; triggerViewTransition(1.0f); }},
-                {ui::loc::get(ui::loc::Text::Options), [] { playMenuSfx(lcs::game::MenuSfx::Confirm); g_tab = GlobalTab::Configuracoes; g_cfgRow = 0; triggerViewTransition(1.0f); }},
-                {ui::loc::tx("Mods"), [] { playMenuSfx(lcs::game::MenuSfx::Confirm); g_tab = GlobalTab::Mods; g_modsRow = 0; triggerViewTransition(1.0f); }},
-                {ui::loc::tx("Trainer"), [] { playMenuSfx(lcs::game::MenuSfx::Confirm); g_tab = GlobalTab::Trainer; g_trainerRow = 0; triggerViewTransition(1.0f); }},
-                {ui::loc::get(ui::loc::Text::QuitGame), [&] {
-                    playMenuSfx(lcs::game::MenuSfx::Back);
-                    closeGlobalMenu();
-                    trainer.request_quit();
-                }},
-            };
-            const int n = static_cast<int>(items.size());
-            const int prevHubSel = g_hubSel;
-
-            if (ImGui::IsKeyPressed(ImGuiKey_UpArrow) || ImGui::IsKeyPressed(ImGuiKey_W))
-                g_hubSel = (g_hubSel - 1 + n) % n;
-            if (ImGui::IsKeyPressed(ImGuiKey_DownArrow) || ImGui::IsKeyPressed(ImGuiKey_S))
-                g_hubSel = (g_hubSel + 1) % n;
-            if (g_hubSel != prevHubSel)
-                playMenuSfx(lcs::game::MenuSfx::Move);
-            if (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false))
+            bool back = false;
+            if (g_jogoSubView == 4)
             {
-                items[std::clamp(g_hubSel, 0, n - 1)].action();
-                return;
+                std::vector<PanelItem> items = {
+                    {-1, ui::loc::tx("Salvar jogo"), [&] { trainer.request_refresh_save_slots(); openJogoSub(1); }},
+                    {-1, ui::loc::tx("Carregar um jogo"), [&] { trainer.request_refresh_save_slots(); openJogoSub(2); }},
+                    {-1, ui::loc::tx("Iniciar um novo jogo"), [] { openJogoSub(3); }},
+                };
+                drawSidePanel(dl, L, mouseMoved, false, ui::loc::get(ui::loc::Text::TabGame), items, g_jogoPanelSel,
+                              g_jogoPanelBarY, true, "Build 1.0.0");
+            }
+            else
+            {
+                auto toTab = [](GlobalTab t) {
+                    playMenuSfx(lcs::game::MenuSfx::Confirm);
+                    g_tab = t;
+                    g_cfgRow = 0;
+                    g_modsRow = 0;
+                    g_trainerRow = 0;
+                    triggerViewTransition(1.0f);
+                };
+                using MI = ui::assets::MenuIcon;
+                std::vector<PanelItem> items = {
+                    {-2, ui::loc::tx("Mapa"), [&] { toTab(GlobalTab::Mapa); }},
+                    {static_cast<int>(MI::Save), ui::loc::tx("Jogo"), [] {
+                         playMenuSfx(lcs::game::MenuSfx::Confirm);
+                         g_jogoSubView = 4;
+                         g_jogoPanelBarY = -1.0f;
+                         triggerViewTransition(1.0f);
+                     }},
+                    {static_cast<int>(MI::Settings), ui::loc::tx("Configurações"), [&] { toTab(GlobalTab::Configuracoes); }},
+                    {static_cast<int>(MI::Display), ui::loc::tx("Mods"), [&] { toTab(GlobalTab::Mods); }},
+                    {static_cast<int>(MI::Cheats), ui::loc::tx("Trainer"), [&] { toTab(GlobalTab::Trainer); }},
+                    {static_cast<int>(MI::Quit), ui::loc::tx("Sair do jogo"), [] { openJogoSub(5); }},
+                };
+                drawSidePanel(dl, L, mouseMoved, true, nullptr, items, g_hubSel, g_hubBarY, false, nullptr);
             }
 
-            const float startY = L.u(156.0f);
-            const float footY = L.sh - L.u(78.0f);
-            const float rowH = std::min(L.rf(50.0f), (footY - startY - L.u(12.0f)) / static_cast<float>(n));
-            const float x0 = L.u(48.0f);
-            const float x1 = panelW - L.u(36.0f);
-
-            // Gliding GTA 6 selection bar & Crimson pulse
-            glideFloat(g_hubBarY, startY + g_hubSel * rowH, 24.0f);
-            const float pulse = 0.88f + 0.12f * std::sin(g_menuGlowTime * 4.2f);
-            dl->AddRectFilled(ImVec2(x0, g_hubBarY), ImVec2(x1, g_hubBarY + rowH), u32(kSelectBar, fadeA));
-            dl->AddRectFilled(ImVec2(x0, g_hubBarY), ImVec2(x0 + L.u(5.0f), g_hubBarY + rowH), u32(kCrimson, fadeA * pulse));
-
-            for (int i = 0; i < n; ++i)
-            {
-                const ImVec2 p0(x0, startY + i * rowH);
-                const ImVec2 p1(x1, p0.y + rowH);
-                ImGui::SetCursorScreenPos(p0);
-                if (ImGui::InvisibleButton((std::string("##hub_") + std::to_string(i)).c_str(), ImVec2(p1.x - p0.x, p1.y - p0.y)))
-                {
-                    g_hubSel = i;
-                    items[i].action();
-                    return;
-                }
-                if (ImGui::IsItemHovered() && mouseMoved && g_hubSel != i)
-                {
-                    g_hubSel = i;
-                    playMenuSfx(lcs::game::MenuSfx::Move);
-                }
-
-                const bool sel = (i == g_hubSel);
-                if (!sel)
-                {
-                    dl->AddLine(ImVec2(p0.x, p1.y), p1, u32(kHairline, 0.14f * fadeA), 1.0f);
-                }
-
-                ImGui::PushFont(sel ? fontSemibold() : fontRegular(), L.uf(21.0f));
-                const ImVec2 ts = ImGui::CalcTextSize(items[i].label);
-                dl->AddText(ImVec2(p0.x + L.u(20.0f), p0.y + (rowH - ts.y) * 0.5f),
-                            sel ? u32(kSelectText, fadeA) : u32(kWhite, fadeA), items[i].label);
-                ImGui::PopFont();
-            }
-
-            // Left footer: Build version
-            dl->AddLine(ImVec2(x0, footY), ImVec2(x1, footY), u32(kHairline, 0.16f * fadeA), 1.0f);
-            ImGui::PushFont(fontSemibold(), L.uf(19.0f));
-            dl->AddText(ImVec2(x0, footY + L.u(18.0f)), u32(kDim), "Build 1.0.0  •  LCS.rec");
-            ImGui::PopFont();
-
-            // Right footer prompts
             float rx = L.sw - L.u(56.0f);
-            const float cy = L.sh - L.u(46.0f);
-            rx = drawFooterPrompt(dl, L, rx, cy, ui::loc::get(ui::loc::Text::HintBack), "ESC");
+            const float cy = L.sh - L.u(43.0f);
+            rx = drawFooterPrompt(dl, L, rx, cy, ui::loc::get(ui::loc::Text::HintBack), "ESC", &back);
             drawFooterPrompt(dl, L, rx, cy, ui::loc::get(ui::loc::Text::HintSelect), "ENTER");
+            if (back)
+            {
+                playMenuSfx(lcs::game::MenuSfx::Back);
+                if (g_jogoSubView == 4) { g_jogoSubView = 0; triggerViewTransition(-1.0f); }
+                else closeGlobalMenu();
+            }
         }
 
         // ---- Screen 2: MAPA (Liberty City Fullscreen Interactive Map — Free Panning + Controller + Clamped Zoom Out)
@@ -1321,7 +1414,7 @@ namespace ui
         {
             using namespace palette;
             const auto snap = lcs::game::LCSTrainer::instance().read_snapshot();
-            const float topY = L.u(62.0f);
+            const float topY = L.rf(92.0f);
             const float availH = std::max(120.0f, L.sh - topY);
             // Measured opaque land pixels in 2000x2000 liberty_city_hd_map.png:
             // world X=[-1627.0..1705.8], Y=[-2187.6..1117.3], vertical land span = 2698.5.
@@ -1347,7 +1440,9 @@ namespace ui
             }
 
             // Deep atmospheric Liberty City ocean background (dark slate-navy with subtle vignette; always opaque)
-            dl->AddRectFilledMultiColor(ImVec2(0, topY), ImVec2(L.sw, L.sh),
+            // (from the top edge: the map runs on under the translucent tab bar, as in GTA VI, and the game
+            // frame never shows through)
+            dl->AddRectFilledMultiColor(ImVec2(0, 0), ImVec2(L.sw, L.sh),
                                         u32(0x0D151Eu), u32(0x101B26u),
                                         u32(0x140E12u), u32(0x0B121Au));
 
@@ -1423,7 +1518,7 @@ namespace ui
                 const bool isHd2000 = (mapTex.w == 2000 && mapTex.h == 2000);
                 const ImVec2 m0 = isHd2000 ? worldToScreen(-1627.0f, 1117.3f) : worldToScreen(-2000.0f, 2000.0f);
                 const ImVec2 m1 = isHd2000 ? worldToScreen(1705.8f, -2187.6f) : worldToScreen(2000.0f, -2000.0f);
-                dl->PushClipRect(ImVec2(0, topY), ImVec2(L.sw, L.sh), true);
+                dl->PushClipRect(ImVec2(0, 0), ImVec2(L.sw, L.sh), true);
                 dl->AddImage(mapTex.id, m0, m1, ImVec2(0, 0), ImVec2(1, 1), IM_COL32(255, 255, 255, 255));
                 dl->PopClipRect();
             }
@@ -1623,13 +1718,16 @@ namespace ui
             // Top-right player cash & hovered district/blip card
             char cashBuf[48];
             std::snprintf(cashBuf, sizeof(cashBuf), "$%d", snap.money);
-            ImGui::PushFont(fontCondensed(), L.uf(28.0f));
+            // Cash top-right in the HUD's Pricedown, as GTA VI shows the wallet on its map
+            ImGui::PushFont(fontPricedown() ? fontPricedown() : fontCondensed(), L.uf(44.0f));
             const ImVec2 cs = ImGui::CalcTextSize(cashBuf);
-            dl->AddText(ImVec2(L.sw - cs.x - L.u(48.0f), topY + L.u(24.0f)), u32(kWhite), cashBuf);
+            const ImVec2 cashPos(L.sw - cs.x - L.u(48.0f), topY + L.u(14.0f));
+            dl->AddText(ImVec2(cashPos.x + L.u(2.0f), cashPos.y + L.u(2.0f)), u32(0x000000u, 0.75f), cashBuf);
+            dl->AddText(cashPos, u32(kWhite), cashBuf);
             ImGui::PopFont();
 
             const float cardW = L.rf(362.0f);
-            const ImVec2 card0(L.sw - L.u(48.0f) - cardW, topY + L.u(68.0f));
+            const ImVec2 card0(L.sw - L.u(48.0f) - cardW, topY + L.u(84.0f));
             const ImVec2 card1(L.sw - L.u(48.0f), card0.y + L.rf(96.0f));
             dl->AddRectFilled(card0, card1, u32(kTopBarBg, 0.88f), L.u(3.0f));
             dl->AddRectFilled(card0, ImVec2(card1.x, card0.y + L.u(3.0f)), u32(kCrimson));
@@ -1653,7 +1751,7 @@ namespace ui
             float cyCmd = L.sh - L.u(42.0f);
             for (int i = 4; i >= 0; --i)
             {
-                drawFooterPrompt(dl, L, L.sw - L.u(48.0f), cyCmd, kCmds[i][0], kCmds[i][1]);
+                drawFooterPrompt(dl, L, L.sw - L.u(48.0f), cyCmd, kCmds[i][0], kCmds[i][1], i == 4 ? &g_backRequested : nullptr);
                 cyCmd -= L.rf(36.0f);
             }
         }
@@ -1759,16 +1857,13 @@ namespace ui
 
             if (!trainer.is_in_gameplay())
             {
-                drawBackdrop(dl, L, -1);
-                drawFooterPrompt(dl, L, L.sw - L.u(56.0f), L.sh - L.u(46.0f), ui::loc::get(ui::loc::Text::HintBack), "ESC");
+                drawBackdrop(dl, L);
+                drawFooterPrompt(dl, L, L.sw - L.u(56.0f), L.sh - L.u(43.0f), ui::loc::get(ui::loc::Text::HintBack), "ESC", &g_backRequested);
                 return;
             }
 
-            drawBackdrop(dl, L, 1);
+            drawBackdrop(dl, L);
 
-            const float topY = L.u(62.0f);
-            const float divX = L.ux(600.0f) + slideOff;
-            dl->AddLine(ImVec2(divX, topY + L.u(42.0f)), ImVec2(divX, L.sh - L.u(90.0f)), u32(kHairline, 0.16f * fadeA), 1.0f);
 
             const char *kFilters[] = {
                 ui::loc::get(ui::loc::Text::BriefFilterAll),
@@ -1782,15 +1877,14 @@ namespace ui
             if (ImGui::IsKeyPressed(ImGuiKey_DownArrow) || ImGui::IsKeyPressed(ImGuiKey_S))
                 g_briefFilter = (g_briefFilter + 1) % 4;
 
-            const float fx0 = L.ux(72.0f) + slideOff;
-            const float fx1 = L.ux(540.0f) + slideOff;
-            const float fy0 = topY + L.u(96.0f);
-            const float rowH = L.rf(56.0f);
+            const float fx0 = L.ux(32.0f) + slideOff;
+            const float fx1 = L.ux(507.0f) + slideOff;
+            const float fy0 = L.u(178.0f);
+            const float rowH = L.rf(68.0f);
 
             // Gliding selection bar
             glideFloat(g_briefBarY, fy0 + g_briefFilter * rowH, 28.0f);
-            dl->AddRectFilled(ImVec2(fx0, g_briefBarY), ImVec2(fx1, g_briefBarY + rowH), u32(kSelectBar, fadeA));
-            dl->AddRectFilled(ImVec2(fx0, g_briefBarY), ImVec2(fx0 + L.u(5.0f), g_briefBarY + rowH), u32(kCrimson, fadeA));
+            drawSelectionFill(dl, ImVec2(fx0, g_briefBarY), ImVec2(fx1, g_briefBarY + rowH), fadeA);
 
             const float briefBarMid = g_briefBarY + rowH * 0.5f;
             for (int i = 0; i < 4; ++i)
@@ -1807,7 +1901,7 @@ namespace ui
                 const bool barOnRow = (briefBarMid >= p0.y && briefBarMid < p1.y);
                 if (!sel)
                     dl->AddLine(ImVec2(p0.x, p1.y), p1, u32(kHairline, 0.14f * fadeA), 1.0f);
-                ImGui::PushFont(sel ? fontSemibold() : fontRegular(), L.uf(22.0f));
+                ImGui::PushFont(fontRegular(), L.uf(24.0f));
                 const ImVec2 ts = ImGui::CalcTextSize(kFilters[i]);
                 dl->AddText(ImVec2(p0.x + L.u(18.0f), p0.y + (rowH - ts.y) * 0.5f),
                             barOnRow ? u32(kSelectText, fadeA) : u32(kWhite, fadeA), kFilters[i]);
@@ -1817,15 +1911,15 @@ namespace ui
                 playMenuSfx(lcs::game::MenuSfx::Move);
 
             // Right column: Grouped speaker dialogue blocks, inline-icon help entries, and pure mission objectives
-            const float rx0 = L.ux(700.0f) + slideOff;
-            const float rw = L.ux(1800.0f) - L.ux(700.0f);
+            const float rx0 = L.ux(918.0f) + slideOff;
+            const float rw = L.ux(1888.0f) - L.ux(918.0f);
             const auto realBriefs = trainer.read_real_briefs();
             const int plat = activePromptPreset();
 
             ImGui::SetCursorScreenPos(ImVec2(rx0, fy0));
             ImGui::BeginChild("##BriefScroll", ImVec2(rw, L.sh - fy0 - L.u(100.0f)), false);
             ImDrawList *childDl = ImGui::GetWindowDrawList();
-            ImGui::PushFont(fontRegular(), L.uf(20.5f));
+            ImGui::PushFont(fontRegular(), L.uf(23.0f));
 
             int shownCount = 0;
             std::string activeSpeakerBlock;
@@ -1899,21 +1993,21 @@ namespace ui
             ImGui::PopFont();
             ImGui::EndChild();
 
-            drawFooterPrompt(dl, L, L.sw - L.u(56.0f), L.sh - L.u(46.0f), ui::loc::get(ui::loc::Text::HintBack), "ESC");
+            drawFooterPrompt(dl, L, L.sw - L.u(56.0f), L.sh - L.u(43.0f), ui::loc::get(ui::loc::Text::HintBack), "ESC", &g_backRequested);
         }
 
         // ---- Screen 4: PROGRESSO (Live CStats) ---------------------------------------------------------------------
         void drawTabProgresso(ImDrawList *dl, const Layout &L)
         {
             using namespace palette;
-            drawBackdrop(dl, L, 2);
+            drawBackdrop(dl, L);
             const float fadeA = std::clamp(g_tabFade, 0.0f, 1.0f);
             const float slideOff = L.u(g_tabSlide);
 
             const auto snap = lcs::game::LCSTrainer::instance().read_snapshot();
-            const float topY = L.u(100.0f);
-            ImGui::PushFont(fontCondensed(), L.uf(36.0f));
-            dl->AddText(ImVec2(L.ux(80.0f) + slideOff, topY), u32(kWhite, fadeA), ui::loc::get(ui::loc::Text::StatsTitle));
+            const float topY = L.u(130.0f);
+            ImGui::PushFont(fontCondensed(), L.uf(31.0f));
+            dl->AddText(ImVec2(L.ux(32.0f) + slideOff, topY), u32(kWhite, fadeA), ui::loc::get(ui::loc::Text::StatsTitle));
             ImGui::PopFont();
 
             const float pct = (snap.total_progress > 0.0f)
@@ -1939,19 +2033,18 @@ namespace ui
                 {"Hospitalizações / Prisões", std::to_string(snap.times_died) + " / " + std::to_string(snap.times_arrested)},
             };
 
-            const float x0 = L.ux(80.0f) + slideOff;
-            const float x1 = L.ux(1040.0f) + slideOff;
-            const float y0 = topY + L.rf(68.0f);
-            const float rowH = std::min(L.rf(54.0f), (L.sh - y0 - L.u(96.0f)) / static_cast<float>(stats.size()));
-            const float rowFont = std::min(L.uf(21.0f), rowH * 0.56f);
+            const float x0 = L.ux(32.0f) + slideOff;
+            const float x1 = L.ux(975.0f) + slideOff;
+            const float y0 = topY + L.rf(56.0f);
+            const float rowH = std::min(L.rf(60.0f), (L.sh - y0 - L.u(96.0f)) / static_cast<float>(stats.size()));
+            const float rowFont = std::min(L.uf(23.0f), rowH * 0.5f);
 
             for (size_t i = 0; i < stats.size(); ++i)
             {
                 const float y = y0 + i * rowH;
                 if (i == 0)
                 {
-                    dl->AddRectFilled(ImVec2(x0, y), ImVec2(x1, y + rowH), u32(kSelectBar, fadeA));
-                    dl->AddRectFilled(ImVec2(x0, y), ImVec2(x0 + L.u(5.0f), y + rowH), u32(kCrimson, fadeA));
+                    drawSelectionFill(dl, ImVec2(x0, y), ImVec2(x1, y + rowH), fadeA);
                 }
                 else
                 {
@@ -1959,7 +2052,7 @@ namespace ui
                 }
                 const ImU32 col = (i == 0) ? u32(kSelectText, fadeA) : u32(kWhite, fadeA);
                 const char *statName = ui::loc::tx(stats[i].first.c_str());
-                ImGui::PushFont(i == 0 ? fontSemibold() : fontRegular(), rowFont);
+                ImGui::PushFont(fontRegular(), rowFont);
                 const ImVec2 ls = ImGui::CalcTextSize(statName);
                 const ImVec2 vs = ImGui::CalcTextSize(stats[i].second.c_str());
                 dl->AddText(ImVec2(x0 + L.u(18.0f), y + (rowH - ls.y) * 0.5f), col, statName);
@@ -1967,21 +2060,18 @@ namespace ui
                 ImGui::PopFont();
             }
 
-            drawFooterPrompt(dl, L, L.sw - L.u(56.0f), L.sh - L.u(46.0f), ui::loc::get(ui::loc::Text::HintBack), "ESC");
+            drawFooterPrompt(dl, L, L.sw - L.u(56.0f), L.sh - L.u(43.0f), ui::loc::get(ui::loc::Text::HintBack), "ESC", &g_backRequested);
         }
 
         // ---- Screen 5: CONFIGURAÇÕES (Reference Images 1-7) --------------------------------------------------------
         void drawTabConfiguracoes(ImDrawList *dl, const Layout &L, bool mouseMoved)
         {
             using namespace palette;
-            drawBackdrop(dl, L, g_cfgSubTab == 0 ? -1 : (g_cfgSubTab % 4));
+            drawBackdrop(dl, L);
             const float fadeA = std::clamp(g_tabFade, 0.0f, 1.0f);
             const float slideOff = L.u(g_tabSlide);
 
-            const float topY = L.u(86.0f);
-            ImGui::PushFont(fontCondensed(), L.uf(36.0f));
-            dl->AddText(ImVec2(L.ux(80.0f) + slideOff, topY), u32(kWhite, fadeA), ui::loc::get(ui::loc::Text::SettingsTitle));
-            ImGui::PopFont();
+            drawPageTitle(dl, L, L.ux(32.0f) + slideOff, fadeA, nullptr, ui::loc::get(ui::loc::Text::SettingsTitle));
 
             const int uiLang = lcs::settings::get().game_language;
             const char *kSubTabs[] = {
@@ -1995,8 +2085,12 @@ namespace ui
                 ui::loc::get(ui::loc::Text::CatAudio),
             };
             constexpr int kSubCount = 8;
+            std::string subUp[kSubCount];
+            for (int i = 0; i < kSubCount; ++i) subUp[i] = upperUtf8(kSubTabs[i]);
 
-            if (!g_bindCapture && (ImGui::IsKeyPressed(ImGuiKey_PageUp, false) || ImGui::IsKeyPressed(ImGuiKey_Z, false)))
+            // Q / E (LB / RB) as in GTA VI; Z / C, Page Up / Down and Tab as before.
+            if (!g_bindCapture && (ImGui::IsKeyPressed(ImGuiKey_PageUp, false) || ImGui::IsKeyPressed(ImGuiKey_Z, false) ||
+                ImGui::IsKeyPressed(ImGuiKey_Q, false)))
             {
                 g_cfgSubTab = (g_cfgSubTab - 1 + kSubCount) % kSubCount;
                 g_cfgRow = 0;
@@ -2004,7 +2098,7 @@ namespace ui
                 playMenuSfx(lcs::game::MenuSfx::Move);
             }
             if (!g_bindCapture && (ImGui::IsKeyPressed(ImGuiKey_PageDown, false) || ImGui::IsKeyPressed(ImGuiKey_C, false) ||
-                ImGui::IsKeyPressed(ImGuiKey_Tab, false)))
+                ImGui::IsKeyPressed(ImGuiKey_Tab, false) || ImGui::IsKeyPressed(ImGuiKey_E, false)))
             {
                 g_cfgSubTab = (g_cfgSubTab + 1) % kSubCount;
                 g_cfgRow = 0;
@@ -2013,34 +2107,30 @@ namespace ui
             }
 
             const int plat = activePromptPreset();
-            const bool hasCtrl = isControllerPromptPreset(plat);
-            float pillFontSz = L.uf(19.0f);
-            float px = L.ux(80.0f) + slideOff;
-            const float pillCenterOffset = L.rf(50.0f);
-            const float pillY = topY + pillCenterOffset;
-
-            if (hasCtrl)
+            float pillFontSz = L.uf(22.0f);
+            float px = L.ux(32.0f) + slideOff;
+            const float pillY = L.u(80.0f);
             {
-                const float prevCy = pillY + std::max(L.u(34.0f), pillFontSz + L.u(14.0f)) * 0.5f;
-                const float bw = drawPromptCluster(dl, L, plat, deviceTokenForAction(plat, "SUB_PREV"), px, prevCy, false);
-                px += bw + L.u(10.0f);
+                const float prevCy = pillY + std::max(L.u(34.0f), pillFontSz + L.u(12.0f)) * 0.5f;
+                const float bw = drawPromptCluster(dl, L, plat, deviceTokenForAction(plat, "Q"), px, prevCy, false);
+                px += bw + L.u(14.0f);
             }
-            const float availPillW = std::max(200.0f, L.sw - px - (hasCtrl ? L.u(116.0f) : L.u(80.0f)));
+            const float availPillW = std::max(200.0f, L.sw - px - L.u(116.0f));
             {
                 ImGui::PushFont(fontCondensed(), pillFontSz);
                 float totW = 0.0f;
                 for (int i = 0; i < kSubCount; ++i)
-                    totW += ImGui::CalcTextSize(kSubTabs[i]).x + L.u(26.0f) + L.u(8.0f);
+                    totW += ImGui::CalcTextSize(subUp[i].c_str()).x + L.u(30.0f) + L.u(8.0f);
                 ImGui::PopFont();
                 if (totW > availPillW)
                     pillFontSz *= (availPillW / totW);
             }
-            const float pillH = std::max(L.u(34.0f), pillFontSz + L.u(14.0f));
+            const float pillH = std::max(L.u(34.0f), pillFontSz + L.u(12.0f));
             ImGui::PushFont(fontCondensed(), pillFontSz);
             for (int i = 0; i < kSubCount; ++i)
             {
-                const ImVec2 ts = ImGui::CalcTextSize(kSubTabs[i]);
-                const float pw = ts.x + L.u(24.0f);
+                const ImVec2 ts = ImGui::CalcTextSize(subUp[i].c_str());
+                const float pw = ts.x + L.u(30.0f);
                 const ImVec2 p0(px, pillY);
                 const ImVec2 p1(px + pw, pillY + pillH);
                 ImGui::SetCursorScreenPos(p0);
@@ -2056,36 +2146,25 @@ namespace ui
                     }
                 }
                 const bool active = (i == g_cfgSubTab);
-                const bool hov = ImGui::IsItemHovered();
-                if (active)
-                {
-                    dl->AddRectFilled(p0, p1, u32(kSelectBar, fadeA), L.u(3.0f));
-                    dl->AddRectFilled(p0, ImVec2(p0.x + L.u(4.0f), p1.y), u32(kCrimson, fadeA), L.u(2.0f));
-                }
-                else
-                {
-                    dl->AddRectFilled(p0, p1, u32(kWhite, (hov ? 0.14f : 0.06f) * fadeA), L.u(3.0f));
-                    dl->AddRect(p0, p1, u32(kWhite, (hov ? 0.55f : 0.32f) * fadeA), L.u(3.0f), 0, 1.0f);
-                }
+                drawTabChip(dl, L, p0, p1, active, ImGui::IsItemHovered(), fadeA);
                 dl->AddText(ImVec2(p0.x + (pw - ts.x) * 0.5f, p0.y + (pillH - ts.y) * 0.5f),
-                            active ? u32(kSelectText, fadeA) : u32(kWhite, fadeA), kSubTabs[i]);
+                            active ? u32(kSelectText, fadeA) : u32(kWhite, fadeA), subUp[i].c_str());
                 px += pw + L.u(8.0f);
             }
             ImGui::PopFont();
-            if (hasCtrl)
-                drawPromptCluster(dl, L, plat, deviceTokenForAction(plat, "SUB_NEXT"), px + L.u(4.0f), pillY + pillH * 0.5f, false);
+            drawPromptCluster(dl, L, plat, deviceTokenForAction(plat, "E"), px + L.u(6.0f), pillY + pillH * 0.5f, false);
 
-            const float listTop = pillY + pillH + L.u(30.0f);
-            const float listH = L.sh - listTop - L.u(105.0f);
+            const float listTop = L.u(196.0f);
+            const float listH = L.u(856.0f) - listTop;
 
             // Special Sub-Tab 0: ESQUEMA DE CONTROLE (Reference Image 7)
             if (g_cfgSubTab == 0)
             {
                 syncSchemeWithActiveDevice(false);
 
-                const float colX0 = L.ux(80.0f) + slideOff;
-                const float colX1 = L.ux(580.0f) + slideOff;
-                const float divX = L.ux(605.0f) + slideOff;
+                const float colX0 = L.ux(32.0f) + slideOff;
+                const float colX1 = L.ux(520.0f) + slideOff;
+                const float divX = L.ux(546.0f) + slideOff;
                 dl->AddLine(ImVec2(divX, listTop), ImVec2(divX, listTop + listH), u32(kHairline, 0.20f * fadeA), L.u(2.0f));
 
                 const int prevPreview = g_schemePreview;
@@ -2106,8 +2185,7 @@ namespace ui
 
                 const ImVec2 s0(colX0, listTop + L.rf(36.0f));
                 const ImVec2 s1(colX1, s0.y + L.rf(54.0f));
-                dl->AddRectFilled(s0, s1, u32(kSelectBar, fadeA));
-                dl->AddRectFilled(s0, ImVec2(s0.x + L.u(5.0f), s1.y), u32(kCrimson, fadeA));
+                drawSelectionFill(dl, s0, s1, fadeA);
                 const char *kSchemes[5] = {
                     "Xbox", "PlayStation 5", "PlayStation 2", "Nintendo Switch", ui::loc::tx("Teclado & Mouse")};
                 if (drawGta6Cycle(dl, L, "##scheme_cyc", ImVec2(s1.x - L.u(14.0f), s0.y), s1.y - s0.y, schemeIdx, kSchemes, 5, true) ||
@@ -2313,21 +2391,19 @@ namespace ui
                     ImGui::PopFont();
                 }
 
-                float rx = L.sw - L.u(56.0f);
-                rx = drawFooterPrompt(dl, L, rx, L.sh - L.u(46.0f), "VOLTAR", "ESC");
-                drawFooterPrompt(dl, L, rx, L.sh - L.u(46.0f), "SUB-ABAS", "SUB_BAR");
+                drawFooterPrompt(dl, L, L.sw - L.u(56.0f), L.sh - L.u(43.0f), "VOLTAR", "ESC", &g_backRequested);
                 return;
             }
 
             // Standard 2-column Settings layout (Reference Images 1-6)
-            const float leftX = L.ux(80.0f) + slideOff;
-            const float leftW = L.u(890.0f);
-            const float divX = leftX + leftW + L.u(24.0f);
-            const float descX = L.ux(1120.0f) + slideOff;
-            const float descW = L.ux(1820.0f) - L.ux(1120.0f);
+            const float leftX = L.ux(32.0f) + slideOff;
+            const float leftW = L.u(936.0f);
+            const float divX = leftX + leftW + L.u(14.0f);
+            const float descX = L.ux(1181.0f) + slideOff;
+            const float descW = L.ux(1887.0f) - L.ux(1181.0f);
 
-            // Vertical divider / scrollbar track
-            dl->AddLine(ImVec2(divX, listTop), ImVec2(divX, listTop + listH), u32(kHairline, 0.22f * fadeA), L.u(2.0f));
+            // Scrollbar track (GTA VI keeps a thin one beside the list)
+            dl->AddLine(ImVec2(divX, listTop), ImVec2(divX, listTop + listH), u32(kHairline, 0.12f * fadeA), L.u(3.0f));
 
             // A key being rebound takes the next key or mouse button (Esc cancels); meanwhile the list
             // ignores navigation so W/S/arrows/Enter can be bound too.
@@ -2381,19 +2457,20 @@ namespace ui
             auto &cfg = lcs::settings::get();
             bool dirty = false;
             int rowIdx = 0;
-            const float rowH = L.rf(54.0f);
+            const float rowH = L.rf(64.0f);
             std::string activeTitle = ui::loc::tx("CONFIGURAÇÕES");
             std::string activeDesc = ui::loc::tx("Use as setas ou o mouse para ajustar. Alterações são salvas automaticamente.");
 
-            auto section = [&](const char *name) {
-                name = ui::loc::tx(name);
+            auto section = [&](const char *rawName) {
+                const std::string nameUp = upperUtf8(ui::loc::tx(rawName));
+                const char *name = nameUp.c_str();
                 childDl->ChannelsSetCurrent(1);
                 if (rowIdx > 0) ImGui::Dummy(ImVec2(leftW, L.rf(18.0f)));
                 const ImVec2 p0 = ImGui::GetCursorScreenPos();
-                ImGui::PushFont(fontCondensed(), L.uf(25.0f));
+                ImGui::PushFont(fontCondensed(), L.uf(31.0f));
                 childDl->AddText(ImVec2(p0.x, p0.y), u32(kWhite, fadeA), name);
                 ImGui::PopFont();
-                ImGui::Dummy(ImVec2(leftW, L.rf(36.0f)));
+                ImGui::Dummy(ImVec2(leftW, L.rf(48.0f)));
             };
 
             auto beginRow = [&](const char *label, const char *descTitle, const char *descBody, ImVec2 &outP0, ImVec2 &outP1, bool &outBarOnRow) -> bool {
@@ -2427,8 +2504,7 @@ namespace ui
                         glideFloat(g_cfgBarY, localY, 30.0f);
                     const ImVec2 barP0(outP0.x, winY + effectiveBarY);
                     const ImVec2 barP1(outP1.x, barP0.y + rowH);
-                    childDl->AddRectFilled(barP0, barP1, u32(kSelectBar, fadeA));
-                    childDl->AddRectFilled(barP0, ImVec2(barP0.x + L.u(5.0f), barP1.y), u32(kCrimson, fadeA));
+                    drawSelectionFill(childDl, barP0, barP1, fadeA);
                 }
                 else
                 {
@@ -2439,7 +2515,7 @@ namespace ui
                 const float barMid = (effectiveBarY > -9000.0f) ? (effectiveBarY + rowH * 0.5f) : -9999.0f;
                 outBarOnRow = (barMid >= localY && barMid < localY + rowH);
                 childDl->ChannelsSetCurrent(1);
-                ImGui::PushFont(outBarOnRow ? fontSemibold() : fontRegular(), L.uf(21.0f));
+                ImGui::PushFont(fontRegular(), L.uf(24.0f));
                 const ImVec2 ts = ImGui::CalcTextSize(label);
                 childDl->AddText(ImVec2(outP0.x + L.u(18.0f), outP0.y + (rowH - ts.y) * 0.5f),
                                  outBarOnRow ? u32(kSelectText, fadeA) : u32(kWhite, fadeA), label);
@@ -2799,54 +2875,43 @@ namespace ui
                 lcs::game::LCSTrainer::instance().push_notice(ui::loc::tx("Configuracoes restauradas para o padrao"), 1);
             }
 
-            // Bottom-left row counter ("1 / 7")
+            // Bottom-left row counter ("1  /  7")
             if (g_cfgLastRows > 0)
-            {
-                char cntBuf[32];
-                std::snprintf(cntBuf, sizeof(cntBuf), "%d / %d", std::clamp(g_cfgRow + 1, 1, g_cfgLastRows), g_cfgLastRows);
-                ImGui::PushFont(fontSemibold(), L.uf(20.0f));
-                dl->AddText(ImVec2(leftX, L.sh - L.u(74.0f)), u32(kDim, fadeA), cntBuf);
-                ImGui::PopFont();
-            }
+                drawCounter(dl, L, leftX, L.u(880.0f), std::clamp(g_cfgRow + 1, 1, g_cfgLastRows), g_cfgLastRows, fadeA);
 
-            // Right contextual description column (Reference Images 1-6)
-            ImGui::PushFont(fontCondensed(), L.uf(28.0f));
-            dl->AddText(ImVec2(descX, listTop), u32(kWhite, fadeA), activeTitle.c_str());
+            // Right: the selected row's title over a crimson rule, and its description
+            ImGui::PushFont(fontCondensed(), L.uf(32.0f));
+            dl->AddText(nullptr, 0.0f, ImVec2(descX, listTop), u32(kWhite, fadeA), upperUtf8(activeTitle.c_str()).c_str(), nullptr, descW);
             ImGui::PopFont();
-            dl->AddLine(ImVec2(descX, listTop + L.rf(42.0f)), ImVec2(descX + descW, listTop + L.rf(42.0f)),
-                        u32(kHairline, 0.25f * fadeA), 1.0f);
-            ImGui::PushFont(fontRegular(), L.uf(21.0f));
-            dl->AddText(nullptr, 0.0f, ImVec2(descX, listTop + L.rf(62.0f)),
+            drawHeaderRule(dl, L, descX, descX + descW, listTop + L.rf(48.0f), fadeA);
+            ImGui::PushFont(fontRegular(), L.uf(24.0f));
+            dl->AddText(nullptr, 0.0f, ImVec2(descX, listTop + L.rf(72.0f)),
                         u32(kDim, fadeA), activeDesc.c_str(), nullptr, descW);
             ImGui::PopFont();
 
             // Global bottom-right footer prompts
             float rx = L.sw - L.u(56.0f);
-            const float fy = L.sh - L.u(46.0f);
-            rx = drawFooterPrompt(dl, L, rx, fy, "VOLTAR", "ESC");
-            rx = drawFooterPrompt(dl, L, rx, fy, "RESTAURAR PADRÃO", "X");
-            drawFooterPrompt(dl, L, rx, fy, "SUB-ABAS", "SUB_BAR");
+            const float fy = L.sh - L.u(43.0f);
+            rx = drawFooterPrompt(dl, L, rx, fy, "VOLTAR", "ESC", &g_backRequested);
+            drawFooterPrompt(dl, L, rx, fy, "RESTAURAR PADRÃO", "X");
         }
 
         // ---- Screen 6: MODS ----------------------------------------------------------------------------------------
         void drawTabMods(ImDrawList *dl, const Layout &L, bool mouseMoved)
         {
             using namespace palette;
-            drawBackdrop(dl, L, 3);
+            drawBackdrop(dl, L);
             const float fadeA = std::clamp(g_tabFade, 0.0f, 1.0f);
             const float slideOff = L.u(g_tabSlide);
 
-            const float topY = L.u(100.0f);
-            ImGui::PushFont(fontCondensed(), L.uf(36.0f));
-            dl->AddText(ImVec2(L.ux(80.0f) + slideOff, topY), u32(kWhite, fadeA), ui::loc::get(ui::loc::Text::ModsTitle));
-            ImGui::PopFont();
+            drawPageTitle(dl, L, L.ux(32.0f) + slideOff, fadeA, nullptr, ui::loc::get(ui::loc::Text::ModsTitle));
 
             auto &cfg = lcs::settings::get();
             bool dirty = false;
-            const float x0 = L.ux(80.0f) + slideOff;
-            const float leftW = L.u(860.0f);
-            const float y0 = topY + L.rf(64.0f);
-            const float rowH = L.rf(56.0f);
+            const float x0 = L.ux(32.0f) + slideOff;
+            const float leftW = L.u(936.0f);
+            const float y0 = L.u(196.0f);
+            const float rowH = L.rf(64.0f);
 
             const int prevRow = g_modsRow;
             if (ImGui::IsKeyPressed(ImGuiKey_UpArrow) || ImGui::IsKeyPressed(ImGuiKey_W)) g_modsRow = (g_modsRow + 1) % 2;
@@ -2867,8 +2932,7 @@ namespace ui
                 if (ImGui::IsMouseHoveringRect(p0, p1) && mouseMoved) g_modsRow = i;
             }
             glideFloat(g_modsBarY, y0 + g_modsRow * rowH, 30.0f);
-            dl->AddRectFilled(ImVec2(x0, g_modsBarY), ImVec2(x0 + leftW, g_modsBarY + rowH), u32(kSelectBar, fadeA));
-            dl->AddRectFilled(ImVec2(x0, g_modsBarY), ImVec2(x0 + L.u(5.0f), g_modsBarY + rowH), u32(kCrimson, fadeA));
+            drawSelectionFill(dl, ImVec2(x0, g_modsBarY), ImVec2(x0 + leftW, g_modsBarY + rowH), fadeA);
 
             const float modsBarMid = g_modsBarY + rowH * 0.5f;
             for (int i = 0; i < 2; ++i)
@@ -2879,7 +2943,7 @@ namespace ui
                 const bool barOnRow = (modsBarMid >= p0.y && modsBarMid < p1.y);
                 if (!sel)
                     dl->AddLine(ImVec2(p0.x, p1.y), p1, u32(kHairline, 0.14f * fadeA), 1.0f);
-                ImGui::PushFont(barOnRow ? fontSemibold() : fontRegular(), L.uf(21.0f));
+                ImGui::PushFont(fontRegular(), L.uf(24.0f));
                 const char *modLbl = ui::loc::tx(opts[i].lbl);
                 const ImVec2 ts = ImGui::CalcTextSize(modLbl);
                 dl->AddText(ImVec2(p0.x + L.u(18.0f), p0.y + (rowH - ts.y) * 0.5f),
@@ -2904,41 +2968,38 @@ namespace ui
             }
 
             // Right column: Live LogicalFS stats & detected files in modloader/
-            const float rx0 = L.ux(1060.0f) + slideOff;
-            ImGui::PushFont(fontCondensed(), L.uf(26.0f));
+            const float rx0 = L.ux(1181.0f) + slideOff;
+            ImGui::PushFont(fontCondensed(), L.uf(32.0f));
             dl->AddText(ImVec2(rx0, y0), u32(kWhite, fadeA), ui::loc::tx("STATUS DO SISTEMA DE ARQUIVOS"));
             ImGui::PopFont();
-            dl->AddLine(ImVec2(rx0, y0 + L.rf(38.0f)), ImVec2(L.ux(1820.0f) + slideOff, y0 + L.rf(38.0f)),
-                        u32(kHairline, 0.22f * fadeA), 1.0f);
+            drawHeaderRule(dl, L, rx0, L.ux(1887.0f) + slideOff, y0 + L.rf(48.0f), fadeA);
 
             char fsBuf[320];
             std::snprintf(fsBuf, sizeof(fsBuf),
                           ui::loc::tx("Assets carregados de modloader/: %llu\nAssets carregados de iPad Retina: %llu\n\nColoque arquivos .wad, .txd, .dff, .gxt, .dat, .png ou .dds na pasta modloader/."),
                           static_cast<unsigned long long>(lcs::vfs::LogicalFS::instance().mod_hit_count()),
                           static_cast<unsigned long long>(lcs::vfs::LogicalFS::instance().ipad_hit_count()));
-            ImGui::PushFont(fontRegular(), L.uf(20.0f));
-            dl->AddText(nullptr, 0.0f, ImVec2(rx0, y0 + L.rf(54.0f)), u32(kDim, fadeA), fsBuf, nullptr, L.u(740.0f));
+            ImGui::PushFont(fontRegular(), L.uf(24.0f));
+            dl->AddText(nullptr, 0.0f, ImVec2(rx0, y0 + L.rf(72.0f)), u32(kDim, fadeA), fsBuf, nullptr, L.u(706.0f));
             ImGui::PopFont();
 
-            drawFooterPrompt(dl, L, L.sw - L.u(56.0f), L.sh - L.u(46.0f), "VOLTAR", "ESC");
+            drawFooterPrompt(dl, L, L.sw - L.u(56.0f), L.sh - L.u(43.0f), "VOLTAR", "ESC", &g_backRequested);
         }
 
         // ---- Screen 7: TRAINER (Unified Ex-F5 in GTA 6 x LCS Style) ------------------------------------------------
         void drawTabTrainer(ImDrawList *dl, const Layout &L, bool mouseMoved)
         {
             using namespace palette;
-            drawBackdrop(dl, L, g_trainerCat % 4);
+            drawBackdrop(dl, L);
             const float fadeA = std::clamp(g_tabFade, 0.0f, 1.0f);
             const float slideOff = L.u(g_tabSlide);
 
-            const float topY = L.u(86.0f);
-            ImGui::PushFont(fontCondensed(), L.uf(36.0f));
-            dl->AddText(ImVec2(L.ux(80.0f) + slideOff, topY), u32(kWhite, fadeA), "LCS TRAINER");
-            ImGui::PopFont();
+            drawPageTitle(dl, L, L.ux(32.0f) + slideOff, fadeA, nullptr, "TRAINER");
 
             static constexpr const char *kCats[] = {"JOGADOR", "ARMAS", "VEÍCULOS", "TELEPORTE", "CÂMERA", "MUNDO"};
             constexpr int kCatCount = 6;
-            if (ImGui::IsKeyPressed(ImGuiKey_PageUp, false) || ImGui::IsKeyPressed(ImGuiKey_Z, false))
+            if (ImGui::IsKeyPressed(ImGuiKey_PageUp, false) || ImGui::IsKeyPressed(ImGuiKey_Z, false) ||
+                ImGui::IsKeyPressed(ImGuiKey_Q, false))
             {
                 g_trainerCat = (g_trainerCat - 1 + kCatCount) % kCatCount;
                 g_trainerRow = 0;
@@ -2946,7 +3007,7 @@ namespace ui
                 playMenuSfx(lcs::game::MenuSfx::Move);
             }
             if (ImGui::IsKeyPressed(ImGuiKey_PageDown, false) || ImGui::IsKeyPressed(ImGuiKey_C, false) ||
-                ImGui::IsKeyPressed(ImGuiKey_Tab, false))
+                ImGui::IsKeyPressed(ImGuiKey_Tab, false) || ImGui::IsKeyPressed(ImGuiKey_E, false))
             {
                 g_trainerCat = (g_trainerCat + 1) % kCatCount;
                 g_trainerRow = 0;
@@ -2955,23 +3016,20 @@ namespace ui
             }
 
             const int plat = activePromptPreset();
-            const bool hasCtrl = isControllerPromptPreset(plat);
-            float pillFontSz = L.uf(19.0f);
-            float px = L.ux(80.0f) + slideOff;
-            const float pillY = topY + L.rf(50.0f);
-
-            if (hasCtrl)
+            float pillFontSz = L.uf(22.0f);
+            float px = L.ux(32.0f) + slideOff;
+            const float pillY = L.u(80.0f);
             {
-                const float prevCy = pillY + std::max(L.u(34.0f), pillFontSz + L.u(14.0f)) * 0.5f;
-                const float bw = drawPromptCluster(dl, L, plat, deviceTokenForAction(plat, "SUB_PREV"), px, prevCy, false);
-                px += bw + L.u(10.0f);
+                const float prevCy = pillY + std::max(L.u(34.0f), pillFontSz + L.u(12.0f)) * 0.5f;
+                const float bw = drawPromptCluster(dl, L, plat, deviceTokenForAction(plat, "Q"), px, prevCy, false);
+                px += bw + L.u(14.0f);
             }
-            const float availPillW = std::max(200.0f, L.sw - px - (hasCtrl ? L.u(116.0f) : L.u(80.0f)));
+            const float availPillW = std::max(200.0f, L.sw - px - L.u(116.0f));
             {
                 ImGui::PushFont(fontCondensed(), pillFontSz);
                 float totW = 0.0f;
                 for (int i = 0; i < kCatCount; ++i)
-                    totW += ImGui::CalcTextSize(ui::loc::tx(kCats[i])).x + L.u(28.0f) + L.u(8.0f);
+                    totW += ImGui::CalcTextSize(upperUtf8(ui::loc::tx(kCats[i])).c_str()).x + L.u(28.0f) + L.u(8.0f);
                 ImGui::PopFont();
                 if (totW > availPillW)
                     pillFontSz *= (availPillW / totW);
@@ -2980,7 +3038,8 @@ namespace ui
             ImGui::PushFont(fontCondensed(), pillFontSz);
             for (int i = 0; i < kCatCount; ++i)
             {
-                const char *catLbl = ui::loc::tx(kCats[i]);
+                const std::string catUp = upperUtf8(ui::loc::tx(kCats[i]));
+                const char *catLbl = catUp.c_str();
                 const ImVec2 ts = ImGui::CalcTextSize(catLbl);
                 const float pw = ts.x + L.u(28.0f);
                 const ImVec2 p0(px, pillY);
@@ -2998,33 +3057,23 @@ namespace ui
                     }
                 }
                 const bool active = (i == g_trainerCat);
-                if (active)
-                {
-                    dl->AddRectFilled(p0, p1, u32(kSelectBar, fadeA), L.u(3.0f));
-                    dl->AddRectFilled(p0, ImVec2(p0.x + L.u(4.0f), p1.y), u32(kCrimson, fadeA), L.u(2.0f));
-                }
-                else
-                {
-                    dl->AddRectFilled(p0, p1, u32(kWhite, (ImGui::IsItemHovered() ? 0.14f : 0.06f) * fadeA), L.u(3.0f));
-                    dl->AddRect(p0, p1, u32(kWhite, 0.32f * fadeA), L.u(3.0f), 0, 1.0f);
-                }
+                drawTabChip(dl, L, p0, p1, active, ImGui::IsItemHovered(), fadeA);
                 dl->AddText(ImVec2(p0.x + (pw - ts.x) * 0.5f, p0.y + (pillH - ts.y) * 0.5f),
                             active ? u32(kSelectText, fadeA) : u32(kWhite, fadeA), catLbl);
                 px += pw + L.u(8.0f);
             }
             ImGui::PopFont();
-            if (hasCtrl)
-                drawPromptCluster(dl, L, plat, deviceTokenForAction(plat, "SUB_NEXT"), px + L.u(4.0f), pillY + pillH * 0.5f, false);
+            drawPromptCluster(dl, L, plat, deviceTokenForAction(plat, "E"), px + L.u(6.0f), pillY + pillH * 0.5f, false);
 
-            const float listTop = pillY + pillH + L.u(30.0f);
-            const float listH = L.sh - listTop - L.u(105.0f);
-            const float leftX = L.ux(80.0f) + slideOff;
-            const float leftW = L.u(890.0f);
-            const float divX = leftX + leftW + L.u(24.0f);
-            const float descX = L.ux(1120.0f) + slideOff;
-            const float descW = L.ux(1820.0f) - L.ux(1120.0f);
+            const float listTop = L.u(196.0f);
+            const float listH = L.u(856.0f) - listTop;
+            const float leftX = L.ux(32.0f) + slideOff;
+            const float leftW = L.u(936.0f);
+            const float divX = leftX + leftW + L.u(14.0f);
+            const float descX = L.ux(1181.0f) + slideOff;
+            const float descW = L.ux(1887.0f) - L.ux(1181.0f);
 
-            dl->AddLine(ImVec2(divX, listTop), ImVec2(divX, listTop + listH), u32(kHairline, 0.22f * fadeA), L.u(2.0f));
+            dl->AddLine(ImVec2(divX, listTop), ImVec2(divX, listTop + listH), u32(kHairline, 0.12f * fadeA), L.u(3.0f));
 
             const int prevRow = g_trainerRow;
             bool navMoved = false;
@@ -3055,7 +3104,7 @@ namespace ui
 
             auto &tr = lcs::game::LCSTrainer::instance();
             int rowIdx = 0;
-            const float rowH = L.rf(54.0f);
+            const float rowH = L.rf(64.0f);
             std::string activeTitle = "LCS TRAINER";
             std::string activeDesc = ui::loc::tx("Cheats executados diretamente na memória ARM64 de libGame.so.");
 
@@ -3087,8 +3136,7 @@ namespace ui
                         glideFloat(g_trainerBarY, localY, 30.0f);
                     const ImVec2 barP0(p0.x, winY + effectiveBarY);
                     const ImVec2 barP1(p1.x, barP0.y + rowH);
-                    childDl->AddRectFilled(barP0, barP1, u32(kSelectBar, fadeA));
-                    childDl->AddRectFilled(barP0, ImVec2(barP0.x + L.u(5.0f), barP1.y), u32(kCrimson, fadeA));
+                    drawSelectionFill(childDl, barP0, barP1, fadeA);
                 }
                 else
                 {
@@ -3097,7 +3145,7 @@ namespace ui
                 const float barMid = (effectiveBarY > -9000.0f) ? (effectiveBarY + rowH * 0.5f) : -9999.0f;
                 outBarOnRow = (barMid >= localY && barMid < localY + rowH);
                 childDl->ChannelsSetCurrent(1);
-                ImGui::PushFont(outBarOnRow ? fontSemibold() : fontRegular(), L.uf(21.0f));
+                ImGui::PushFont(fontRegular(), L.uf(24.0f));
                 const ImVec2 ts = ImGui::CalcTextSize(label);
                 childDl->AddText(ImVec2(p0.x + L.u(18.0f), p0.y + (rowH - ts.y) * 0.5f),
                                  outBarOnRow ? u32(kSelectText, fadeA) : u32(kWhite, fadeA), label);
@@ -3306,32 +3354,22 @@ namespace ui
                 playMenuSfx(lcs::game::MenuSfx::Move);
             ImGui::EndChild();
 
-            // Row counter bottom-left
             if (g_trainerLastRows > 0)
-            {
-                char cntBuf[32];
-                std::snprintf(cntBuf, sizeof(cntBuf), "%d / %d", std::clamp(g_trainerRow + 1, 1, g_trainerLastRows), g_trainerLastRows);
-                ImGui::PushFont(fontSemibold(), L.uf(20.0f));
-                dl->AddText(ImVec2(leftX, L.sh - L.u(74.0f)), u32(kDim, fadeA), cntBuf);
-                ImGui::PopFont();
-            }
+                drawCounter(dl, L, leftX, L.u(880.0f), std::clamp(g_trainerRow + 1, 1, g_trainerLastRows), g_trainerLastRows, fadeA);
 
-            // Right description column
-            ImGui::PushFont(fontCondensed(), L.uf(28.0f));
-            dl->AddText(ImVec2(descX, listTop), u32(kWhite, fadeA), activeTitle.c_str());
+            ImGui::PushFont(fontCondensed(), L.uf(32.0f));
+            dl->AddText(nullptr, 0.0f, ImVec2(descX, listTop), u32(kWhite, fadeA), upperUtf8(activeTitle.c_str()).c_str(), nullptr, descW);
             ImGui::PopFont();
-            dl->AddLine(ImVec2(descX, listTop + L.rf(42.0f)), ImVec2(descX + descW, listTop + L.rf(42.0f)),
-                        u32(kHairline, 0.25f * fadeA), 1.0f);
-            ImGui::PushFont(fontRegular(), L.uf(21.0f));
-            dl->AddText(nullptr, 0.0f, ImVec2(descX, listTop + L.rf(62.0f)),
+            drawHeaderRule(dl, L, descX, descX + descW, listTop + L.rf(48.0f), fadeA);
+            ImGui::PushFont(fontRegular(), L.uf(24.0f));
+            dl->AddText(nullptr, 0.0f, ImVec2(descX, listTop + L.rf(72.0f)),
                         u32(kDim, fadeA), activeDesc.c_str(), nullptr, descW);
             ImGui::PopFont();
 
             float rx = L.sw - L.u(56.0f);
-            const float fy = L.sh - L.u(46.0f);
-            rx = drawFooterPrompt(dl, L, rx, fy, "VOLTAR", "ESC");
-            rx = drawFooterPrompt(dl, L, rx, fy, "APLICAR", "ENTER");
-            drawFooterPrompt(dl, L, rx, fy, "CATEGORIAS", "SUB_BAR");
+            const float fy = L.sh - L.u(43.0f);
+            rx = drawFooterPrompt(dl, L, rx, fy, "VOLTAR", "ESC", &g_backRequested);
+            drawFooterPrompt(dl, L, rx, fy, "APLICAR", "ENTER");
         }
     } // namespace
 
@@ -3389,9 +3427,9 @@ namespace ui
                     else
                         std::snprintf(qTitle, sizeof(qTitle), "%s %d?", ui::loc::tx("CARREGAR SLOT"), g_mmConfirmSlot + 1);
                     drawGta6ConfirmScreen(
-                        dl, L, mouseMoved, 0, qTitle,
+                        dl, L, ui::assets::Character::Toshiko, qTitle,
                         "Todo o progresso atual não salvo em Liberty City será perdido.",
-                        "CARREGAR", "CANCELAR", g_mmConfirmBtn,
+                        "CARREGAR", "CANCELAR",
                         [&]() {
                             playMenuSfx(lcs::game::MenuSfx::Confirm);
                             trainer.request_load_slot(g_mmConfirmSlot);
@@ -3407,9 +3445,7 @@ namespace ui
                 else
                 {
                     drawGta6SlotScreen(
-                        dl, L, mouseMoved, 0, "JOGO /", "CARREGAR",
-                        "Selecione um slot válido em Liberty City (Slots 1–8 ou AutoSave).",
-                        false, 9, slots, g_mmSlotSel, "CARREGAR",
+                        dl, L, mouseMoved, "JOGO /", "CARREGAR", nullptr, 9, slots, g_mmSlotSel, "CARREGAR",
                         [&](int idx) {
                             if (idx < static_cast<int>(slots.size()) && slots[idx].state == 0)
                             {
@@ -3435,11 +3471,11 @@ namespace ui
             {
                 const bool isQuitConfirm = (g_mmSubView == 3);
                 drawGta6ConfirmScreen(
-                    dl, L, mouseMoved, isQuitConfirm ? 3 : 1,
+                    dl, L, isQuitConfirm ? ui::assets::Character::Vincenzo : ui::assets::Character::Toni,
                     isQuitConfirm ? "SAIR DO JOGO?" : "INICIAR NOVO JOGO?",
                     isQuitConfirm ? "Deseja encerrar GTA: Liberty City Stories e voltar ao Windows?"
                                   : "Seus progressos em slots existentes serão mantidos. Iniciar campanha do começo?",
-                    isQuitConfirm ? "SAIR" : "NOVO JOGO", "CANCELAR", g_mmConfirmBtn,
+                    isQuitConfirm ? "SAIR" : "NOVO JOGO", "CANCELAR",
                     [&]() {
                         playMenuSfx(lcs::game::MenuSfx::Confirm);
                         g_mmSubView = 0;
@@ -3691,6 +3727,7 @@ namespace ui
     {
         const bool wasOpen = g_open;
         g_open = true;
+        if (!wasOpen) g_blurAmount = 0.0f;
         g_justOpened = true;
         const bool inGameplay = lcs::game::LCSTrainer::instance().is_in_gameplay();
         if (!inGameplay && tab != GlobalTab::Configuracoes && tab != GlobalTab::Mods)
@@ -3713,6 +3750,14 @@ namespace ui
         g_tab = GlobalTab::Configuracoes;
         g_cfgSubTab = std::clamp(sub_tab, 0, 7);
         g_cfgRow = std::max(0, row);
+    }
+
+    void debugShowJogoSubView(int sub_view)
+    {
+        g_tab = GlobalTab::Jogo;
+        g_jogoSubView = std::clamp(sub_view, 0, 5);
+        g_jogoSlotSel = 0;
+        g_jogoConfirmSlot = -1;
     }
 
     std::string keyDisplayName(int vk)
@@ -3764,6 +3809,7 @@ namespace ui
     }
 
     bool globalMenuOpen() { return g_open; }
+    float globalMenuBackdropBlur() { return g_open ? std::clamp(g_blurAmount, 0.0f, 1.0f) : 0.0f; }
     bool globalMenuBlocksInput() { return g_open; }
     GlobalTab globalMenuActiveTab() { return g_tab; }
 
@@ -3777,6 +3823,10 @@ namespace ui
             return;
 
         g_uiDt = std::clamp(io.DeltaTime, 0.001f, 0.05f);
+        {
+            const bool wantsBlur = g_tab == GlobalTab::Jogo && (g_jogoSubView == 0 || g_jogoSubView == 4);
+            g_blurAmount += ((wantsBlur ? 1.0f : 0.0f) - g_blurAmount) * smoothStepFactor(9.0f);
+        }
         g_menuGlowTime += g_uiDt;
         g_tabFade = std::min(1.0f, g_tabFade + smoothStepFactor(12.0f));
         g_tabSlide *= (1.0f - smoothStepFactor(14.0f));
@@ -3786,67 +3836,59 @@ namespace ui
             g_tab = GlobalTab::Configuracoes;
 
         // Ignore Escape/Backspace on the opening frame so stale keys never close the menu instantly
-        if (!g_justOpened && !g_bindCapture && (ImGui::IsKeyPressed(ImGuiKey_Escape, false) || ImGui::IsKeyPressed(ImGuiKey_Backspace, false)))
+        const bool backClicked = std::exchange(g_backRequested, false);
+        if (!g_justOpened && !g_bindCapture &&
+            (backClicked || ImGui::IsKeyPressed(ImGuiKey_Escape, false) || ImGui::IsKeyPressed(ImGuiKey_Backspace, false)))
         {
             if (!inGameplay)
             {
                 closeGlobalMenu();
                 return;
             }
+            // Back: a confirmation to its list, save / load / new game to the JOGO panel, the panel and every
+            // other screen to the hub, the hub closes the menu (the save pickup's menu closes from SALVAR).
             if (g_tab == GlobalTab::Jogo)
             {
+                int to = -1;
                 if (g_jogoConfirmSlot >= 0)
-                {
                     g_jogoConfirmSlot = -1;
-                    playMenuSfx(lcs::game::MenuSfx::Back);
-                    triggerViewTransition(-1.0f);
-                    return;
-                }
-                if (g_jogoSubView != 0 && !g_saveZone)
+                else if (g_jogoSubView == 1 || g_jogoSubView == 2 || g_jogoSubView == 3)
+                    to = g_saveZone ? -2 : 4;
+                else if (g_jogoSubView == 4 || g_jogoSubView == 5)
+                    to = 0;
+                else
+                    to = -2;
+                if (to == -2)
                 {
-                    g_jogoSubView = 0;
-                    playMenuSfx(lcs::game::MenuSfx::Back);
-                    triggerViewTransition(-1.0f);
+                    closeGlobalMenu();
                     return;
                 }
-                closeGlobalMenu();
+                if (to >= 0)
+                    g_jogoSubView = to;
+                playMenuSfx(lcs::game::MenuSfx::Back);
+                triggerViewTransition(-1.0f);
                 return;
             }
             g_tab = GlobalTab::Jogo;
+            g_jogoSubView = 0;
             playMenuSfx(lcs::game::MenuSfx::Back);
             triggerViewTransition(-1.0f);
             return;
         }
         g_justOpened = false;
 
-        // Global top-level tab switching with Q / E / L1 / R1 (disabled while inside a Save/Load sub-view
-        // and while a key is being rebound)
-        if (g_bindCapture)
+        // Q / E (LB / RB) step through MAPA / REGISTRO / PROGRESSO, as in GTA VI; in CONFIGURAÇÕES they
+        // step through its sub-tabs (drawTabConfiguracoes).
+        if (!g_bindCapture && inGameplay && isMapGroup(g_tab))
         {
-        }
-        else if (!inGameplay)
-        {
-            if (ImGui::IsKeyPressed(ImGuiKey_Q, false) || ImGui::IsKeyPressed(ImGuiKey_E, false))
+            static constexpr GlobalTab kGroup[3] = {GlobalTab::Mapa, GlobalTab::Registro, GlobalTab::Progresso};
+            int i = g_tab == GlobalTab::Mapa ? 0 : (g_tab == GlobalTab::Registro ? 1 : 2);
+            const int step = ImGui::IsKeyPressed(ImGuiKey_Q, false) ? -1 : (ImGui::IsKeyPressed(ImGuiKey_E, false) ? 1 : 0);
+            if (step != 0)
             {
-                const float dir = ImGui::IsKeyPressed(ImGuiKey_E, false) ? 1.0f : -1.0f;
-                g_tab = (g_tab == GlobalTab::Configuracoes) ? GlobalTab::Mods : GlobalTab::Configuracoes;
-                triggerViewTransition(dir);
-                playMenuSfx(lcs::game::MenuSfx::Move);
-            }
-        }
-        else if (!(g_tab == GlobalTab::Jogo && g_jogoSubView != 0))
-        {
-            constexpr int kN = static_cast<int>(GlobalTab::Count);
-            if (ImGui::IsKeyPressed(ImGuiKey_Q, false))
-            {
-                g_tab = static_cast<GlobalTab>((static_cast<int>(g_tab) - 1 + kN) % kN);
-                triggerViewTransition(-1.0f);
-                playMenuSfx(lcs::game::MenuSfx::Move);
-            }
-            if (ImGui::IsKeyPressed(ImGuiKey_E, false))
-            {
-                g_tab = static_cast<GlobalTab>((static_cast<int>(g_tab) + 1) % kN);
-                triggerViewTransition(1.0f);
+                i = (i + step + 3) % 3;
+                g_tab = kGroup[i];
+                triggerViewTransition(static_cast<float>(step));
                 playMenuSfx(lcs::game::MenuSfx::Move);
             }
         }
@@ -3878,18 +3920,18 @@ namespace ui
             default: break;
             }
 
-            // Show the global top bar on all tabs except the clean Image-8 JOGO hub
-            if (g_tab != GlobalTab::Jogo)
+            // MAPA / REGISTRO / PROGRESSO share GTA VI's tab bar; the other screens have their own titles.
+            if (isMapGroup(g_tab))
             {
-                drawGlobalTopBar(dl, L, inGameplay);
+                drawGlobalTopBar(dl, L);
                 // On MAPA, draw the real in-game clock ON TOP of the top bar (top-left, crisp white)
                 if (g_tab == GlobalTab::Mapa)
                 {
                     const auto snap = lcs::game::LCSTrainer::instance().read_snapshot();
                     char clkBuf[32];
                     std::snprintf(clkBuf, sizeof(clkBuf), "%02d:%02d", snap.clock_hour, snap.clock_minute);
-                    ImGui::PushFont(fontSemibold(), L.uf(22.0f));
-                    dl->AddText(ImVec2(L.u(32.0f), L.u(18.0f)), palette::u32(palette::kWhite), clkBuf);
+                    ImGui::PushFont(fontRegular(), L.uf(26.0f));
+                    dl->AddText(ImVec2(L.u(36.0f), L.rf(46.0f) - ImGui::GetFontSize() * 0.5f), palette::u32(palette::kWhite), clkBuf);
                     ImGui::PopFont();
                 }
             }

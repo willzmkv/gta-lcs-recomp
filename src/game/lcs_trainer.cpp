@@ -927,6 +927,7 @@ void LCSTrainer::tick(float dt_sec) {
             cur_in_mission = (*reinterpret_cast<const int32_t*>(space + flag) == 1);
         }
     }
+    m_in_mission_now = cur_in_mission;
     m_data_refresh_accum += dt_sec;
     const float refresh_interval = cur_in_mission ? 0.08f : 0.25f;
     if (cur_in_mission != m_was_in_mission || m_data_refresh_accum >= refresh_interval) {

@@ -22,6 +22,10 @@ bool is_blocking_game_input();
 // True if any ImGui element (F2, F5, notices, FPS counter) needs to be drawn this frame.
 bool has_visible_overlay();
 
+// How much the game frame behind the pause menu is blurred (0..1): the D3D12 backend blurs the
+// finished frame by this amount before drawing the menu over it.
+float menu_backdrop_blur();
+
 // Called right before Transition->PRESENT in D3D12 end_d3d12_frame_and_present().
 void render_d3d12(ID3D12GraphicsCommandList* cmd_list);
 
