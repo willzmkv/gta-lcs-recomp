@@ -3478,7 +3478,67 @@ int main(int argc, char* argv[]) {
                                 }
                                 if (s_vframes == 145) cap_frame("scratch/drive_side.bmp");
                             }
-                            if (s_vframes == 150) {
+                            // LCS_DIAG_DRIVE_TAXI=1 (with _MODEL=taxi:151): stay parked in the taxi with its
+                            // sub-mission help re-armed (script globals 2015 / 1082), capture it
+                            // (scratch/taxi_help.bmp), press the sub-mission key (Tab -> L1) and count over
+                            // 8 s how often GET_RANDOM_CHAR_IN_ZONE's last returned ped changes ([DriveTaxi]:
+                            // each change is a new fare highlighted; the flicker changed it every frame).
+                            if (std::getenv("LCS_DIAG_DRIVE_TAXI") && s_vframes >= 150) {
+                                static uint32_t s_tx0 = 0;
+                                static int s_tx_phase = 0;
+                                static int32_t s_tx_last = 0;
+                                static int s_tx_changes = 0;
+                                const uint64_t lb = image_game.get_load_bias();
+                                const uint64_t space = *reinterpret_cast<const uint64_t*>(lb + 0x8aab50ULL);  // CTheScripts::ScriptSpace
+                                const auto* last_ped = *reinterpret_cast<const int32_t* const*>(lb + 0x7fb300ULL);
+                                if (s_tx_phase == 0) {
+                                    if (space) {
+                                        reinterpret_cast<int32_t*>(space)[2015] = 0;
+                                        reinterpret_cast<int32_t*>(space)[1082] = 0;
+                                    }
+                                    s_tx0 = game_ms();
+                                    s_tx_phase = 1;
+                                }
+                                const uint32_t el = game_ms() - s_tx0;
+                                if (s_tx_phase == 1 && el >= 2000) { cap_frame("scratch/taxi_help.bmp"); s_tx_phase = 2; }
+                                if (s_tx_phase == 2 && el >= 6000) { set_hold_vk(9, true); s_tx_phase = 3; }
+                                if (s_tx_phase == 3 && el >= 6300) {
+                                    set_hold_vk(9, false);
+                                    s_tx_last = last_ped ? *last_ped : 0;
+                                    s_tx_phase = 4;
+                                }
+                                if (s_tx_phase == 4) {
+                                    const int32_t cur = last_ped ? *last_ped : 0;
+                                    if (cur != s_tx_last) { ++s_tx_changes; s_tx_last = cur; }
+                                    if (el >= 9000 && el < 9100) cap_frame("scratch/taxi_fare.bmp");
+                                    if (el >= 14300) {
+                                        const bool on_mission = space && reinterpret_cast<const int32_t*>(space)[561] != 0;
+                                        // Random peds (created-by 1 or mission-held 2) within 60 m of the taxi.
+                                        int near_peds = 0;
+                                        const uint64_t pool = **reinterpret_cast<const uint64_t* const*>(lb + 0x7f9a38ULL);
+                                        if (pool && s_veh) {
+                                            const uint64_t objs = *reinterpret_cast<const uint64_t*>(pool);
+                                            const auto* flags = *reinterpret_cast<const int8_t* const*>(pool + 8ULL);
+                                            const int32_t n = *reinterpret_cast<const int32_t*>(pool + 0x10ULL);
+                                            const float* vp = reinterpret_cast<const float*>(s_veh + 0x40ULL);
+                                            for (int32_t i = 0; i < n; ++i) {
+                                                if (flags[i] < 0) continue;
+                                                const uint64_t ped = objs + static_cast<uint64_t>(i) * 0xdc0ULL;
+                                                const uint8_t created = *reinterpret_cast<const uint8_t*>(ped + 0x1d8ULL);
+                                                const float* pp = reinterpret_cast<const float*>(ped + 0x40ULL);
+                                                const float dx = pp[0] - vp[0], dy = pp[1] - vp[1];
+                                                if ((created == 1 || created == 2) && dx * dx + dy * dy <= 3600.0f) ++near_peds;
+                                            }
+                                        }
+                                        std::cout << "  [DriveTaxi] on_mission=" << on_mission << " fare_changes_8s="
+                                                  << s_tx_changes << " random_peds_within_60m=" << near_peds
+                                                  << " fare_ped=" << (last_ped ? *last_ped : 0) << "\n" << std::flush;
+                                        std::cout << "  [VerifyDone] Drive taxi probe complete.\n" << std::flush;
+                                        break;
+                                    }
+                                }
+                            }
+                            if (s_vframes == 150 && !std::getenv("LCS_DIAG_DRIVE_TAXI")) {
                                 if (!s_veh || !s_in_vehicle_ctx) {
                                     std::cout << "  [VerifyDone] Drive probe: not in a vehicle.\n" << std::flush;
                                     break;
