@@ -249,3 +249,21 @@ Retorno do usuário (2026-12-01): o mundo sumindo em alta velocidade não aconte
 (detector `lcs_worlddrop.log` continua instalado); o giro da moto ao frear em curva não foi percebido
 (descartado); gotas de chuva na tela são recurso extra opcional (já funciona no Vice City Stories, pode ser
 portado depois). Próximo: menu estilo GTA VI (seção 7).
+
+## 9. Menu estilo GTA VI (2026-12-01, noite)
+
+Commits `ea7fa45` (backend: desfoque + captura assíncrona) e `b3bea2e` (menu). Estrutura do GTA VI com as
+cores do LCS:
+
+- Hub: painel à esquerda sobre o jogo desfocado (passe `apply_menu_blur` no D3D12), logo LCS, itens Mapa /
+  Jogo / Configurações / Mods / Trainer / Sair do jogo com os ícones do menu do iPad. Jogo abre o painel
+  Salvar / Carregar / Iniciar novo jogo; Mapa abre a barra MAPA / REGISTRO / PROGRESSO (Q/E). Sair pede
+  confirmação. Voltar sobe um nível; prompts do rodapé clicáveis.
+- Fundo: degradê carmim + skyline de Liberty City (máscara feita na carga a partir de
+  `assets/ipad/Textures_Shared/menu/Sub_menu_background.png`).
+- Save/load: cartão com print de cutscene da última missão (`src/game/lcs_save_thumbs.cpp`, grava
+  `thumbs/slot_<n>.bmp` ao salvar; `LCS_SAVE_THUMBS=0` desliga). Sem print: arte de loading do jogo.
+- Confirmações: personagens recortados das artes oficiais (`launcher/assets/characters/art_*.png`, gerados
+  por `tools/art/cut_characters.py` a partir de `Upscaled LCS Artworks/`, precisa de venv com rembg); Toni
+  vem de `launcher/assets/mainmenu/toni_main.png`. A arte encosta na borda em que está cortada.
+- Rig: `LCS_DIAG_MENU_SHOTS=1` captura todas as telas em `scratch/menu_*.bmp`.
