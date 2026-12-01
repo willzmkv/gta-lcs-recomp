@@ -244,3 +244,8 @@ Pendente:
   4 quadrantes espelhados da máscara (`hud_sitesniper.png`/`hud_sitelaser.png`) amostrados em REPEAT;
   agora ficam em clamp (`RenderBridge::set_texture_clamped`). Rig `LCS_DIAG_SCOPE=1|2`.
 - Depois: menu estilo GTA VI (seção 7).
+
+Retorno do usuário (2026-12-01): o mundo sumindo em alta velocidade não acontece mais nos testes dele
+(detector `lcs_worlddrop.log` continua instalado); o giro da moto ao frear em curva não foi percebido
+(descartado); gotas de chuva na tela são recurso extra opcional (já funciona no Vice City Stories, pode ser
+portado depois). Próximo: menu estilo GTA VI (seção 7).
