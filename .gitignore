@@ -100,3 +100,6 @@ Thumbs.db
 # Third-party fonts supplied locally (Pricedown Bl.otf): redistribution licence not checked
 /fonts/
 /src/Pricedown Bl.otf
+
+# World-drop detector output (lcs.exe, see docs/HANDOFF_RODADA4.md)
+/lcs_worlddrop*

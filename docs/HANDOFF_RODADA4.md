@@ -6,17 +6,15 @@ que foi descoberto por análise estática e o que falta fazer.
 
 ## 0. Regras do momento
 
-- **O usuário está testando o jogo.** Pediu: "Não fique dando build ainda… Pode ir corrigindo, mas
-  sem build". Não compile nem rode o rig até ele liberar. Antes de qualquer build, confira que não
-  há `lcs.exe` aberto (o deploy falha e você atrapalha o teste dele). Nunca mate processos dele.
+- Builds liberados de novo pelo usuário em 2026-12-01. Antes de qualquer build, confira que não há
+  `lcs.exe` aberto (o deploy falha e você atrapalha o teste dele). Nunca mate processos dele.
 - Testes do rig sempre com `LCS_HIDDEN_WINDOW=1` (a janela nunca pode aparecer).
 - Commits locais autorizados, etapa por etapa (inglês, terminando com
   `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`). **Push não autorizado** — perguntar.
-- Último build deployado = commit `0b48015`. Nele: setas inclinam a moto (testado no rig:
-  `LCS_DIAG_DRIVE_LEAN=40` empina, `38` abaixa a frente) e roda do mouse dá zoom nas miras em 1ª
-  pessoa (commit `4ed55b7`, **não testado** no rig ainda).
+- Último build deployado = commit `33bb616` (2026-12-01). O zoom das miras pela roda do mouse
+  (commit `4ed55b7`) continua **sem teste no rig**.
 
-## 1. Mudanças no working tree, sem commit e sem compilar
+## 1. Ícones das telas de ajuda — commit `68b3e8d`, verificado no rig
 
 Ícones das telas de ajuda. A caixa de ajuda do táxi mostrava um mouse com o botão direito: os
 textos do GXT pt-BR usam tokens `::BTNL1::`, `::BTNR1::`… desenhados pelo nosso overlay, e
@@ -77,7 +75,7 @@ Formato do main.scm Android (para quem continuar):
 
 ## 3. Achados da rodada 4
 
-### 3.1 Pisca do texto e do minimapa ao iniciar o táxi — causa encontrada, correção por fazer
+### 3.1 Pisca do texto e do minimapa ao iniciar o táxi — corrigido (commit `29e1a53`)
 
 Vídeo do usuário: `H:\Gravações OBS\2026-11-25 11-36-12.mp4` (4K, 60 fps; PyAV instalado). Quadro a
 quadro, o texto "Procure um passageiro." e um blip na borda do radar alternam a cada frame, sempre
@@ -100,8 +98,10 @@ Lógica da missão `TAXIDR` (script `0x4c0bb–0x4e26c`):
    desenhando com 1 frame de atraso.)
 
 Só a missão do táxi usa `0x2e2` (3 ocorrências, todas em `TAXIDR`), então dá para restringi-lo sem
-efeito colateral. **Correção planejada** (em `LcsDistance::install`, junto dos patches de população,
-com comentário explicando):
+efeito colateral. **Corrigido em 2026-12-01** (bloco 13 de `LcsDistance::install`). Rig
+`LCS_DIAG_DRIVE_TAXI` (táxi parado na Portland Blvd, Tab inicia a missão, conta trocas do último ped
+devolvido em 8 s): 183 sem a correção (`LCS_TAXI_FARE_FIX=0`), 0 com ela, 185 com
+`LCS_TAXI_FARE_RADIUS=150` ou ilimitado. Desenho:
 
 - Detour de 16 bytes em `0x3ec1a0` (início do caminho de aceite do `0x2e2`, logo após a checagem de
   z). Palavras originais a conferir antes de aplicar: `ldr x8, [x27]`; `mov x11, #0xb587`;
@@ -115,7 +115,10 @@ com comentário explicando):
   e o texto ficam estáveis; se não houver ped a menos de 60 m, o jogo mostra "TAXI1A" ("Não há
   nenhum passageiro por aqui…") a cada segundo, como no original.
 
-### 3.2 "As missões só ativam com 3 toques na buzina" — não explicado
+### 3.2 "As missões só ativam com 3 toques na buzina" — não reproduzido
+
+- Rig (`LCS_DIAG_DRIVE_TAXI=72`): **um** toque de 300 ms em H iniciou a missão (`G561 = 1`).
+  Falta o usuário confirmar no build novo.
 
 - Lançador `TAXIM` (script `0x1df92`): em loop WAIT 0, se o jogador dirige um táxi (modelos 151,
   166, 181), sem missão (G561 = 0, G2005 = 0), mostra a ajuda uma vez por 5 s e lê
@@ -146,16 +149,24 @@ com comentário explicando):
 - Moto: frear em curva gira ~3× mais em FPS alto (em reta está ok).
 - Costura nas rodas (pedir screenshot ao usuário).
 - Gotas de chuva na tela ausentes.
-- Mundo sumindo (não reproduzido).
+- **Mundo sumindo ao acelerar em alta velocidade** (relatado de novo em 2026-12-01). Screenshot do
+  usuário de 2026-11-25 07:38 (05:30, chuva, 96 fps, 3840×1620): chão, calçada, peds, carros, postes
+  e objetos pequenos visíveis; **prédios ausentes**; o carro do jogador aparece "fantasma" na metade
+  de baixo. Por que os testes antigos não reproduziam: os estágios do rig VERIFY desligam o HD World
+  (`set_radius(0)`) e usam distância 85 — o usuário usa `hd_radius=3`, distâncias 100.
+  `LCS_DIAG_DRIVE_FLY` restaura isso: 216 e 288 km/h, dia/noite/chuva, a 40 m e na altura da rua,
+  sem queda de draws. **Detector no jogo** (sempre ligado): queda brusca de draws grava
+  `lcs_worlddrop.log` (posição, câmera, FOV, hora, clima, velocidade, estado do HD) +
+  `lcs_worlddrop_N.bmp` na raiz. Pedir ao usuário para reproduzir e mandar esses arquivos.
+  Suspeita ainda em aberto: HD World (`lcs_world_hd.cpp`, ~linha 2071) marca a célula nativa atual
+  como coberta mesmo sem HD pronto quando há `native_chunk`.
 - Tabela exata do SpeedFX do SA (o exe da Steam não tem símbolos).
 - Registrar as rodadas 3 e 4 em `HANDOFF.md` / `DIAGNOSTICO.md`.
 - Perguntar ao usuário sobre push.
 
 ## 5. Ordem sugerida
 
-1. Quando o usuário liberar: `python tools/build.py --quick`; testar a ajuda do táxi (teclado e
-   controle) e o zoom da sniper pela roda; commit dos ícones.
-2. Implementar o filtro de raio do `0x2e2` (3.1), testar, commit.
-3. Investigar os "3 toques" (3.2) com log por frame.
-4. Medir timer/gorjeta (3.3) e decodificar as outras missões de veículo.
-5. Build LTO, atualizar os docs, perguntar sobre push.
+1. Analisar `lcs_worlddrop.log`/`.bmp` quando o usuário reproduzir o mundo sumindo.
+2. Testar o zoom da sniper pela roda (sonda nova: dar sniper, mirar, rolar, medir FOV).
+3. Medir timer/gorjeta (3.3) e decodificar as outras missões de veículo.
+4. Build LTO, atualizar os docs, perguntar sobre push.
