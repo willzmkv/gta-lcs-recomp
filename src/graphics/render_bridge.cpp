@@ -10,6 +10,7 @@
 #include "game/lcs_distance.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
@@ -1039,6 +1040,19 @@ bool RenderBridge::round_wheel_mesh(int32_t& count, uint32_t index_type, const v
                 }
                 std::fclose(f);
             }
+            // and its triangles: vertex ids, then position and texcoord per corner
+            const std::string tpath = "scratch/bike_tris_" + std::to_string(pa.vbo_id) + ".txt";
+            if (FILE* f = std::fopen(tpath.c_str(), "w")) {
+                for (size_t t = 0; t + 2 < tri.size(); t += 3) {
+                    for (int k = 0; k < 3; ++k) {
+                        int16_t p[3];
+                        pos(tri[t + k], p);
+                        std::fprintf(f, "%u %d %d %d %u %u%s", tri[t + k], p[0], p[1], p[2], vtx(tri[t + k])[ta.pointer],
+                                     vtx(tri[t + k])[ta.pointer + 1], k < 2 ? " | " : "\n");
+                    }
+                }
+                std::fclose(f);
+            }
         }
         if (s_diag && s_diag_n++ < 80) {
             std::cout << "[BikeWheel] tex " << m_bound_textures[0] << " vbo " << pa.vbo_id << " tris " << count / 3
@@ -1064,11 +1078,9 @@ bool RenderBridge::round_wheel_mesh(int32_t& count, uint32_t index_type, const v
     };
     // Bike wheels only split edges between vertices on the wheel's angular grid: the corners of its
     // polygon (the outermost vertices, evenly spaced) and, in later passes, the midpoints between
-    // them; the diagonals across the rim rings must be split too, or the PCJ-600's rim texture
-    // waves. The Sanchez (quantised with z at twice y's scale) tore its rim open with any edge across
-    // its rings split, its overlapping faces fighting through each other: for such meshes, and
-    // without an even grid, only edges along one circle (both ends within 3% of the same radius)
-    // are split. LCS_WHEEL_ROUND_BIKE_GRID=0 splits every edge.
+    // them; the diagonals across the rim rings must be split too, or the rim texture waves. Without
+    // an even grid, only edges along one circle (both ends within 3% of the same radius) are split.
+    // LCS_WHEEL_ROUND_BIKE_GRID=0 splits every edge.
     static const bool s_bike_grid = [] {
         const char* e = std::getenv("LCS_WHEEL_ROUND_BIKE_GRID");
         return !(e && e[0] == '0');
@@ -1116,17 +1128,7 @@ bool RenderBridge::round_wheel_mesh(int32_t& count, uint32_t index_type, const v
         radius_angle(p, rp, ap);
         radius_angle(q, rq, aq);
         if (bike) {
-            const bool ring = std::fabs(rp - rq) <= 0.03f * std::max(rp, rq);
-            if (grid_step <= 0.0f) {
-                if (!ring) return false;
-            } else if (!(on_grid(ap) && on_grid(aq))) {
-                return false;
-            } else if (std::fabs(kz - 1.0f) >= 0.05f && !ring) {
-                int16_t pp[3], pq[3];
-                pos(p, pp);
-                pos(q, pq);
-                if (pp[0] != pq[0]) return false;  // across the tyre's width
-            }
+            if (grid_step > 0.0f ? !(on_grid(ap) && on_grid(aq)) : std::fabs(rp - rq) > 0.03f * std::max(rp, rq)) return false;
         }
         return rp > rmin_split && rq > rmin_split && std::fabs(angle_delta(ap, aq)) > 0.02f;
     };
@@ -1195,7 +1197,28 @@ bool RenderBridge::round_wheel_mesh(int32_t& count, uint32_t index_type, const v
                 out.insert(out.end(), {a, mab, c, mab, b, c});
             } else if (n == 2) {
                 const uint32_t mbc = mid(b, c);
-                out.insert(out.end(), {mab, b, mbc, a, mab, mbc, a, mbc, c});
+                // The quad a, mab, mbc, c is cut along its shorter diagonal (ties by position), never
+                // by the corner order: double-sided meshes (the Sanchez's wheels) hold every face twice
+                // with opposite windings, and the copies fought through each other once curved if
+                // they were cut differently.
+                auto key = [&](uint32_t v) {
+                    int16_t p[3];
+                    pos(v, p);
+                    return std::array<int16_t, 3>{p[0], p[1], p[2]};
+                };
+                auto len2 = [&](uint32_t p, uint32_t q) {
+                    const auto kp = key(p), kq = key(q);
+                    const double dx = kp[0] - kq[0], dy = kp[1] - kq[1], dz = (kp[2] - kq[2]) * static_cast<double>(kz);
+                    return dx * dx + dy * dy + dz * dz;
+                };
+                const double d_a = len2(a, mbc), d_c = len2(mab, c);
+                const bool via_a = d_a != d_c ? d_a < d_c
+                                              : std::min(key(a), key(mbc)) < std::min(key(mab), key(c));
+                if (via_a) {
+                    out.insert(out.end(), {mab, b, mbc, a, mab, mbc, a, mbc, c});
+                } else {
+                    out.insert(out.end(), {mab, b, mbc, a, mab, c, mab, mbc, c});
+                }
             } else {
                 const uint32_t mbc = mid(b, c), mca = mid(c, a);
                 out.insert(out.end(), {a, mab, mca, mab, b, mbc, mca, mbc, c, mab, mbc, mca});
