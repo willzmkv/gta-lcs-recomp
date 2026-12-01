@@ -185,6 +185,10 @@ void on_upload_post(uint64_t lgl) {
     const std::string folder_lc = lower(folder);
     const bool bike = std::find(std::begin(kBikeTxds), std::end(kBikeTxds), std::string_view(folder_lc)) != std::end(kBikeTxds);
     lcs::graphics::RenderBridge::instance().set_texture_is_tyre(gl_id, name == "tyres" ? 1 : (hubcap ? 2 : (bike ? 3 : 0)));
+    // The sniper and laser scope masks are drawn as four mirrored quadrants meeting at the centre;
+    // sampled with repeat, each seam picked up the opposite edge (black) as a thin line through the
+    // middle of the scope.
+    lcs::graphics::RenderBridge::instance().set_texture_clamped(gl_id, name == "hud_sitesniper" || name == "hud_sitelaser");
     if (g_diag_names) {
         std::lock_guard<std::mutex> lock(g_seen_mtx);
         if (g_seen.insert(std::string(path)).second) {

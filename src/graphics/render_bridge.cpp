@@ -904,6 +904,29 @@ void RenderBridge::set_upload_filter(UploadFilter filter) {
     t_upload_filter = filter;
 }
 
+void RenderBridge::set_texture_clamped(uint32_t tex_id, bool clamped) {
+    if (tex_id == 0) return;
+    const bool was = m_clamped_textures.count(tex_id) != 0;
+    if (clamped == was) return;
+    uint32_t wrap_s = 0x812F, wrap_t = 0x812F;
+    if (clamped) {
+        m_clamped_textures.insert(tex_id);
+    } else {
+        // The GL name now holds another texture: give it the wrap mode the game asked for.
+        m_clamped_textures.erase(tex_id);
+        std::lock_guard<std::mutex> lock(m_mutex);
+        auto it = m_textures.find(tex_id);
+        wrap_s = it != m_textures.end() ? it->second.wrap_s : 0x2901;
+        wrap_t = it != m_textures.end() ? it->second.wrap_t : 0x2901;
+    }
+#if defined(LCS_ENABLE_D3D12)
+    if (m_backend == RenderBackend::Direct3D12 && d3d12::is_d3d12_initialized()) {
+        d3d12::set_d3d12_texture_param(tex_id, 0x2802, static_cast<int32_t>(wrap_s));
+        d3d12::set_d3d12_texture_param(tex_id, 0x2803, static_cast<int32_t>(wrap_t));
+    }
+#endif
+}
+
 void RenderBridge::set_texture_is_tyre(uint32_t tex_id, uint8_t kind) {
     if (tex_id == 0 || tex_id > (1u << 22)) return;
     if (kind != 2) m_hubcap_src.erase(tex_id);  // the GL name now holds another texture
@@ -2608,7 +2631,8 @@ void RenderBridge::gl_tex_parameteri(uint32_t target, uint32_t pname, int32_t pa
     }
 #if defined(LCS_ENABLE_D3D12)
     if (m_backend == RenderBackend::Direct3D12 && d3d12::is_d3d12_initialized()) {
-        d3d12::set_d3d12_texture_param(id, pname, param);
+        const bool wrap = pname == 0x2802 || pname == 0x2803;
+        d3d12::set_d3d12_texture_param(id, pname, wrap && m_clamped_textures.count(id) ? 0x812F : param);
     }
 #endif
 }

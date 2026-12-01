@@ -7,6 +7,7 @@
 #include <mutex>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 #include <array>
 
@@ -160,6 +161,9 @@ public:
     // The texture is the tyre tread (lcs_stochastic.cpp, by name): the wheel meshes drawn with it.
     // 1 = tyre tread, 2 = hubcap, 0 = neither
     void set_texture_is_tyre(uint32_t tex_id, uint8_t kind);
+    // The texture is sampled clamped whatever wrap mode the game asks for (lcs_stochastic.cpp, by
+    // name: the sniper and laser scope masks, drawn as four mirrored quadrants).
+    void set_texture_clamped(uint32_t tex_id, bool clamped);
     void set_stochastic_mode(int mode);
     void set_anisotropy(int max_anisotropy);  // mipmapped textures; 0/1 = trilinear
     void queue_ps2_post_process(const Ps2PostProcessParams& params);
@@ -422,7 +426,8 @@ private:
     uint32_t m_cached_prog_id = 0;
     GLProgramObject* m_cached_prog = nullptr;
     std::vector<GLBufferObject*> m_buffer_ptrs;
-    std::vector<uint8_t> m_tyre_textures;  // GL texture names of the tyre tread (set_texture_is_tyre)
+    std::vector<uint8_t> m_tyre_textures;
+    std::unordered_set<uint32_t> m_clamped_textures;  // set_texture_clamped  // GL texture names of the tyre tread (set_texture_is_tyre)
     struct WheelRoundEntry {
         uint64_t vbo_version = 0;
         uint64_t ebo_version = 0;
