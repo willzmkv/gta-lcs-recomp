@@ -1054,14 +1054,15 @@ bool RenderBridge::round_wheel_mesh(int32_t& count, uint32_t index_type, const v
         rmax = std::max(rmax, r);
     }
     if (rmax < 1.0f) return false;
-    // Hub centres and spokes are not split. Bike wheels keep everything inside the rim as it is
-    // (LCS_WHEEL_ROUND_RMIN_BIKE, default 0.75): the Sanchez's spokes end on a ring around 0.7 of
-    // the radius, and splitting there tore its rim open.
-    static const float s_rmin_bike = [] {
-        const char* e = std::getenv("LCS_WHEEL_ROUND_RMIN_BIKE");
-        return e ? static_cast<float>(std::atof(e)) : 0.75f;
+    const float rmin_split = 0.3f * rmax;  // hub centres and spokes are not split
+    // Bike wheels only split edges that run along one circle (both ends within 3% of the same
+    // radius): the Sanchez's spoke heads sit between its rim rings, and splitting the edges across
+    // them (LCS_WHEEL_ROUND_BIKE_RINGS=0 does) tore its rim open.
+    static const bool s_bike_rings = [] {
+        const char* e = std::getenv("LCS_WHEEL_ROUND_BIKE_RINGS");
+        return !(e && e[0] == '0');
     }();
-    const float rmin_split = (m_tyre_textures[m_bound_textures[0]] == 3 ? s_rmin_bike : 0.3f) * rmax;
+    const bool rings_only = s_bike_rings && m_tyre_textures[m_bound_textures[0]] == 3;
 
     auto angle_delta = [&](float a0, float a1) {
         float d = a1 - a0;
@@ -1073,6 +1074,7 @@ bool RenderBridge::round_wheel_mesh(int32_t& count, uint32_t index_type, const v
         float rp = 0, ap = 0, rq = 0, aq = 0;
         radius_angle(p, rp, ap);
         radius_angle(q, rq, aq);
+        if (rings_only && std::fabs(rp - rq) > 0.03f * std::max(rp, rq)) return false;
         return rp > rmin_split && rq > rmin_split && std::fabs(angle_delta(ap, aq)) > 0.02f;
     };
     auto degenerate = [&](uint32_t a, uint32_t b, uint32_t c) {
