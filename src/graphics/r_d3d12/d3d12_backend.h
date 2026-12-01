@@ -5,6 +5,7 @@
 #include "graphics/texture_pipeline.h"
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <vector>
 
@@ -110,6 +111,15 @@ void clear_d3d12_video_frame();
 void shutdown_d3d12();
 bool is_d3d12_initialized();
 void set_d3d12_screenshot_request(const char* filepath);
+// Copies the frame drawn so far (the 3D scene when called before the game's HUD) for a thumbnail.
+// The copy is read back asynchronously and handed to `done`, box-filtered down to out_w x out_h
+// RGBA, on the render thread once the GPU has finished it. One capture at a time: false while one
+// is pending or when nothing can be copied now.
+// Runs every frame right before the menus are drawn over the finished game frame (captures that must
+// leave out the port's own overlays, such as subtitles, call capture_d3d12_thumbnail from here).
+void set_d3d12_pre_overlay_hook(std::function<void()> hook);
+bool capture_d3d12_thumbnail(uint32_t out_w, uint32_t out_h,
+                             std::function<void(std::vector<uint8_t>&&, uint32_t, uint32_t)> done);
 
 using D3D12FastAttrRef = GLFastAttrRef;
 

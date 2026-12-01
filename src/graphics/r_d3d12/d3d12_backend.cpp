@@ -402,6 +402,18 @@ struct D3D12State {
     ComPtr<ID3D12DescriptorHeap> ps2_rtv_heap;
     ComPtr<ID3D12PipelineState> ps2_radiosity_pso;
     ComPtr<ID3D12PipelineState> ps2_composite_pso;
+    // Pause menu backdrop blur (apply_menu_blur): scene copy -> quarter size -> back, mixed by amount
+    ComPtr<ID3D12PipelineState> menu_blur_down_pso;
+    ComPtr<ID3D12PipelineState> menu_blur_up_pso;
+    // Thumbnail capture (capture_d3d12_thumbnail): readback of one frame, serviced in begin_d3d12_frame
+    ComPtr<ID3D12Resource> thumb_rb;
+    D3D12_PLACED_SUBRESOURCE_FOOTPRINT thumb_fp{};
+    UINT64 thumb_bytes = 0;
+    uint32_t thumb_src_w = 0, thumb_src_h = 0, thumb_out_w = 0, thumb_out_h = 0;
+    uint64_t thumb_fence = 0;   // 0: recorded this frame, not yet signalled
+    bool thumb_pending = false;
+    std::function<void(std::vector<uint8_t>&&, uint32_t, uint32_t)> thumb_done;
+    std::function<void()> pre_overlay_hook;
     uint32_t ps2_scene_copy_srv_slot = 0;
     uint32_t ps2_radiosity_srv_slot = 0;
     uint32_t ps2_history_srv_slot = 0;
@@ -2168,8 +2180,111 @@ void resize_d3d12_swapchain(uint32_t width, uint32_t height) {
     std::cout << "[D3D12] Swapchain resized to " << width << "x" << height << "\n";
 }
 
+static void service_thumbnail_readback() {
+    if (!g_d3d.thumb_pending || g_d3d.thumb_fence == 0 || g_d3d.fence->GetCompletedValue() < g_d3d.thumb_fence) return;
+    g_d3d.thumb_pending = false;
+    auto done = std::move(g_d3d.thumb_done);
+    g_d3d.thumb_done = nullptr;
+    void* mapped = nullptr;
+    D3D12_RANGE range{0, static_cast<SIZE_T>(g_d3d.thumb_bytes)};
+    if (!done || FAILED(g_d3d.thumb_rb->Map(0, &range, &mapped)) || !mapped) return;
+    const uint8_t* src = static_cast<const uint8_t*>(mapped) + g_d3d.thumb_fp.Offset;
+    const size_t pitch = g_d3d.thumb_fp.Footprint.RowPitch;
+    const uint32_t sw = g_d3d.thumb_src_w, sh = g_d3d.thumb_src_h;
+    const uint32_t ow = std::min(g_d3d.thumb_out_w, sw), oh = std::min(g_d3d.thumb_out_h, sh);
+    std::vector<uint8_t> out(static_cast<size_t>(ow) * oh * 4);
+    // Box filter over each output pixel's footprint (the source is RGBA8).
+    for (uint32_t y = 0; y < oh; ++y) {
+        const uint32_t y0 = y * sh / oh, y1 = std::max(y0 + 1, (y + 1) * sh / oh);
+        for (uint32_t x = 0; x < ow; ++x) {
+            const uint32_t x0 = x * sw / ow, x1 = std::max(x0 + 1, (x + 1) * sw / ow);
+            uint32_t acc[3] = {};
+            for (uint32_t yy = y0; yy < y1; ++yy) {
+                const uint8_t* row = src + yy * pitch;
+                for (uint32_t xx = x0; xx < x1; ++xx) {
+                    acc[0] += row[xx * 4]; acc[1] += row[xx * 4 + 1]; acc[2] += row[xx * 4 + 2];
+                }
+            }
+            const uint32_t n = (y1 - y0) * (x1 - x0);
+            uint8_t* d = &out[(static_cast<size_t>(y) * ow + x) * 4];
+            d[0] = static_cast<uint8_t>(acc[0] / n); d[1] = static_cast<uint8_t>(acc[1] / n);
+            d[2] = static_cast<uint8_t>(acc[2] / n); d[3] = 255;
+        }
+    }
+    D3D12_RANGE none{0, 0};
+    g_d3d.thumb_rb->Unmap(0, &none);
+    done(std::move(out), ow, oh);
+}
+
+void set_d3d12_pre_overlay_hook(std::function<void()> hook) {
+    g_d3d.pre_overlay_hook = std::move(hook);
+}
+
+bool capture_d3d12_thumbnail(uint32_t out_w, uint32_t out_h,
+                             std::function<void(std::vector<uint8_t>&&, uint32_t, uint32_t)> done) {
+    if (!g_d3d.initialized || !g_d3d.frame_recording || g_d3d.thumb_pending || !done) return false;
+    if (g_d3d.main_thread_id != 0 && GetCurrentThreadId() != g_d3d.main_thread_id) return false;
+    if (g_d3d.video_overlay_active || g_d3d.loading_bar_active || g_d3d.bound_fbo != 0) return false;
+    ID3D12Resource* backbuffer = g_d3d.render_targets[g_d3d.frame_index].Get();
+    if (!backbuffer) return false;
+    const D3D12_RESOURCE_DESC rt_desc = backbuffer->GetDesc();
+    if (!g_d3d.thumb_rb || g_d3d.thumb_src_w != rt_desc.Width || g_d3d.thumb_src_h != rt_desc.Height) {
+        UINT rows = 0;
+        UINT64 row_bytes = 0, total = 0;
+        D3D12_PLACED_SUBRESOURCE_FOOTPRINT fp{};
+        g_d3d.device->GetCopyableFootprints(&rt_desc, 0, 1, 0, &fp, &rows, &row_bytes, &total);
+        D3D12_HEAP_PROPERTIES heap{};
+        heap.Type = D3D12_HEAP_TYPE_READBACK;
+        D3D12_RESOURCE_DESC desc{};
+        desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+        desc.Width = total;
+        desc.Height = 1;
+        desc.DepthOrArraySize = 1;
+        desc.MipLevels = 1;
+        desc.SampleDesc.Count = 1;
+        desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+        ComPtr<ID3D12Resource> rb;
+        if (FAILED(g_d3d.device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COPY_DEST,
+                                                         nullptr, IID_PPV_ARGS(&rb)))) {
+            return false;
+        }
+        if (g_d3d.thumb_rb) g_d3d.retired_resources[g_d3d.frame_index].push_back(std::move(g_d3d.thumb_rb));
+        g_d3d.thumb_rb = std::move(rb);
+        g_d3d.thumb_fp = fp;
+        g_d3d.thumb_bytes = total;
+        g_d3d.thumb_src_w = static_cast<uint32_t>(rt_desc.Width);
+        g_d3d.thumb_src_h = rt_desc.Height;
+    }
+    auto barrier = [&](D3D12_RESOURCE_STATES before, D3D12_RESOURCE_STATES after) {
+        D3D12_RESOURCE_BARRIER b{};
+        b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+        b.Transition.pResource = backbuffer;
+        b.Transition.StateBefore = before;
+        b.Transition.StateAfter = after;
+        b.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+        g_d3d.command_list->ResourceBarrier(1, &b);
+    };
+    barrier(D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE);
+    D3D12_TEXTURE_COPY_LOCATION src_loc{};
+    src_loc.pResource = backbuffer;
+    src_loc.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+    D3D12_TEXTURE_COPY_LOCATION dst_loc{};
+    dst_loc.pResource = g_d3d.thumb_rb.Get();
+    dst_loc.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+    dst_loc.PlacedFootprint = g_d3d.thumb_fp;
+    g_d3d.command_list->CopyTextureRegion(&dst_loc, 0, 0, 0, &src_loc, nullptr);
+    barrier(D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
+    g_d3d.thumb_out_w = out_w;
+    g_d3d.thumb_out_h = out_h;
+    g_d3d.thumb_done = std::move(done);
+    g_d3d.thumb_fence = 0;
+    g_d3d.thumb_pending = true;
+    return true;
+}
+
 void begin_d3d12_frame() {
     if (!g_d3d.initialized || g_d3d.frame_recording) return;
+    service_thumbnail_readback();
     if (!g_d3d.tmp_audit_checked) {
         g_d3d.tmp_audit_checked = true;
         g_d3d.tmp_audit_enabled = (std::getenv("LCS_DIAG_AUDIT") != nullptr);
@@ -2699,6 +2814,184 @@ bool ensure_ps2_post_process_resources() {
 }
 
 } // namespace
+
+// The pause menu's hub shows the game blurred behind its panel, as GTA VI's does. Reuses the PS2
+// pipeline's full-size scene copy and quarter-size target: the finished frame is copied, reduced to a
+// quarter with a wide 20-tap filter, then drawn back over the frame through a 13-tap disc, mixed in by
+// `amount` (eased by the menu).
+static bool ensure_menu_blur_resources() {
+    if (!ensure_ps2_post_process_resources()) return false;
+    if (g_d3d.menu_blur_down_pso && g_d3d.menu_blur_up_pso) return true;
+    static constexpr const char* kVS = R"(
+        struct VSOut { float4 pos : SV_POSITION; float2 uv : TEXCOORD0; };
+        VSOut main(uint id : SV_VertexID) {
+            float2 pos[4] = { float2(-1.0, -1.0), float2(-1.0, 1.0), float2(1.0, -1.0), float2(1.0, 1.0) };
+            float2 uv[4]  = { float2(0.0, 1.0),   float2(0.0, 0.0),  float2(1.0, 1.0),  float2(1.0, 0.0) };
+            VSOut o;
+            o.pos = float4(pos[id], 0.0f, 1.0f);
+            o.uv  = uv[id];
+            return o;
+        }
+    )";
+    static constexpr const char* kDownPS = R"(
+        cbuffer MenuBlurCB : register(b0) { float4 texel; };   // xy: one full-size texel
+        Texture2D scene_tex : register(t0);
+        SamplerState lin_clamp : register(s0);
+        struct VSOut { float4 pos : SV_POSITION; float2 uv : TEXCOORD0; };
+        float4 main(VSOut i) : SV_TARGET {
+            float2 t = texel.xy;
+            float3 c = scene_tex.Sample(lin_clamp, i.uv + t * float2(-1.0, -1.0)).rgb +
+                       scene_tex.Sample(lin_clamp, i.uv + t * float2( 1.0, -1.0)).rgb +
+                       scene_tex.Sample(lin_clamp, i.uv + t * float2(-1.0,  1.0)).rgb +
+                       scene_tex.Sample(lin_clamp, i.uv + t * float2( 1.0,  1.0)).rgb;
+            float3 r1 = 0, r2 = 0;
+            [unroll] for (int k = 0; k < 8; ++k) {
+                float a = k * 0.785398f + 0.39f;
+                float2 d = float2(cos(a), sin(a));
+                r1 += scene_tex.Sample(lin_clamp, i.uv + d * t * 5.0f).rgb;
+                r2 += scene_tex.Sample(lin_clamp, i.uv + d.yx * float2(1.0, -1.0) * t * 10.0f).rgb;
+            }
+            return float4(c * 0.25f * 0.36f + r1 * 0.125f * 0.36f + r2 * 0.125f * 0.28f, 1.0f);
+        }
+    )";
+    static constexpr const char* kUpPS = R"(
+        cbuffer MenuBlurCB : register(b0) { float4 qtexel; float4 amount; };  // qtexel.xy: a quarter-size texel
+        Texture2D scene_tex : register(t0);
+        Texture2D blur_tex : register(t1);
+        SamplerState lin_clamp : register(s0);
+        struct VSOut { float4 pos : SV_POSITION; float2 uv : TEXCOORD0; };
+        float4 main(VSOut i) : SV_TARGET {
+            static const float2 kDisc[12] = {
+                float2(-0.326, -0.406), float2(-0.840, -0.074), float2(-0.696,  0.457), float2(-0.203,  0.621),
+                float2( 0.962, -0.195), float2( 0.473, -0.480), float2( 0.519,  0.767), float2( 0.185, -0.893),
+                float2( 0.507,  0.064), float2( 0.896,  0.412), float2(-0.322, -0.933), float2(-0.792, -0.598)
+            };
+            float3 b = blur_tex.Sample(lin_clamp, i.uv).rgb;
+            [unroll] for (int k = 0; k < 12; ++k)
+                b += blur_tex.Sample(lin_clamp, i.uv + kDisc[k] * qtexel.xy * 3.2f).rgb;
+            b /= 13.0f;
+            float3 s = scene_tex.Sample(lin_clamp, i.uv).rgb;
+            return float4(lerp(s, b, saturate(amount.x)), 1.0f);
+        }
+    )";
+    ComPtr<ID3DBlob> vs, down, up, err;
+    const UINT flags = D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL3;
+    auto compile = [&](const char* src, const char* target, ComPtr<ID3DBlob>& out) {
+        err.Reset();
+        if (FAILED(D3DCompile(src, std::strlen(src), nullptr, nullptr, nullptr, "main", target, flags, 0, &out, &err))) {
+            std::cerr << "[D3D12] Menu blur shader error: "
+                      << (err ? static_cast<const char*>(err->GetBufferPointer()) : "unknown") << "\n";
+            return false;
+        }
+        return true;
+    };
+    if (!compile(kVS, "vs_5_0", vs) || !compile(kDownPS, "ps_5_0", down) || !compile(kUpPS, "ps_5_0", up)) return false;
+    D3D12_GRAPHICS_PIPELINE_STATE_DESC desc{};
+    desc.pRootSignature = g_d3d.root_signature.Get();
+    desc.VS = {vs->GetBufferPointer(), vs->GetBufferSize()};
+    desc.PS = {down->GetBufferPointer(), down->GetBufferSize()};
+    desc.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+    desc.SampleMask = UINT_MAX;
+    desc.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
+    desc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+    desc.RasterizerState.DepthClipEnable = FALSE;
+    desc.DepthStencilState.DepthEnable = FALSE;
+    desc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+    desc.NumRenderTargets = 1;
+    desc.RTVFormats[0] = DXGI_FORMAT_R8G8B8A8_UNORM;
+    desc.SampleDesc.Count = 1;
+    if (FAILED(g_d3d.device->CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(&g_d3d.menu_blur_down_pso)))) return false;
+    desc.PS = {up->GetBufferPointer(), up->GetBufferSize()};
+    return SUCCEEDED(g_d3d.device->CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(&g_d3d.menu_blur_up_pso)));
+}
+
+static void apply_menu_blur(float amount) {
+    if (amount <= 0.003f || !g_d3d.initialized || !g_d3d.frame_recording) return;
+    if (g_d3d.video_overlay_active || g_d3d.loading_bar_active || g_d3d.bound_fbo != 0) return;
+    if (!ensure_menu_blur_resources()) return;
+    if (g_d3d.upload_cursors[g_d3d.frame_index] + 512 > kUploadBytesPerFrame ||
+        g_d3d.srv_cursors[g_d3d.frame_index] + 2 * kMaxSamplers > kSrvPerFrame) {
+        split_command_list_and_wait();
+    }
+    ID3D12Resource* backbuffer = g_d3d.render_targets[g_d3d.frame_index].Get();
+    if (!backbuffer) return;
+    auto transition = [&](ID3D12Resource* res, D3D12_RESOURCE_STATES before, D3D12_RESOURCE_STATES after) {
+        D3D12_RESOURCE_BARRIER b{};
+        b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+        b.Transition.pResource = res;
+        b.Transition.StateBefore = before;
+        b.Transition.StateAfter = after;
+        b.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+        g_d3d.command_list->ResourceBarrier(1, &b);
+    };
+    ID3D12DescriptorHeap* heaps[] = {g_d3d.gpu_srv_heap.Get(), g_d3d.sampler_heap.Get()};
+    g_d3d.command_list->SetDescriptorHeaps(2, heaps);
+    g_d3d.command_list->SetGraphicsRootSignature(g_d3d.root_signature.Get());
+
+    transition(backbuffer, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE);
+    transition(g_d3d.ps2_scene_copy_tex.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST);
+    g_d3d.command_list->CopyResource(g_d3d.ps2_scene_copy_tex.Get(), backbuffer);
+    transition(g_d3d.ps2_scene_copy_tex.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+    transition(backbuffer, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
+
+    D3D12_GPU_DESCRIPTOR_HANDLE clamp_samp_gpu = g_d3d.sampler_heap->GetGPUDescriptorHandleForHeapStart();
+    clamp_samp_gpu.ptr += static_cast<SIZE_T>(4) * 8 * g_d3d.sampler_descriptor_size;
+    auto bind_table = [&](uint32_t t0_slot, uint32_t t1_slot) {
+        uint32_t& srv_cursor = g_d3d.srv_cursors[g_d3d.frame_index];
+        const uint32_t dst = kPersistentSrvSlots + g_d3d.frame_index * kSrvPerFrame + srv_cursor;
+        srv_cursor += kMaxSamplers;
+        std::array<D3D12_CPU_DESCRIPTOR_HANDLE, kMaxSamplers> src_handles;
+        std::array<UINT, kMaxSamplers> src_sizes;
+        for (uint32_t i = 0; i < kMaxSamplers; ++i) src_handles[i] = cpu_srv_handle(i == 0 ? t0_slot : (i == 1 ? t1_slot : 0));
+        src_sizes.fill(1);
+        D3D12_CPU_DESCRIPTOR_HANDLE dst_start = gpu_srv_cpu_handle(dst);
+        UINT dst_size = kMaxSamplers;
+        g_d3d.device->CopyDescriptors(1, &dst_start, &dst_size, kMaxSamplers, src_handles.data(), src_sizes.data(),
+                                      D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+        g_d3d.command_list->SetGraphicsRootDescriptorTable(1, gpu_srv_gpu_handle(dst));
+    };
+
+    // 1. Scene -> quarter-size target
+    const uint32_t qw = std::max(1u, g_d3d.width / 4u), qh = std::max(1u, g_d3d.height / 4u);
+    UploadAllocation down_cb;
+    if (!alloc_upload_slice(256, 256, down_cb)) return;
+    const float down_data[4] = {1.0f / static_cast<float>(g_d3d.width), 1.0f / static_cast<float>(g_d3d.height), 0.0f, 0.0f};
+    std::memcpy(down_cb.cpu_ptr, down_data, sizeof(down_data));
+    transition(g_d3d.ps2_radiosity_tex.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
+    const D3D12_CPU_DESCRIPTOR_HANDLE q_rtv = g_d3d.ps2_rtv_heap->GetCPUDescriptorHandleForHeapStart();
+    const D3D12_VIEWPORT q_vp{0.0f, 0.0f, static_cast<float>(qw), static_cast<float>(qh), 0.0f, 1.0f};
+    const D3D12_RECT q_sc{0, 0, static_cast<LONG>(qw), static_cast<LONG>(qh)};
+    g_d3d.command_list->OMSetRenderTargets(1, &q_rtv, FALSE, nullptr);
+    g_d3d.command_list->RSSetViewports(1, &q_vp);
+    g_d3d.command_list->RSSetScissorRects(1, &q_sc);
+    g_d3d.command_list->SetPipelineState(g_d3d.menu_blur_down_pso.Get());
+    g_d3d.command_list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+    g_d3d.command_list->SetGraphicsRootConstantBufferView(0, down_cb.gpu_addr);
+    bind_table(g_d3d.ps2_scene_copy_srv_slot, 0);
+    g_d3d.command_list->SetGraphicsRootDescriptorTable(2, clamp_samp_gpu);
+    g_d3d.command_list->DrawInstanced(4, 1, 0, 0);
+    transition(g_d3d.ps2_radiosity_tex.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+
+    // 2. Quarter -> frame, mixed with the sharp copy by `amount`
+    UploadAllocation up_cb;
+    if (!alloc_upload_slice(256, 256, up_cb)) return;
+    const float up_data[8] = {1.0f / static_cast<float>(qw), 1.0f / static_cast<float>(qh), 0.0f, 0.0f,
+                              std::clamp(amount, 0.0f, 1.0f), 0.0f, 0.0f, 0.0f};
+    std::memcpy(up_cb.cpu_ptr, up_data, sizeof(up_data));
+    const D3D12_CPU_DESCRIPTOR_HANDLE rtv = current_rtv();
+    const D3D12_VIEWPORT full_vp{0.0f, 0.0f, static_cast<float>(g_d3d.width), static_cast<float>(g_d3d.height), 0.0f, 1.0f};
+    const D3D12_RECT full_sc{0, 0, static_cast<LONG>(g_d3d.width), static_cast<LONG>(g_d3d.height)};
+    g_d3d.command_list->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
+    g_d3d.command_list->RSSetViewports(1, &full_vp);
+    g_d3d.command_list->RSSetScissorRects(1, &full_sc);
+    g_d3d.command_list->SetPipelineState(g_d3d.menu_blur_up_pso.Get());
+    g_d3d.command_list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+    g_d3d.command_list->SetGraphicsRootConstantBufferView(0, up_cb.gpu_addr);
+    bind_table(g_d3d.ps2_scene_copy_srv_slot, g_d3d.ps2_radiosity_srv_slot);
+    g_d3d.command_list->SetGraphicsRootDescriptorTable(2, clamp_samp_gpu);
+    g_d3d.command_list->DrawInstanced(4, 1, 0, 0);
+    reset_draw_state_cache(false);
+}
 
 void apply_d3d12_ps2_post_process(const Ps2PostProcessParams& params) {
     if (!params.enabled || !g_d3d.initialized || !g_d3d.frame_recording) return;
@@ -4391,6 +4684,10 @@ void end_d3d12_frame_and_present(uint32_t sync_interval) {
         g_d3d.command_list->ClearRenderTargetView(current_rtv(), kDefaultBg, 0, nullptr);
     }
 
+    // The pause menu's hub blurs the game behind it (apply_menu_blur), then the menus are drawn over.
+    if (!g_d3d.loading_bar_active && g_d3d.pre_overlay_hook) g_d3d.pre_overlay_hook();
+    if (!g_d3d.loading_bar_active) apply_menu_blur(lcs::ui_overlay::menu_backdrop_blur());
+
     // Render Dear ImGui in-game menus (F2 Settings, F5 Trainer, Notices, FPS Counter) only when active
     if (!g_d3d.loading_bar_active && lcs::ui_overlay::has_visible_overlay()) {
         const D3D12_VIEWPORT ui_vp{0.0f, 0.0f, static_cast<float>(g_d3d.width), static_cast<float>(g_d3d.height), 0.0f, 1.0f};
@@ -4527,6 +4824,7 @@ void end_d3d12_frame_and_present(uint32_t sync_interval) {
     const uint64_t signal_val = g_d3d.next_fence_value++;
     g_d3d.command_queue->Signal(g_d3d.fence.Get(), signal_val);
     g_d3d.fence_values[g_d3d.frame_index] = signal_val;
+    if (g_d3d.thumb_pending && g_d3d.thumb_fence == 0) g_d3d.thumb_fence = signal_val;
     g_d3d.frame_index = g_d3d.swap_chain->GetCurrentBackBufferIndex();
 
     if (shot_rb && !pending_shot.empty()) {
@@ -4628,6 +4926,8 @@ void shutdown_d3d12() {
     g_d3d.ps2_history_tex.Reset();
     g_d3d.ps2_rtv_heap.Reset();
     g_d3d.ps2_radiosity_pso.Reset();
+    g_d3d.menu_blur_down_pso.Reset();
+    g_d3d.menu_blur_up_pso.Reset();
     g_d3d.ps2_composite_pso.Reset();
     g_d3d.ps2_scene_copy_srv_slot = 0;
     g_d3d.ps2_radiosity_srv_slot = 0;
