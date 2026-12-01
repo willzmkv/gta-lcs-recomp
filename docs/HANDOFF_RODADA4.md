@@ -115,6 +115,14 @@ devolvido em 8 s): 183 sem a correção (`LCS_TAXI_FARE_FIX=0`), 0 com ela, 185 
   e o texto ficam estáveis; se não houver ped a menos de 60 m, o jogo mostra "TAXI1A" ("Não há
   nenhum passageiro por aqui…") a cada segundo, como no original.
 
+### 3.1b Passageiro do táxi que nunca embarca — corrigido (commit `5b3ac10`)
+
+- Vídeo do usuário de 2026-12-01: a seta azul marcava um ped em outro nível (praça elevada, rua de
+  baixo). A busca aceita ±5 m de altura, mas o embarque exige táxi parado a 7 × 7 × 2 m. O filtro do
+  `0x2e2` agora também rejeita peds a mais de 1,5 m de altura do jogador (`LCS_TAXI_FARE_HEIGHT`).
+- Rig `LCS_DIAG_DRIVE_TAXI_PICK=1|2`: táxi parado passa em `IsVehicleStopped` 100% dos frames a 120
+  fps (também no meio-fio do usuário, 1042,1,-361,9); passageiro posto ao lado embarca em ~3 s.
+
 ### 3.2 "As missões só ativam com 3 toques na buzina" — não reproduzido
 
 - Rig (`LCS_DIAG_DRIVE_TAXI=72`): **um** toque de 300 ms em H iniciou a missão (`G561 = 1`).
@@ -147,7 +155,11 @@ devolvido em 8 s): 183 sem a correção (`LCS_TAXI_FARE_FIX=0`), 0 com ela, 185 
 ## 4. Outras pendências da semana
 
 - Moto: frear em curva gira ~3× mais em FPS alto (em reta está ok).
-- Costura nas rodas (pedir screenshot ao usuário).
+- **Costura nas rodas** (print do usuário de 2026-12-01): `tyres.pvr` é um atlas 2×2 (32×32 PVRTC2 em
+  `Textures_ETC_LOD`, depois 64×64 PVRTC4 em `Textures_ETC`) cujas faixas terminam numa listra clara
+  de borda dura; cada polígono do pneu mapeia uma faixa inteira → a linha se repete por polígono. O
+  decoder PVRTC faz wrap certo; forçar MIRRORED/CLAMP na textura não mudou nada. É o asset: só dá
+  para suavizar editando a textura (proposta ao usuário). `LCS_DIAG_TEXDUMP_ID` despeja texturas.
 - Gotas de chuva na tela ausentes.
 - **Mundo sumindo ao acelerar em alta velocidade** (relatado de novo em 2026-12-01). Screenshot do
   usuário de 2026-11-25 07:38 (05:30, chuva, 96 fps, 3840×1620): chão, calçada, peds, carros, postes
