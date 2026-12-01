@@ -4724,7 +4724,7 @@ int main(int argc, char* argv[]) {
                                     std::cout << "  [VerifyUnlocked] f=" << s_vframes << " inVeh=" << s_in_vehicle_ctx
                                               << " ws=" << static_cast<int>(ws_active)
                                               << " dev=" << static_cast<int>(lcs::game::LCSPrompts::instance().active_device()) << "\n" << std::flush;
-                                    s_vstage = 115; s_vframes = 0;
+                                    s_vstage = std::getenv("LCS_DIAG_SCOPE") ? 160 : 115; s_vframes = 0;
                                 }
                             } else {
                                 s_dis_zero_f = 0;
@@ -4733,6 +4733,27 @@ int main(int argc, char* argv[]) {
                                               << " ws=" << static_cast<int>(ws_active) << " gp=" << tr.is_in_gameplay()
                                               << " dis=" << dis << " draws=" << s_last_frame_draws << "\n" << std::flush;
                                 }
+                            }
+                        } else if (s_vstage == 160) {
+                            // LCS_DIAG_SCOPE=1: sniper rifle, hold aim (R1) on foot, capture the scope
+                            // (scratch/scope_0.bmp; =2 also zooms in with the wheel: scope_1.bmp).
+                            if (s_vframes == 1) {
+                                tr.give_weapon(28, 50);
+                                if (ui::globalMenuOpen()) {
+                                    ui::closeGlobalMenu();
+                                    lcs::graphics::set_menu_active(false);
+                                }
+                            }
+                            if (s_vframes == 90) lcs::input::InputSystem::instance().queue_joy_button_down(0, 7);
+                            if (s_vframes == 330) cap_frame("scratch/scope_0.bmp");
+                            if (std::atoi(std::getenv("LCS_DIAG_SCOPE")) >= 2 && s_vframes >= 340 && s_vframes < 520 && (s_vframes % 6) < 3) {
+                                pc_controls.on_mouse_wheel(120);
+                            }
+                            if (s_vframes == 600) cap_frame("scratch/scope_1.bmp");
+                            if (s_vframes == 620) {
+                                lcs::input::InputSystem::instance().queue_joy_button_up(0, 7);
+                                std::cout << "  [VerifyDone] Scope probe complete.\n" << std::flush;
+                                break;
                             }
                         } else if (s_vstage == 115) {
                             static bool s_got_help_shot = false;
