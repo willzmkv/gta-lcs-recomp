@@ -240,7 +240,7 @@ Feito (commits locais, sem push):
 
 Pendente:
 
-- **Scope da sniper**: rig `LCS_DIAG_SCOPE=2` captura `scratch/scope_0/1.bmp`; não identifiquei as
-  "linhas de repetição" no print 105339 (as linhas finas do retículo são do desenho original). Pedir ao
-  usuário para apontar no print.
+- ~~Scope da sniper~~ (feito): as linhas finas que cruzavam o centro, dentro do anel, eram as emendas dos
+  4 quadrantes espelhados da máscara (`hud_sitesniper.png`/`hud_sitelaser.png`) amostrados em REPEAT;
+  agora ficam em clamp (`RenderBridge::set_texture_clamped`). Rig `LCS_DIAG_SCOPE=1|2`.
 - Depois: menu estilo GTA VI (seção 7).
