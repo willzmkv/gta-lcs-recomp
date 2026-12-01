@@ -905,6 +905,7 @@ void RenderBridge::set_upload_filter(UploadFilter filter) {
 
 void RenderBridge::set_texture_is_tyre(uint32_t tex_id, uint8_t kind) {
     if (tex_id == 0 || tex_id > (1u << 22)) return;
+    if (kind != 2) m_hubcap_src.erase(tex_id);  // the GL name now holds another texture
     if (tex_id >= m_tyre_textures.size()) {
         if (!kind) return;
         m_tyre_textures.resize(static_cast<size_t>(tex_id) + 256u, 0);
@@ -1133,13 +1134,199 @@ bool RenderBridge::round_wheel_mesh(int32_t& count, uint32_t index_type, const v
     ebo->version++;
     entry = WheelRoundEntry{vbo->version, ebo->version, new_first, static_cast<int32_t>(tri.size()), true};
     static int s_logged = 0;
-    if (s_logged++ < 6) {
-        std::cout << "[RenderBridge] Wheel mesh rounded: vbo " << pa.vbo_id << ", " << count / 3 << " -> " << tri.size() / 3
+    if (s_logged++ < 6 || (std::getenv("LCS_DIAG_BIKE_WHEEL") && s_logged % 50 == 0)) {
+        std::cout << "[RenderBridge] Wheel mesh rounded (#" << s_logged << ", vbo bytes " << vbo->data.size() << "): vbo " << pa.vbo_id << ", " << count / 3 << " -> " << tri.size() / 3
                   << " triangles, +" << added.size() / stride << " vertices.\n";
     }
     count = entry.count;
     indices = reinterpret_cast<const void*>(new_first);
     return true;
+}
+
+// Hubcaps (wheel_*_q) hold a quarter of the wheel face with the hub in the texture's corner, and
+// every wedge of the hub (one per bolt) maps the sector from -180 degrees to -180 + 360 / wedges
+// around it. The texture does not match itself across that sector, so each wedge edge showed as a
+// light radial line. The first draw of a hubcap mesh measures its wedges from the texcoords; a copy
+// of the texture (kept at load, UploadFilter::KeepCopy) is faded towards the mean of both sector
+// edges near each edge, uploaded as a texture of its own and bound for that mesh's draws.
+// LCS_HUBCAP_SMOOTH=0 keeps the hubcaps as shipped.
+uint32_t RenderBridge::hubcap_texture_for_draw(int32_t count, uint32_t index_type, const void* indices) {
+#if defined(LCS_ENABLE_D3D12)
+    static const bool s_enabled = [] {
+        const char* e = std::getenv("LCS_HUBCAP_SMOOTH");
+        return !(e && e[0] == '0');
+    }();
+    if (!s_enabled || index_type != 0x1403 || count < 3) return 0;
+    if (m_backend != RenderBackend::Direct3D12 || !d3d12::is_d3d12_initialized()) return 0;
+    const uint32_t tex = m_bound_textures[0];
+    auto src_it = m_hubcap_src.find(tex);
+    if (src_it == m_hubcap_src.end() || src_it->second.rgba.empty()) return 0;
+    const HubcapSource& src = src_it->second;
+
+    auto& attribs = get_program_attribs(m_bound_program);
+    int32_t pos_loc = -1, uv_loc = -1;
+    float tp[2] = {1.0f, 1.0f};
+    if (auto it = m_programs.find(m_bound_program); it != m_programs.end()) {
+        const auto& al = it->second.attrib_locations;
+        if (auto f = al.find("in_position"); f != al.end()) pos_loc = f->second;
+        if (auto f = al.find("in_texcoord"); f != al.end()) uv_loc = f->second;
+        if (auto ul = it->second.uniform_locations.find("vc_ins_vec4_texture_params"); ul != it->second.uniform_locations.end()) {
+            uint32_t off = 0, sz = 0;
+            if (get_uniform_layout_offset(m_bound_program, ul->second, off, sz) && off + 8 <= it->second.uniform_staging.size())
+                std::memcpy(tp, it->second.uniform_staging.data() + off, sizeof(tp));
+        }
+    }
+    if (pos_loc < 0 || pos_loc >= 16 || uv_loc < 0 || uv_loc >= 16) return 0;
+    const auto& pa = attribs[pos_loc];
+    const auto& ta = attribs[uv_loc];
+    if (!pa.enabled || !ta.enabled || pa.vbo_id == 0 || ta.vbo_id != pa.vbo_id || pa.type != 0x1402 || ta.type != 0x1401 ||
+        pa.stride <= 0 || ta.stride != pa.stride) {
+        return 0;
+    }
+    GLBufferObject* vbo = lookup_buffer_fast(pa.vbo_id);
+    GLBufferObject* ebo = lookup_buffer_fast(m_bound_element_buffer);
+    if (!vbo || !ebo) return 0;
+    const uint64_t first = reinterpret_cast<uint64_t>(indices);
+    const uint64_t key = (static_cast<uint64_t>(pa.vbo_id) * 0x9E3779B1ull) ^ (static_cast<uint64_t>(m_bound_element_buffer) << 21) ^
+                         first ^ (static_cast<uint64_t>(count) << 44) ^ (static_cast<uint64_t>(tex) << 52);
+    HubcapMesh& mesh = m_hubcap_mesh[key];
+    if (mesh.vbo_version != vbo->version || mesh.ebo_version != ebo->version) {
+        mesh = HubcapMesh{vbo->version, ebo->version, 0, {0.0f, 0.0f}};
+        const size_t stride = static_cast<size_t>(pa.stride);
+        const size_t verts = vbo->data.size() / stride;
+        if (first + static_cast<size_t>(count) * 2u > ebo->data.size()) return 0;
+        std::vector<uint16_t> ids(static_cast<size_t>(count));
+        std::memcpy(ids.data(), ebo->data.data() + first, ids.size() * 2u);
+        float rmax = 0.0f;
+        for (uint16_t v : ids) {
+            if (v >= verts) return 0;
+            int16_t p[3];
+            std::memcpy(p, vbo->data.data() + v * stride + pa.pointer, 6);
+            rmax = std::max(rmax, std::sqrt(static_cast<float>(p[1]) * p[1] + static_cast<float>(p[2]) * p[2]));
+        }
+        if (rmax < 1.0f) return 0;
+        // The hub: its texcoord is the sector's centre.
+        double cu = 0.0, cv = 0.0;
+        int hubs = 0;
+        for (uint16_t v : ids) {
+            int16_t p[3];
+            std::memcpy(p, vbo->data.data() + v * stride + pa.pointer, 6);
+            if (std::sqrt(static_cast<float>(p[1]) * p[1] + static_cast<float>(p[2]) * p[2]) < 0.05f * rmax) {
+                const uint8_t* uv = vbo->data.data() + v * stride + ta.pointer;
+                cu += uv[0];
+                cv += uv[1];
+                ++hubs;
+            }
+        }
+        if (hubs == 0) return 0;
+        cu /= hubs;
+        cv /= hubs;
+        // The angles the outer vertices map to around it: one sector from -180 degrees.
+        float lo = 1e9f, hi = -1e9f;
+        for (uint16_t v : ids) {
+            int16_t p[3];
+            std::memcpy(p, vbo->data.data() + v * stride + pa.pointer, 6);
+            if (std::sqrt(static_cast<float>(p[1]) * p[1] + static_cast<float>(p[2]) * p[2]) < 0.5f * rmax) continue;
+            const uint8_t* uv = vbo->data.data() + v * stride + ta.pointer;
+            const double du = uv[0] - cu, dv = uv[1] - cv;
+            if (du * du + dv * dv < 400.0) continue;
+            float a = static_cast<float>(std::atan2(dv, du) * 57.29577951);
+            if (a > 90.0f) a -= 360.0f;
+            lo = std::min(lo, a);
+            hi = std::max(hi, a);
+        }
+        const float span = hi - lo;
+        const int n = span > 1.0f ? static_cast<int>(std::lround(360.0f / span)) : 0;
+        if (n >= 3 && n <= 12 && std::fabs(360.0f / n - span) <= 4.0f && std::fabs(lo + 180.0f) <= 4.0f) {
+            mesh.sectors = static_cast<uint8_t>(n);
+            mesh.centre[0] = static_cast<float>(cu / 255.0 * tp[0] * src.width);
+            mesh.centre[1] = static_cast<float>(cv / 255.0 * tp[1] * src.height);
+        }
+        static int s_logged = 0;
+        if (s_logged++ < 8) {
+            std::cout << "[RenderBridge] Hubcap mesh (texture " << tex << ", vbo " << pa.vbo_id << "): sector " << lo << ".." << hi
+                      << " degrees -> " << static_cast<int>(mesh.sectors) << " wedges.\n";
+        }
+    }
+    if (mesh.sectors == 0) return 0;
+
+    HubcapDerived& derived = m_hubcap_derived[(static_cast<uint64_t>(tex) << 8) | mesh.sectors];
+    if (derived.id != 0 && derived.generation == src.generation) return derived.id;
+
+    // Fade towards the mean of both sector edges (sampled at the same radius) near each edge.
+    const uint32_t w = src.width, h = src.height;
+    const float cx = mesh.centre[0], cy = mesh.centre[1];
+    const float sector = 360.0f / mesh.sectors, fade = sector / 8.0f;
+    constexpr float kDeg = 3.14159265f / 180.0f;
+    auto sample = [&](float x, float y, float out[4]) {
+        x = std::clamp(x - 0.5f, 0.0f, static_cast<float>(w - 1));
+        y = std::clamp(y - 0.5f, 0.0f, static_cast<float>(h - 1));
+        const uint32_t x0 = static_cast<uint32_t>(x), y0 = static_cast<uint32_t>(y);
+        const uint32_t x1 = std::min(x0 + 1, w - 1), y1 = std::min(y0 + 1, h - 1);
+        const float fx = x - x0, fy = y - y0;
+        for (int c = 0; c < 4; ++c) {
+            const float a = src.rgba[(y0 * w + x0) * 4 + c] * (1 - fx) + src.rgba[(y0 * w + x1) * 4 + c] * fx;
+            const float b = src.rgba[(y1 * w + x0) * 4 + c] * (1 - fx) + src.rgba[(y1 * w + x1) * 4 + c] * fx;
+            out[c] = a * (1 - fy) + b * fy;
+        }
+    };
+    std::vector<uint8_t> rgba = src.rgba;
+    for (uint32_t y = 0; y < h; ++y) {
+        for (uint32_t x = 0; x < w; ++x) {
+            const float dx = x + 0.5f - cx, dy = y + 0.5f - cy;
+            const float r = std::sqrt(dx * dx + dy * dy);
+            if (r < 0.5f) continue;
+            float a = std::atan2(dy, dx) / kDeg;
+            if (a > 90.0f) a -= 360.0f;
+            const float t = a + 180.0f;
+            if (t < -2.0f || t > sector + 2.0f) continue;
+            const float tc = std::clamp(t, 0.0f, sector);
+            float k = tc < fade ? tc / fade : (tc > sector - fade ? (sector - tc) / fade : 1.0f);
+            if (k >= 1.0f) continue;
+            k = k * k * (3.0f - 2.0f * k);
+            float ea[4], eb[4];
+            sample(cx - r, cy, ea);
+            sample(cx + r * std::cos((sector - 180.0f) * kDeg), cy + r * std::sin((sector - 180.0f) * kDeg), eb);
+            uint8_t* px = &rgba[(static_cast<size_t>(y) * w + x) * 4];
+            for (int c = 0; c < 4; ++c) {
+                const float mean = 0.5f * (ea[c] + eb[c]);
+                px[c] = static_cast<uint8_t>(std::clamp(std::lround(mean + (px[c] - mean) * k), 0L, 255L));
+            }
+        }
+    }
+    // Clamped: the sector's edges run along the texture's last row and column, where repeat blended
+    // in the first ones (the hubcap texcoords stay within 0..1.004).
+    const uint32_t wrap_s = 0x812F, wrap_t = 0x812F;
+    uint32_t mag = 0x2600, min = 0x2600;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (auto it = m_textures.find(tex); it != m_textures.end()) {
+            mag = it->second.mag_filter; min = it->second.min_filter;
+        }
+    }
+    uint32_t mips = 1;
+    if (wants_mip_chain(min)) mips = build_mip_chain(rgba, w, h);
+    if (derived.id == 0) derived.id = m_next_derived_texture++;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        auto& t = m_textures[derived.id];
+        t.id = derived.id; t.target = 0x0DE1; t.width = w; t.height = h;
+        t.internal_format = kGLRGBA; t.format = kGLRGBA; t.type = 0x1401u;
+        t.wrap_s = wrap_s; t.wrap_t = wrap_t; t.mag_filter = mag; t.min_filter = min;
+    }
+    d3d12::upload_d3d12_texture_rgba8(derived.id, w, h, std::move(rgba), mips);
+    d3d12::set_d3d12_texture_param(derived.id, 0x2802, static_cast<int32_t>(wrap_s));
+    d3d12::set_d3d12_texture_param(derived.id, 0x2803, static_cast<int32_t>(wrap_t));
+    d3d12::set_d3d12_texture_param(derived.id, 0x2800, static_cast<int32_t>(mag));
+    d3d12::set_d3d12_texture_param(derived.id, 0x2801, static_cast<int32_t>(min));
+    derived.generation = src.generation;
+    std::cout << "[RenderBridge] Hubcap texture " << tex << " (" << w << "x" << h << ", " << static_cast<int>(mesh.sectors)
+              << " wedges) smoothed as texture " << derived.id << ".\n";
+    return derived.id;
+#else
+    (void)count; (void)index_type; (void)indices;
+    return 0;
+#endif
 }
 
 // LCS_DIAG_TYRE_MESH=1: the first draws with the tyre texture log their vertex layout (attribute
@@ -1177,9 +1364,11 @@ void RenderBridge::diag_tyre_mesh(int32_t count, uint32_t index_type, const void
         }
     }
     // Full dump of the first mesh: x, radius, angle, u, v of every vertex it uses (scratch/tyre_mesh.txt).
-    static bool s_dumped = false;
-    if (!s_dumped && m_tyre_textures[m_bound_textures[0]] == 1) {
-        s_dumped = true;
+    // (every tyre mesh: scratch/tyre_mesh_<vbo>_<first>.txt, the first up to 24)
+    static std::set<uint64_t> s_dumped_meshes;
+    const uint64_t dump_key = (static_cast<uint64_t>(m_bound_element_buffer) << 40) ^ reinterpret_cast<uint64_t>(indices) ^ (static_cast<uint64_t>(count) << 24);
+    const uint8_t dump_kind = m_tyre_textures[m_bound_textures[0]];
+    if ((dump_kind == 1 || dump_kind == 2) && s_dumped_meshes.size() < 24 && s_dumped_meshes.insert(dump_key).second) {
         auto& at = get_program_attribs(m_bound_program);
         int32_t pl = -1, tl = -1;
         if (auto it = m_programs.find(m_bound_program); it != m_programs.end()) {
@@ -1189,8 +1378,19 @@ void RenderBridge::diag_tyre_mesh(int32_t count, uint32_t index_type, const void
         const GLBufferObject* eb = lookup_buffer_fast(m_bound_element_buffer);
         const GLBufferObject* vb = (pl >= 0 && pl < 16) ? lookup_buffer_fast(at[pl].vbo_id) : nullptr;
         if (eb && vb && tl >= 0 && tl < 16 && index_type == 0x1403) {
-            if (FILE* f = std::fopen("scratch/tyre_mesh.txt", "w")) {
-                const size_t first = reinterpret_cast<uint64_t>(indices);
+            const size_t first = reinterpret_cast<uint64_t>(indices);
+            const std::string path = "scratch/tyre_mesh_k" + std::to_string(dump_kind) + "_t" + std::to_string(m_bound_textures[0]) + "_" +
+                                     std::to_string(at[pl].vbo_id) + "_" + std::to_string(first) + ".txt";
+            if (FILE* f = std::fopen(path.c_str(), "w")) {
+                float tp[4] = {};
+                if (auto it = m_programs.find(m_bound_program); it != m_programs.end()) {
+                    if (auto ul = it->second.uniform_locations.find("vc_ins_vec4_texture_params"); ul != it->second.uniform_locations.end()) {
+                        uint32_t off = 0, sz = 0;
+                        if (get_uniform_layout_offset(m_bound_program, ul->second, off, sz) && off + 16 <= it->second.uniform_staging.size())
+                            std::memcpy(tp, it->second.uniform_staging.data() + off, sizeof(tp));
+                    }
+                }
+                std::fprintf(f, "# texture_params %g %g %g %g count %d\n", tp[0], tp[1], tp[2], tp[3], count);
                 std::fprintf(f, "# index v x r angle_deg u v\n");
                 for (int32_t k = 0; k < count && first + (k + 1) * 2u <= eb->data.size(); ++k) {
                     uint16_t v = 0;
@@ -2219,6 +2419,13 @@ void RenderBridge::gl_compressed_tex_image_2d(uint32_t target, int32_t level, ui
         std::cout << "[RenderBridge] Tyre tread smoothed (" << width << "x" << height << ", texture "
                   << m_bound_textures[m_active_tex_unit] << ").\n";
     }
+    if (upload_filter == UploadFilter::KeepCopy && m_bound_textures[m_active_tex_unit] != 0) {
+        auto& src = m_hubcap_src[m_bound_textures[m_active_tex_unit]];
+        src.width = static_cast<uint32_t>(width);
+        src.height = static_cast<uint32_t>(height);
+        src.rgba.assign(rgba.begin(), rgba.begin() + static_cast<size_t>(width) * height * 4u);
+        src.generation = ++m_hubcap_generation;
+    }
     const auto t1 = s_tex_audit ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
 
     static bool s_logged_first = false;
@@ -3050,12 +3257,17 @@ void RenderBridge::gl_draw_elements(uint32_t mode, int32_t count, uint32_t type,
         }
         m_draw_records.push_back(rec);
     }
+    uint32_t hubcap_tex = 0;  // the hubcap's smoothed copy, bound for this draw only
     if (m_bound_textures[0] < m_tyre_textures.size() && m_tyre_textures[m_bound_textures[0]]) {
         static const bool s_diag_tyre = std::getenv("LCS_DIAG_TYRE_MESH") != nullptr;
         if (s_diag_tyre) diag_tyre_mesh(count, type, indices);
+        if (m_tyre_textures[m_bound_textures[0]] == 2) hubcap_tex = hubcap_texture_for_draw(count, type, indices);
         round_wheel_mesh(count, type, indices);  // may switch to the rounded copy of the mesh
     }
+    const uint32_t saved_tex0 = m_bound_textures[0];
+    if (hubcap_tex) m_bound_textures[0] = hubcap_tex;
     dispatch_d3d12_draw(mode, 0, count, true, type, indices);
+    m_bound_textures[0] = saved_tex0;
 }
 
 RenderBridge::BatchProgramView RenderBridge::get_batch_program_view(uint32_t program_id) {
@@ -3103,12 +3315,17 @@ bool RenderBridge::get_uniform_layout_offset(uint32_t program_id, int32_t locati
 void RenderBridge::draw_elements_batched_compact(uint32_t mode, int32_t count, uint32_t type,
                                                  const void* indices, uint32_t uniform_copy_bytes) {
     m_draw_calls++;
+    uint32_t hubcap_tex = 0;  // the hubcap's smoothed copy, bound for this draw only
     if (m_bound_textures[0] < m_tyre_textures.size() && m_tyre_textures[m_bound_textures[0]]) {
         static const bool s_diag_tyre = std::getenv("LCS_DIAG_TYRE_MESH") != nullptr;
         if (s_diag_tyre) diag_tyre_mesh(count, type, indices);
+        if (m_tyre_textures[m_bound_textures[0]] == 2) hubcap_tex = hubcap_texture_for_draw(count, type, indices);
         round_wheel_mesh(count, type, indices);  // may switch to the rounded copy of the mesh
     }
+    const uint32_t saved_tex0 = m_bound_textures[0];
+    if (hubcap_tex) m_bound_textures[0] = hubcap_tex;
     dispatch_d3d12_draw(mode, 0, count, true, type, indices, uniform_copy_bytes);
+    m_bound_textures[0] = saved_tex0;
 }
 
 void RenderBridge::gl_get_integerv(uint32_t pname, int32_t* params) {

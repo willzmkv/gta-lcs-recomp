@@ -149,8 +149,14 @@ void on_upload_pre(uint64_t lgl) {
         const char* e = std::getenv("LCS_TYRE_SMOOTH");
         return !(e && e[0] == '0');
     }();
-    const bool tyre = s_tyre_smooth && upload_base_name(lgl) == "tyres";
-    RenderBridge::set_upload_filter(tyre ? RenderBridge::UploadFilter::TyreBands : RenderBridge::UploadFilter::None);
+    const std::string name = upload_base_name(lgl);
+    const bool tyre = s_tyre_smooth && name == "tyres";
+    // Hubcaps (wheel_<type>_q): their decoded pixels are kept for the smoothed copy that
+    // RenderBridge::hubcap_texture_for_draw builds once it knows how the wheel maps them.
+    const bool hubcap = name.size() > 8 && name.rfind("wheel_", 0) == 0 && name.compare(name.size() - 2, 2, "_q") == 0;
+    RenderBridge::set_upload_filter(tyre     ? RenderBridge::UploadFilter::TyreBands
+                                    : hubcap ? RenderBridge::UploadFilter::KeepCopy
+                                             : RenderBridge::UploadFilter::None);
 }
 
 // Runs right after uploadPVRTexture/uploadPNGTexture returns. The recycler can hand an old GL

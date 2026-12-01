@@ -154,7 +154,8 @@ public:
     // Textures the port reworks as they load, from the user's original data (nothing is shipped):
     // lcs_stochastic.cpp names the next upload right before the game's uploadPVRTexture, on the
     // uploading thread, and the decoded pixels are filtered before the mip chain is built.
-    enum class UploadFilter { None, TyreBands };
+    // KeepCopy: the decoded pixels are also kept for a derived texture built later (hubcaps).
+    enum class UploadFilter { None, TyreBands, KeepCopy };
     static void set_upload_filter(UploadFilter filter);
     // The texture is the tyre tread (lcs_stochastic.cpp, by name): the wheel meshes drawn with it.
     // 1 = tyre tread, 2 = hubcap, 0 = neither
@@ -432,6 +433,27 @@ private:
     std::unordered_map<uint64_t, WheelRoundEntry> m_wheel_rounded;  // per wheel mesh draw
     void diag_tyre_mesh(int32_t count, uint32_t index_type, const void* indices);
     bool round_wheel_mesh(int32_t& count, uint32_t index_type, const void*& indices);
+    // Hubcaps (wheel_*_q): see hubcap_texture_for_draw.
+    struct HubcapSource {
+        uint32_t width = 0, height = 0;
+        std::vector<uint8_t> rgba;  // level 0 as decoded
+        uint32_t generation = 0;
+    };
+    struct HubcapMesh {
+        uint64_t vbo_version = 0, ebo_version = 0;
+        uint8_t sectors = 0;        // wedges around the hub (0: not a sector-mapped hubcap)
+        float centre[2] = {};       // hub centre in texels
+    };
+    struct HubcapDerived {
+        uint32_t generation = 0;
+        uint32_t id = 0;
+    };
+    std::unordered_map<uint32_t, HubcapSource> m_hubcap_src;       // by GL texture name
+    std::unordered_map<uint64_t, HubcapMesh> m_hubcap_mesh;        // by mesh draw
+    std::unordered_map<uint64_t, HubcapDerived> m_hubcap_derived;  // by texture name and sector count
+    uint32_t m_hubcap_generation = 0;
+    uint32_t m_next_derived_texture = 0x3f000000u;
+    uint32_t hubcap_texture_for_draw(int32_t count, uint32_t index_type, const void* indices);
     uint64_t m_buffer_delete_epoch = 0;
     uint64_t m_buffer_table_epoch = 1;
 
