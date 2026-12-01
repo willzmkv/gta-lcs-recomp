@@ -3488,6 +3488,8 @@ int main(int argc, char* argv[]) {
                                 static int s_tx_phase = 0;
                                 static int32_t s_tx_last = 0;
                                 static int s_tx_changes = 0;
+                                // LCS_DIAG_DRIVE_TAXI=vk: the key pressed once (default 9 = Tab, sub-mission; 72 = H, horn)
+                                static const int s_tx_vk = std::max(9, std::atoi(std::getenv("LCS_DIAG_DRIVE_TAXI")));
                                 const uint64_t lb = image_game.get_load_bias();
                                 const uint64_t space = *reinterpret_cast<const uint64_t*>(lb + 0x8aab50ULL);  // CTheScripts::ScriptSpace
                                 const auto* last_ped = *reinterpret_cast<const int32_t* const*>(lb + 0x7fb300ULL);
@@ -3501,9 +3503,9 @@ int main(int argc, char* argv[]) {
                                 }
                                 const uint32_t el = game_ms() - s_tx0;
                                 if (s_tx_phase == 1 && el >= 2000) { cap_frame("scratch/taxi_help.bmp"); s_tx_phase = 2; }
-                                if (s_tx_phase == 2 && el >= 6000) { set_hold_vk(9, true); s_tx_phase = 3; }
+                                if (s_tx_phase == 2 && el >= 6000) { set_hold_vk(s_tx_vk, true); s_tx_phase = 3; }
                                 if (s_tx_phase == 3 && el >= 6300) {
-                                    set_hold_vk(9, false);
+                                    set_hold_vk(s_tx_vk, false);
                                     s_tx_last = last_ped ? *last_ped : 0;
                                     s_tx_phase = 4;
                                 }
