@@ -184,3 +184,25 @@ devolvido em 8 s): 183 sem a correção (`LCS_TAXI_FARE_FIX=0`), 0 com ela, 185 
 2. Testar o zoom da sniper pela roda (sonda nova: dar sniper, mirar, rolar, medir FOV).
 3. Medir timer/gorjeta (3.3) e decodificar as outras missões de veículo.
 4. Build LTO, atualizar os docs, perguntar sobre push.
+
+## 6. Pendências do feedback de 2026-12-01 10:57 (não iniciadas)
+
+Arquivos do usuário: vídeo `H:\Gravações OBS6-12-01 10-54-28.mp4`; prints `Screenshot 2026-12-01
+105339/105515/105600/105638/105654/105709.png` (pasta Screenshots).
+
+1. **Dirigibilidade em FPS alto (prioridade)**: ao virar em qualquer velocidade os pneus soltam fumaça
+   (derrapagem), a direção fica "dura", frear/virar/freio de mão demoram mais e o carro arrasta (~74 fps).
+   Plano: no rig DRIVE (`main.cpp` ~3824, estado 1 → 2) criar `LCS_DIAG_DRIVE_TURN=x`: ao chegar em
+   `_BRAKE_AT`, segurar o volante x com acelerador por 3 s e logar giro (graus/s), raio, perda de
+   velocidade e estado das rodas; comparar `_FPS=30` × padrão × `_TIMESCALE=0.25`. Suspeitos: correções
+   de `lcs_physics_timing.cpp` (aderência lateral/freio, "braking lateral-grip hooks") e termos por
+   frame em `CVehicle::ProcessWheel` / `CAutomobile::ProcessControl`.
+2. **Rodas de moto continuam poligonais**: o arredondamento só pega texturas `tyres` e `wheel_*_q`; as
+   motos usam texturas próprias. Achar os nomes (`LCS_DIAG_TEXNAMES`) e a estrutura da malha
+   (`LCS_DIAG_TYRE_MESH`; eixo pode não ser x).
+3. **Linhas de repetição em rodas de caminhão/Hummer (Patriot, modelo 137)**: as malhas usam outras
+   faixas de u (levantamento: vbo 141 u 36..95, vbo 155 u 66..124 → cruzam a divisa das tiras de 16 px),
+   então o "platô por tira" não serve para elas. Solução robusta: textura derivada por malha (ids GL
+   sintéticos via `upload_d3d12_texture_rgba8`), com platô/degradê nas colunas exatas de início/fim de
+   cada segmento (u × `vc_ins_vec4_texture_params.x` / 255) e trocar a textura ligada no desenho.
+4. **Scope da sniper com linhas de repetição** (print 105709): investigar as texturas/sprites do scope.
