@@ -216,3 +216,31 @@ cores e assets reais do LCS, com a skill `impeccable` para as decisões de desig
 qualidade: `C:/Users/dejot/Pictures/Screenshots/Screenshot 2026-11-23 155825.png` até `160059.png`
 (14 prints: 155825, 155834, 155853, 155859, 155903, 155907, 155910, 155915, 155933, 160022, 160040,
 160045, 160051, 160059).
+
+## 8. Status em 2026-12-01 (tarde)
+
+Feito (commits locais, sem push):
+
+- **Dirigibilidade em FPS alto** (`lcs_physics_timing.cpp`, chaves `LCS_PHYS_*=0` para A/B):
+  - `LCS_PHYS_TURN_DAMP`: amortecimento de giro `×0,99` por frame (inline em `CPhysical::ProcessControl`
+    +0x348fac e em `ApplyAirResistance` +0x348bf8) virou `0,99^min(1, ts/1,667)`. Era 0,30/s a 120 fps
+    contra 0,74/s a 30 fps.
+  - `LCS_PHYS_STEER`: rampa do volante/inclinação (`ProcessControlInputs` de carro e moto) com o fator
+    exato da curva de 30 fps.
+  - `LCS_PHYS_LATERAL`: aderência lateral em `ProcessWheel` (+0x4f755c) escalada por ts/1,667.
+  - `LCS_PHYS_TYRE_SMOKE`: fumaça de pneu (partícula 0x42) com chance ts/1,667 por frame.
+  - Rig: `LCS_DIAG_DRIVE_TURN=x` (+`_MS`, `_HB` freio de mão). Curva cheia 0,8 s a 25 km/h: 40,5° → 44,5°
+    a 120 fps (30 fps: 45,8°). A 50 km/h ~4% de diferença; freio de mão ~10% (meio frame de Euler).
+- **Pausa na cutscene**: o menu agora pausa os streams (`cSampleManager::PauseAllStreams`) quando há
+  cutscene. Rig `LCS_DIAG_CUT_PAUSE=<s>`.
+- **Rodas de moto arredondadas** (kind 3 = texturas da pasta da moto; detecção geométrica, escala por
+  eixo, grade angular, diagonal geométrica para malhas dupla face). PCJ, Faggio e Sanchez conferidas.
+- **Calotas sem riscos** (`hubcap_texture_for_draw`: cópia da textura com as bordas do setor suavizadas,
+  clamp). Patriot/caminhões (5 parafusos) e "classic" (4) conferidos.
+
+Pendente:
+
+- **Scope da sniper**: rig `LCS_DIAG_SCOPE=2` captura `scratch/scope_0/1.bmp`; não identifiquei as
+  "linhas de repetição" no print 105339 (as linhas finas do retículo são do desenho original). Pedir ao
+  usuário para apontar no print.
+- Depois: menu estilo GTA VI (seção 7).
