@@ -3715,6 +3715,11 @@ namespace ui
         g_cfgRow = std::max(0, row);
     }
 
+    std::string keyDisplayName(int vk)
+    {
+        return vkDisplayName(vk);
+    }
+
     void closeGlobalMenu()
     {
         const bool wasOpen = g_open;

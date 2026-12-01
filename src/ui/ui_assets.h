@@ -5,6 +5,8 @@
 
 #include "imgui.h"
 
+#include <string>
+
 namespace ui::assets
 {
     struct RealTexture
@@ -25,4 +27,8 @@ namespace ui::assets
     const RealTexture &radarSprite(int spriteId); // Real 1-indexed CRadar::RadarSprites PNGs (touch_fe + hud)
     // 0=Xbox, 1=PS5, 2=PS2, 3=Keyboard & Mouse, 4=Nintendo Switch -> Kenney PNG for token
     const RealTexture &inputPromptTexture(int platformPreset, const char *token);
+    // The key / button a GXT ::TOKEN:: (or a plain key name) stands for on that platform, for the
+    // current context (on foot / vehicle, pad layout) and keyboard bindings: a Kenney PNG name
+    // ("H", "RMB", "LB", "D-PAD") or, for keys without one, the key's name.
+    std::string promptKeyForToken(int platformPreset, const char *token);
 }

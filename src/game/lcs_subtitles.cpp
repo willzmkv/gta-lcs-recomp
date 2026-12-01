@@ -430,31 +430,14 @@ int active_prompt_platform_for_hud() {
     return 1;
 }
 
-const char* token_fallback_label(const std::string& tok) {
-    const bool kbm = (lcs::game::LCSPrompts::instance().active_device() == lcs::game::PromptDevice::KeyboardMouse);
-    if (tok == "ACCEL" || tok == "DRIVE") return kbm ? "W" : "R2";
-    if (tok == "BRAKE") return kbm ? "S" : "L2";
-    if (tok == "HANDBRAKE") return kbm ? "SPACE" : "R1";
-    if (tok == "ATTACK" || tok == "PEDFIRE") return kbm ? "LMB" : "O";
-    if (tok == "LOCKON") return kbm ? "RMB" : "R1";
-    if (tok == "GETINCAR" || tok == "GETONBIKE" || tok == "EXITVEH") return kbm ? "F" : "TRI";
-    if (tok == "JUMP") return kbm ? "SPACE" : "[]";
-    if (tok == "SPRINT") return kbm ? "SHIFT" : "X";
-    if (tok == "CROUCH" || tok == "BTNL3" || tok == "L3" || tok == "BTNR3" || tok == "R3") return kbm ? "C" : "R3";
-    if (tok == "CAMERA") return kbm ? "V" : "SELECT";
-    if (tok == "HORN") return kbm ? "H" : "L3";
-    if (tok == "LOOKBEHIND") return kbm ? "Q/E" : "L2+R2";
-    if (tok == "PREVWEAPON") return kbm ? "WHEEL-" : "L2";
-    if (tok == "NEXTWEAPON") return kbm ? "WHEEL+" : "R2";
-    if (tok == "SIREN") return kbm ? "CAPS" : "L3";
-    if (tok == "DPAD" || tok == "BTNDPAD") return kbm ? "WASD" : "D-PAD";
-    if (tok == "LANALOG" || tok == "LSTICK" || tok == "BTNLEFTSTICK") return kbm ? "WASD" : "LS";
-    if (tok == "RANALOG" || tok == "RSTICK" || tok == "BTNRIGHTSTICK") return kbm ? "MOUSE" : "RS";
-    if (tok == "CROSS" || tok == "BTNA") return kbm ? "SPACE" : "X";
-    if (tok == "CIRCLE" || tok == "BTNB") return kbm ? "LMB" : "O";
-    if (tok == "SQUARE" || tok == "BTNX") return kbm ? "SPACE" : "[]";
-    if (tok == "TRIANGLE" || tok == "BTNY") return kbm ? "F" : "TRI";
-    return tok.c_str();
+// Text drawn for a token whose key has no prompt PNG (a rebound key, a pad without icons).
+std::string token_fallback_label(const std::string& tok) {
+    const std::string key = ui::assets::promptKeyForToken(active_prompt_platform_for_hud(), tok.c_str());
+    if (key == "SCROLL") return "WHEEL";
+    if (key == "CIRCLE") return "O";
+    if (key == "SQUARE") return "[]";
+    if (key == "TRIANGLE") return "TRI";
+    return key;
 }
 
 uint64_t handle_print_string(const uint64_t* args) {
@@ -638,7 +621,7 @@ void layout_wrapped_lines(ImFont* font, float font_size, float max_w,
         }
         if (t.kind == ColorSeg::Kind::Token) {
             const auto& tex = ui::assets::inputPromptTexture(plat, t.text.c_str());
-            float w = tex.valid() ? icon_w : (font->CalcTextSizeA(font_size, FLT_MAX, 0.0f, token_fallback_label(t.text)).x + font_size * 0.45f);
+            float w = tex.valid() ? icon_w : (font->CalcTextSizeA(font_size, FLT_MAX, 0.0f, token_fallback_label(t.text).c_str()).x + font_size * 0.45f);
             if (cur_w > 0.5f && cur_w + w > max_w) {
                 out_lines.emplace_back();
                 cur_w = 0.0f;
@@ -697,12 +680,12 @@ void draw_inline_token(ImDrawList* dl, ImFont* font, float font_size, ImVec2 pos
                      ImVec2(0, 0), ImVec2(1, 1), IM_COL32(255, 255, 255, alpha));
         return;
     }
-    const char* lbl = token_fallback_label(tok);
-    const float tw = font->CalcTextSizeA(font_size * 0.82f, FLT_MAX, 0.0f, lbl).x;
+    const std::string lbl = token_fallback_label(tok);
+    const float tw = font->CalcTextSizeA(font_size * 0.82f, FLT_MAX, 0.0f, lbl.c_str()).x;
     dl->AddRectFilled(ImVec2(pos.x + 1.0f, y0 + 1.0f), ImVec2(pos.x + w - 1.0f, y0 + h - 1.0f),
                       IM_COL32(235, 235, 240, alpha), font_size * 0.16f);
     dl->AddText(font, font_size * 0.82f, ImVec2(pos.x + (w - tw) * 0.5f, pos.y + font_size * 0.09f),
-                IM_COL32(14, 14, 18, alpha), lbl);
+                IM_COL32(14, 14, 18, alpha), lbl.c_str());
 }
 
 } // namespace

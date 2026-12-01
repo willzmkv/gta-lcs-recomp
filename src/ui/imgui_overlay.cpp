@@ -785,6 +785,117 @@ const RealTexture& radarSprite(int spriteId) {
 #endif
 }
 
+// Prompt key for a Win32 virtual key: the Kenney PNG name where one exists, else the key's name
+// (drawn as a text label).
+static std::string kbPromptKey(int vk) {
+    switch (vk) {
+    case 1: return "LMB";
+    case 2: return "RMB";
+    case 8: return "BACKSPACE";
+    case 9: return "TAB";
+    case 13: return "ENTER";
+    case 16: case 160: case 161: return "SHIFT";
+    case 27: return "ESC";
+    case 32: return "SPACE";
+    default: return ui::keyDisplayName(vk);
+    }
+}
+
+std::string promptKeyForToken(int platformPreset, const char* token) {
+    std::string key;
+    for (const char* p = token ? token : ""; *p; ++p) {
+        if (*p != ' ') key.push_back(static_cast<char>(std::toupper(static_cast<unsigned char>(*p))));
+    }
+    auto is = [&key](std::initializer_list<const char*> names) {
+        for (const char* n : names) {
+            if (key == n) return true;
+        }
+        return false;
+    };
+
+    // The GXT help texts name pad buttons as the Android pad layout uses them: L1 is the action
+    // button (sub-missions, phone, pickups, tickets), R1 targets on foot and is the handbrake in a
+    // vehicle, the face buttons sprint / accelerate (cross), jump / brake (square), fire (circle) and
+    // enter (triangle). The key or button that does that here depends on where the player is, on the
+    // pad layout and, on keyboard, on the user's bindings.
+    const auto& pc = lcs::input::PCControls::instance();
+    const bool veh = pc.in_vehicle();
+    const bool menu = pc.in_menu();
+
+    if (platformPreset == 3) {
+        const auto& b = pc.keybinds();
+        if (is({"ACCEL", "DRIVE", "VEHICLE_ACCELERATE"})) return kbPromptKey(b.move_forward);
+        if (is({"BRAKE", "VEHICLE_BRAKE"})) return kbPromptKey(b.move_backward);
+        if (is({"HANDBRAKE", "VEHICLE_HANDBRAKE"})) return kbPromptKey(b.jump);
+        if (is({"BTNA", "BTNALARGE", "CROSS"})) return kbPromptKey(menu ? b.menu_enter : (veh ? b.move_forward : b.sprint));
+        if (is({"BTNB", "BTNBLARGE", "CIRCLE"})) return kbPromptKey(menu ? b.menu_back : b.fire);
+        if (is({"BTNX", "BTNXLARGE", "SQUARE"})) return kbPromptKey(veh ? b.move_backward : b.jump);
+        if (is({"BTNY", "BTNYLARGE", "TRIANGLE", "CAR", "BOATIN", "EXIT", "DOOR", "GETINCAR", "GETONBIKE", "EXITVEH"}))
+            return kbPromptKey(b.enter_vehicle);
+        if (is({"FIRE", "ATTACK", "PUNCH", "THROW", "HOSE", "PEDFIRE", "PED_FIREWEAPON", "EXPLOSION"})) return kbPromptKey(b.fire);
+        if (is({"SPRINT", "PED_SPRINT"})) return kbPromptKey(b.sprint);
+        if (is({"JUMP", "PED_JUMPING"})) return kbPromptKey(b.jump);
+        // L3 / R3 / look behind: the crouch key, which looks behind (LCS has no crouch).
+        if (is({"CROUCH", "BTNL3", "L3", "BTNR3", "R3", "LOOKBEHIND"})) return kbPromptKey(b.crouch);
+        if (is({"HORN", "SIREN", "VEHICLE_HORN"})) return kbPromptKey(b.horn);
+        // L1: in a vehicle the horn raises it too (taxi, vigilante, fire, ambulance sub-missions).
+        if (is({"BTNL1", "SUBMISSIONS", "PHONE", "BUY", "SWAP"})) return kbPromptKey(veh ? b.horn : b.sub_mission);
+        if (is({"CAMERA"})) return kbPromptKey(b.camera_mode);
+        if (is({"BTNR1", "PILL"})) return kbPromptKey(veh ? b.jump : b.aim);
+        if (is({"LOCKON", "LOCKONCENTRE", "LOCKONLEFT", "LOCKONRIGHT", "SHOOTCAM"})) return kbPromptKey(b.aim);
+        if (is({"PREVWEAPON", "NEXTWEAPON"})) return "SCROLL";
+        if (is({"BTNL2", "LEFT"})) return kbPromptKey(veh ? b.look_left : (key == "LEFT" ? b.prev_weapon : b.crouch));
+        if (is({"BTNR2", "RIGHT"})) return kbPromptKey(veh ? b.look_right : (key == "RIGHT" ? b.next_weapon : b.crouch));
+        if (is({"BTNLEFTSTICK", "LANALOG", "LSTICK", "TANKLEFT", "TANKRIGHT", "GO_FORWARD", "GO_BACK", "GO_LEFT", "GO_RIGHT"}))
+            return kbPromptKey(b.move_forward);
+        if (is({"BTNRIGHTSTICK", "RANALOG", "RSTICK"})) return "MOUSE";
+        // D-pad up / down zoom the aiming cameras (the mouse wheel) and move the camera on foot; down
+        // is the horn in a vehicle. Left / right switch weapons on foot, the radio in a vehicle.
+        if (is({"BTNDDOWN", "DPADDOWN"})) return veh ? kbPromptKey(b.horn) : std::string("SCROLL");
+        if (is({"BTNDUP", "DPADUP", "DPAD", "BTNDPAD"})) return "SCROLL";
+        if (is({"BTNDLEFT", "DPADLEFT"})) return kbPromptKey(veh ? b.radio_next : b.prev_weapon);
+        if (is({"BTNDRIGHT", "DPADRIGHT"})) return kbPromptKey(veh ? b.radio_next : b.next_weapon);
+        return key;
+    }
+
+    const bool ps = (platformPreset == 1 || platformPreset == 2);
+    const bool xb = (platformPreset == 0);
+    auto pick = [&](const char* p, const char* x, const char* s) { return std::string(ps ? p : (xb ? x : s)); };
+    // Modern layout (lcs_free_aim's CPad::UpdatePads hook, InputSystem::remap_physical_pad): the
+    // triggers accelerate / brake in a vehicle and aim / fire on foot; in a vehicle L3 is the horn and
+    // the sub-mission button, L1 the radio and the D-pad looks left / right.
+    const bool modern = !menu && !lcs::input::InputSystem::instance().classic_ps2_triggers();
+    const std::string south = pick("X", "A", "B"), east = pick("CIRCLE", "B", "A");
+    const std::string west = pick("SQUARE", "X", "Y"), north = pick("TRIANGLE", "Y", "X");
+    const std::string l1 = pick("L1", "LB", "L"), r1 = pick("R1", "RB", "R");
+    const std::string l2 = pick("L2", "LT", "ZL"), r2 = pick("R2", "RT", "ZR");
+    const std::string dpad = "D-PAD";
+    if (is({"ACCEL", "DRIVE", "VEHICLE_ACCELERATE"})) return modern ? r2 : south;
+    if (is({"BRAKE", "VEHICLE_BRAKE"})) return modern ? l2 : west;
+    if (is({"HANDBRAKE", "VEHICLE_HANDBRAKE"})) return r1;
+    if (is({"BTNA", "BTNALARGE", "CROSS"})) return (modern && veh) ? r2 : south;
+    if (is({"BTNX", "BTNXLARGE", "SQUARE"})) return (modern && veh) ? l2 : west;
+    if (is({"BTNB", "BTNBLARGE", "CIRCLE", "FIRE", "ATTACK", "PUNCH", "THROW", "HOSE", "PEDFIRE", "PED_FIREWEAPON", "EXPLOSION"}))
+        return (modern && !veh) ? r2 : east;
+    if (is({"BTNY", "BTNYLARGE", "TRIANGLE", "CAR", "BOATIN", "EXIT", "DOOR", "GETINCAR", "GETONBIKE", "EXITVEH"})) return north;
+    if (is({"SPRINT", "PED_SPRINT"})) return south;
+    if (is({"JUMP", "PED_JUMPING"})) return west;
+    if (is({"CROUCH", "BTNL3", "L3", "HORN", "SIREN", "VEHICLE_HORN"})) return "L3";
+    if (is({"BTNR3", "R3", "LOOKBEHIND"})) return "R3";
+    if (is({"BTNL1", "SUBMISSIONS", "PHONE", "BUY", "SWAP"})) return (modern && veh) ? std::string("L3") : l1;
+    if (is({"CAMERA"})) return pick("SELECT", "VIEW", "MINUS");
+    if (is({"BTNR1", "PILL", "LOCKON", "LOCKONCENTRE", "LOCKONLEFT", "LOCKONRIGHT", "SHOOTCAM"})) return (modern && !veh) ? l2 : r1;
+    if (is({"PREVWEAPON", "NEXTWEAPON", "LEFT", "RIGHT"})) return dpad;
+    if (is({"BTNL2"})) return (modern && veh) ? dpad : l2;
+    if (is({"BTNR2"})) return (modern && veh) ? dpad : (modern ? std::string("R3") : r2);
+    if (is({"BTNLEFTSTICK", "LANALOG", "LSTICK", "TANKLEFT", "TANKRIGHT", "GO_FORWARD", "GO_BACK", "GO_LEFT", "GO_RIGHT"}))
+        return ps ? std::string("L") : std::string("LS");
+    if (is({"BTNRIGHTSTICK", "RANALOG", "RSTICK"})) return ps ? std::string("R") : std::string("RS");
+    if (is({"BTNDLEFT", "DPADLEFT", "BTNDRIGHT", "DPADRIGHT"})) return (modern && veh) ? l1 : dpad;
+    if (is({"BTNDDOWN", "DPADDOWN", "BTNDUP", "DPADUP", "DPAD", "BTNDPAD"})) return dpad;
+    return key;
+}
+
 const RealTexture& inputPromptTexture(int platformPreset, const char* token) {
     static const RealTexture empty{};
 #if defined(LCS_PLATFORM_WINDOWS)
@@ -800,48 +911,7 @@ const RealTexture& inputPromptTexture(int platformPreset, const char* token) {
         if (it != lcs::ui_overlay::g_prompt_textures.end()) return it->second.tex;
     }
 
-    // Map GTA LCS GXT ::TOKEN:: and ~X/O/S/T~ action names to canonical controller/keyboard button keys
-    auto normalize_gxt_token = [](std::string& key, int plat) {
-        const bool kbm = (plat == 3);
-        const bool ps  = (plat == 1 || plat == 2);
-        const bool xb  = (plat == 0);
-        if (key == "ACCEL" || key == "DRIVE" || key == "VEHICLE_ACCELERATE") key = kbm ? "W" : (ps ? "R2" : (xb ? "RT" : "ZR"));
-        else if (key == "BRAKE" || key == "VEHICLE_BRAKE") key = kbm ? "S" : (ps ? "L2" : (xb ? "LT" : "ZL"));
-        else if (key == "HANDBRAKE" || key == "VEHICLE_HANDBRAKE") key = kbm ? "SPACE" : (ps ? "R1" : (xb ? "RB" : "R"));
-        else if (key == "BTNA" || key == "BTNALARGE" || key == "CROSS") key = kbm ? "SPACE" : (ps ? "X" : (xb ? "A" : "B"));
-        else if (key == "BTNB" || key == "BTNBLARGE") key = kbm ? "LMB" : (ps ? "CIRCLE" : (xb ? "B" : "A"));
-        else if (key == "BTNX" || key == "BTNXLARGE") key = kbm ? "S" : (ps ? "SQUARE" : (xb ? "X" : "Y"));
-        else if (key == "BTNY" || key == "BTNYLARGE") key = kbm ? "F" : (ps ? "TRIANGLE" : (xb ? "Y" : "X"));
-        else if (key == "CAR" || key == "BOATIN" || key == "EXIT" || key == "DOOR" || key == "GETINCAR" || key == "GETONBIKE" || key == "EXITVEH")
-            key = kbm ? "F" : (ps ? "TRIANGLE" : (xb ? "Y" : "X"));
-        else if (key == "FIRE" || key == "ATTACK" || key == "PUNCH" || key == "THROW" || key == "HOSE" || key == "PEDFIRE" || key == "PED_FIREWEAPON")
-            key = kbm ? "LMB" : (ps ? "CIRCLE" : (xb ? "B" : "A"));
-        else if (key == "SPRINT" || key == "PED_SPRINT") key = kbm ? "SHIFT" : (ps ? "X" : (xb ? "A" : "B"));
-        else if (key == "JUMP" || key == "PED_JUMPING") key = kbm ? "SPACE" : (ps ? "SQUARE" : (xb ? "X" : "Y"));
-        else if (key == "CROUCH" || key == "BTNL3" || key == "L3") key = kbm ? "C" : "L3";
-        else if (key == "HORN" || key == "SIREN" || key == "VEHICLE_HORN") key = kbm ? "H" : "L3";
-        else if (key == "SUBMISSIONS" || key == "BTNR3" || key == "R3") key = kbm ? "C" : "R3";
-        else if (key == "CAMERA") key = kbm ? "V" : (ps ? "SELECT" : (xb ? "VIEW" : "MINUS"));
-        else if (key == "PHONE" || key == "BUY" || key == "SWAP" || key == "PILL") key = kbm ? "F" : (ps ? "L1" : (xb ? "LB" : "L"));
-        else if (key == "BTNL1" || key == "LOCKON" || key == "LOCKONCENTRE" || key == "LOCKONLEFT" || key == "LOCKONRIGHT" || key == "SHOOTCAM")
-            key = kbm ? "RMB" : (ps ? "L1" : (xb ? "LB" : "L"));
-        else if (key == "BTNR1") key = kbm ? "SPACE" : (ps ? "R1" : (xb ? "RB" : "R"));
-        else if (key == "BTNL2" || key == "LEFT" || key == "PREVWEAPON") key = kbm ? (key == "PREVWEAPON" ? "SCROLL" : "Q") : (ps ? "L2" : (xb ? "LT" : "ZL"));
-        else if (key == "BTNR2" || key == "RIGHT" || key == "NEXTWEAPON") key = kbm ? (key == "NEXTWEAPON" ? "SCROLL" : "E") : (ps ? "R2" : (xb ? "RT" : "ZR"));
-        else if (key == "BTNLEFTSTICK" || key == "LANALOG" || key == "LSTICK" || key == "TANKLEFT" || key == "TANKRIGHT" ||
-                 key == "GO_FORWARD" || key == "GO_BACK" || key == "GO_LEFT" || key == "GO_RIGHT")
-            key = kbm ? "W" : (ps ? "L" : "LS");
-        else if (key == "BTNRIGHTSTICK" || key == "RANALOG" || key == "RSTICK") key = kbm ? "MOUSE" : (ps ? "R" : "RS");
-        else if (key == "BTNDDOWN" || key == "DPADDOWN") key = kbm ? "S" : "D-PAD";
-        else if (key == "BTNDLEFT" || key == "DPADLEFT") key = kbm ? "A" : "D-PAD";
-        else if (key == "BTNDRIGHT" || key == "DPADRIGHT") key = kbm ? "D" : "D-PAD";
-        else if (key == "BTNDUP" || key == "DPADUP" || key == "DPAD" || key == "BTNDPAD") key = kbm ? "W" : "D-PAD";
-        else if (key == "CIRCLE") key = kbm ? "LMB" : (ps ? "CIRCLE" : (xb ? "B" : "A"));
-        else if (key == "SQUARE") key = kbm ? "SPACE" : (ps ? "SQUARE" : (xb ? "X" : "Y"));
-        else if (key == "TRIANGLE") key = kbm ? "F" : (ps ? "TRIANGLE" : (xb ? "Y" : "X"));
-        else if (key == "LOOKBEHIND" || key == "EXPLOSION") key = kbm ? "LMB" : (ps ? "CIRCLE" : (xb ? "B" : "A"));
-    };
-    normalize_gxt_token(k, platformPreset);
+    k = promptKeyForToken(platformPreset, k.c_str());
 
     const char* fname = nullptr;
     if (platformPreset == 0) { // Xbox (Monochrome Outline)

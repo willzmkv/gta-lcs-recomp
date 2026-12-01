@@ -2,6 +2,8 @@
 // Unifies: JOGO (Hub), MAPA, REGISTRO, PROGRESSO, CONFIGURACOES, MODS, and TRAINER.
 #pragma once
 
+#include <string>
+
 namespace ui
 {
     enum class GlobalTab
@@ -28,6 +30,8 @@ namespace ui
     bool globalMenuBlocksInput();
     // Diagnostics (rig captures): select a Settings sub-tab and row directly.
     void debugShowConfigSubTab(int sub_tab, int row);
+    // Display name of a Win32 virtual key / mouse button as the key rebinding rows show it.
+    std::string keyDisplayName(int vk);
     GlobalTab globalMenuActiveTab();
 
     void drawMainMenu();

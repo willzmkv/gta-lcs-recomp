@@ -585,6 +585,8 @@ const std::vector<uint8_t>& renderCachedSpec(const std::string& spec) {
             drawPillSquare(c, dev == PromptDevice::Xbox ? "LT" : (dev == PromptDevice::Switch ? "ZL" : "L2"), true);
         } else if (btn == "r2") {
             drawPillSquare(c, dev == PromptDevice::Xbox ? "RT" : (dev == PromptDevice::Switch ? "ZR" : "R2"), true);
+        } else if (btn == "l3") {
+            drawPillSquare(c, "L3", false);
         } else if (btn == "start") {
             drawPillSquare(c, dev == PromptDevice::Xbox ? "MENU" : (dev == PromptDevice::Switch ? "+" : "START"), false);
         } else if (btn == "back") {
@@ -619,6 +621,8 @@ std::string resolvePromptSpec(const char* symbol, PromptDevice dev, bool in_menu
             if (in_vehicle && std::strstr(symbol, "XButton")) return std::string("pad:") + fam + ":l2";
             if (!in_vehicle && std::strstr(symbol, "BButton")) return std::string("pad:") + fam + ":r2";
             if (!in_vehicle && std::strstr(symbol, "_R1"))     return std::string("pad:") + fam + ":l2";
+            // In a vehicle L1 is the radio; L3, the horn, starts the sub-missions (remap_physical_pad).
+            if (in_vehicle && std::strstr(symbol, "_L1"))      return std::string("pad:") + fam + ":l3";
         }
         if (std::strstr(symbol, "AButton"))    return std::string("pad:") + fam + ":south";
         if (std::strstr(symbol, "BButton"))    return std::string("pad:") + fam + ":east";
@@ -656,7 +660,8 @@ std::string resolvePromptSpec(const char* symbol, PromptDevice dev, bool in_menu
         return vk(b.enter_vehicle);
     }
     if (std::strstr(symbol, "_L1")) {
-        return vk(b.sub_mission);
+        // In a vehicle the horn raises L1 too (taxi, vigilante, fire, ambulance sub-missions).
+        return vk(in_vehicle ? b.horn : b.sub_mission);
     }
     if (std::strstr(symbol, "_R1")) {
         return vk(in_vehicle ? b.jump : b.aim);
