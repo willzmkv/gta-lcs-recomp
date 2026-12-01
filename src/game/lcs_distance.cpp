@@ -1040,6 +1040,74 @@ void LcsDistance::install(const lcs::cpu::ElfImage& image_game, lcs::cpu::Dynarm
         }
     }
 
+    // 13. GET_RANDOM_CHAR_IN_ZONE (script opcode 0x2e2, handler +0x3ebf70) returns the first valid
+    //     ped of the pool inside the zone, within 5 m of the player's height but at any distance.
+    //     Its only user, the taxi mission, drops the fare it highlighted when the player is outside
+    //     70 x 70 x 20 m of it (LOCATE_PLAYER_ANY_MEANS_CHAR_3D), and with the population ranges
+    //     above (peds kept up to 140-340 m away) the mission picked a far ped, dropped it the next
+    //     frame, picked another...: "Find a fare" and the fare's blip flickered every frame. The
+    //     accept path (+0x3ec1a0, after the height check) now rejects peds more than 60 m away
+    //     horizontally, so a fare is always one the mission keeps. LCS_TAXI_FARE_FIX=0 leaves it alone.
+    if (const char* e = std::getenv("LCS_TAXI_FARE_FIX"); !(e && e[0] == '0')) {
+        constexpr uint64_t kSiteRva = 0x3ec1a0ULL, kContRva = 0x3ec1b0ULL, kRejectRva = 0x3ec0d4ULL;
+        float fare_radius = 60.0f;  // LCS_TAXI_FARE_RADIUS=m overrides it (diagnostics)
+        if (const char* r = std::getenv("LCS_TAXI_FARE_RADIUS")) fare_radius = std::max(1.0f, static_cast<float>(std::atof(r)));
+        // ldr x8, [x27]; mov x11, #0xb587; movk x11, #0x586f, lsl #16; movk x11, #0x86fb, lsl #32
+        static constexpr uint32_t kExpected[4] = {0xf9400368u, 0xd296b0ebu, 0xf2ab0debu, 0xf2d0df6bu};
+        const auto* site = reinterpret_cast<const uint32_t*>(m_load_bias + kSiteRva);
+        if (std::memcmp(site, kExpected, sizeof(kExpected)) != 0) {
+            std::cerr << "  [Distance] GET_RANDOM_CHAR_IN_ZONE layout differs; taxi fare radius left alone.\n";
+        } else {
+#if defined(LCS_PLATFORM_WINDOWS)
+            auto* page = static_cast<uint8_t*>(VirtualAlloc(nullptr, 0x1000, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE));
+#else
+            auto* page = static_cast<uint8_t*>(std::aligned_alloc(4096, 0x1000));
+#endif
+            if (page) {
+                std::memset(page, 0, 0x1000);
+                // Ped position at [x29 - 0x70], player position (FindPlayerCoors) at [x29 - 0x60].
+                // On the reject path w8 = -1 and x11 = the "last returned ped" pointer are already set.
+                static constexpr uint32_t kCode[] = {
+                    0xADBE87E0u, // 0x00: stp   q0, q1, [sp, #-48]!
+                    0x3D800BE2u, // 0x04: str   q2, [sp, #32]
+                    0xBC5903A0u, // 0x08: ldur  s0, [x29, #-0x70]   ped x
+                    0xBC5A03A1u, // 0x0c: ldur  s1, [x29, #-0x60]   player x
+                    0x1E213800u, // 0x10: fsub  s0, s0, s1
+                    0xBC5943A1u, // 0x14: ldur  s1, [x29, #-0x6c]   ped y
+                    0xBC5A43A2u, // 0x18: ldur  s2, [x29, #-0x5c]   player y
+                    0x1E223821u, // 0x1c: fsub  s1, s1, s2
+                    0x1E210821u, // 0x20: fmul  s1, s1, s1
+                    0x1F000400u, // 0x24: fmadd s0, s0, s0, s1      dx^2 + dy^2
+                    0x1C000201u, // 0x28: ldr   s1, radius^2 (0x68)
+                    0x1E212000u, // 0x2c: fcmp  s0, s1
+                    0x3DC00BE2u, // 0x30: ldr   q2, [sp, #32]
+                    0xACC187E0u, // 0x34: ldp   q0, q1, [sp], #48
+                    0x5400010Cu, // 0x38: b.gt  far (0x58)
+                    0xF9400368u, // 0x3c: ldr   x8, [x27]           (the replaced instructions)
+                    0xD296B0EBu, // 0x40: mov   x11, #0xb587
+                    0xF2AB0DEBu, // 0x44: movk  x11, #0x586f, lsl #16
+                    0xF2D0DF6Bu, // 0x48: movk  x11, #0x86fb, lsl #32
+                    0x58000130u, // 0x4c: ldr   x16, cont (0x70)    +0x3ec1b0
+                    0xD61F0200u, // 0x50: br    x16
+                    0xD503201Fu, // 0x54: nop
+                    0x58000110u, // 0x58: far: ldr x16, reject (0x78)  +0x3ec0d4
+                    0xD61F0200u, // 0x5c: br    x16
+                };
+                std::memcpy(page, kCode, sizeof(kCode));
+                const float r2 = fare_radius * fare_radius;
+                std::memcpy(page + 0x68, &r2, sizeof(r2));
+                const uint64_t lits[2] = {m_load_bias + kContRva, m_load_bias + kRejectRva};
+                std::memcpy(page + 0x70, lits, sizeof(lits));
+                const uint64_t page_va = reinterpret_cast<uint64_t>(page);
+                cpu.invalidate_cache(page_va, 0x80);
+                struct { uint32_t ldr_x16, br_x16; uint64_t target; } detour{0x58000050u, 0xd61f0200u, page_va};
+                patch_mem(cpu, m_load_bias + kSiteRva, &detour, sizeof(detour));
+                std::cout << "  - GET_RANDOM_CHAR_IN_ZONE limited to peds within " << fare_radius
+                          << " m (taxi fares).\n";
+            }
+        }
+    }
+
     // [TMP_PHASE_PROBE] Sub-frame phase profiler active ONLY under LCS_DIAG_AUDIT=1
     if (std::getenv("LCS_DIAG_AUDIT") != nullptr) {
         struct ProbeSpec { uint64_t got_rva; const char* name; };
