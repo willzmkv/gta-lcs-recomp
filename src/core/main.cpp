@@ -3558,8 +3558,11 @@ int main(int argc, char* argv[]) {
                                     const uint8_t idx = *reinterpret_cast<const uint8_t*>(s_cam_side + 0x8fULL);
                                     if (idx <= 1) {
                                         const uint64_t cam = s_cam_side + 0x1a0ULL + idx * 0x298ULL;
-                                        *reinterpret_cast<float*>(cam + 0xccULL) = static_cast<float>(std::atof(e));
-                                        *reinterpret_cast<float*>(cam + 0xbcULL) = 0.12f;
+                                        // LCS_DIAG_DRIVE_SIDESHOT=beta[,alpha]: heading and pitch of the car camera
+                                        float beta = 0.0f, alpha = 0.12f;
+                                        std::sscanf(e, "%f,%f", &beta, &alpha);
+                                        *reinterpret_cast<float*>(cam + 0xccULL) = beta;
+                                        *reinterpret_cast<float*>(cam + 0xbcULL) = alpha;
                                     }
                                 }
                                 // LCS_DIAG_DRIVE_SIDESHOT_V=n: cycle the car camera n times (V) first (closer views)
