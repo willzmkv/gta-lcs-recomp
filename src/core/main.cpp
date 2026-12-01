@@ -3821,7 +3821,93 @@ int main(int argc, char* argv[]) {
                                               << " cam_mode=" << cam_mode
                                               << " fov=" << (s_fov_a ? *reinterpret_cast<const float*>(s_fov_a) : -1.0f) << "\n" << std::flush;
                                 }
-                                if (s_state == 1 && (v >= s_brake_at || dist_from(s_p0) >= 230.0f || gt >= 9.0)) {
+                                // LCS_DIAG_DRIVE_TURN=x: at _BRAKE_AT keep the throttle and hold the left stick at
+                                // x for 1.5 s of game time (_TURN_MS) ([DriveTurn]: heading turned, yaw rate, speed kept,
+                                // radius, largest sideways speed) - steering that felt stiff at high frame rates.
+                                // _TURN_HB=1 holds the handbrake (R1) as well.
+                                static const char* s_turn_env = std::getenv("LCS_DIAG_DRIVE_TURN");
+                                static float s_turn_deg = 0.0f, s_turn_prev = 0.0f, s_turn_vmin = 1e9f, s_turn_lat = 0.0f;
+                                static double s_turn_dist = 0.0;
+                                static float s_turn_last[3] = {};
+                                if (s_turn_env && s_state == 1 && (v >= s_brake_at || dist_from(s_p0) >= 230.0f || gt >= 9.0)) {
+                                    inp.queue_joy_axis(0, 0, static_cast<float>(std::atof(s_turn_env)));
+                                    if (std::getenv("LCS_DIAG_DRIVE_TURN_HB")) inp.queue_joy_button_down(0, 7); // R1 handbrake
+                                    s_state = 3;
+                                    s_brake_v = v;
+                                    s_gb = game_ms();
+                                    const float* m = reinterpret_cast<const float*>(s_veh + 0x10ULL);
+                                    s_turn_prev = std::atan2(m[5], m[4]);
+                                    std::memcpy(s_turn_last, reinterpret_cast<const void*>(s_veh + 0x40ULL), sizeof(s_turn_last));
+                                }
+                                if (s_state == 3) {
+                                    const float* m = reinterpret_cast<const float*>(s_veh + 0x10ULL);
+                                    const float* vv = reinterpret_cast<const float*>(s_veh + 0x90ULL);
+                                    const float h = std::atan2(m[5], m[4]);
+                                    float d = h - s_turn_prev;
+                                    if (d > 3.14159265f) d -= 6.2831853f;
+                                    if (d < -3.14159265f) d += 6.2831853f;
+                                    s_turn_deg += d * 57.29578f;
+                                    s_turn_prev = h;
+                                    const float* pnow = reinterpret_cast<const float*>(s_veh + 0x40ULL);
+                                    s_turn_dist += std::sqrt((pnow[0] - s_turn_last[0]) * (pnow[0] - s_turn_last[0]) +
+                                                             (pnow[1] - s_turn_last[1]) * (pnow[1] - s_turn_last[1]));
+                                    std::memcpy(s_turn_last, pnow, sizeof(s_turn_last));
+                                    s_turn_vmin = std::min(s_turn_vmin, v);
+                                    // m_aWheelState[4] at +0x79c (ProcessCarWheelPair): 1 spinning, 2 skidding, 3 fixed.
+                                    static uint32_t s_turn_frames = 0, s_turn_skid = 0, s_turn_spin = 0;
+                                    {
+                                        const int32_t* ws = reinterpret_cast<const int32_t*>(s_veh + 0x79cULL);
+                                        ++s_turn_frames;
+                                        for (int w = 0; w < 4; ++w) { s_turn_skid += ws[w] == 2; s_turn_spin += ws[w] == 1; }
+                                    }
+                                    // m_aSuspensionSpringRatio[4] at +0x620: 1 = wheel in the air.
+                                    static double s_turn_spring[4] = {};
+                                    static uint32_t s_turn_air[4] = {};
+                                    {
+                                        const float* sr = reinterpret_cast<const float*>(s_veh + 0x620ULL);
+                                        for (int w = 0; w < 4; ++w) { s_turn_spring[w] += sr[w]; s_turn_air[w] += sr[w] >= 1.0f; }
+                                    }
+                                    static const uint32_t s_turn_ms_p = std::getenv("LCS_DIAG_DRIVE_TURN_MS") ? static_cast<uint32_t>(std::atoi(std::getenv("LCS_DIAG_DRIVE_TURN_MS"))) : 1500u;
+                                    if (game_ms() - s_gb >= s_turn_ms_p) {
+                                        std::cout << "  [DriveTurnSusp]";
+                                        for (int w = 0; w < 4; ++w)
+                                            std::cout << " w" << w << "=" << s_turn_spring[w] / std::max(1u, s_turn_frames)
+                                                      << "/air" << 100.0 * s_turn_air[w] / std::max(1u, s_turn_frames) << "%";
+                                        std::cout << "\n";
+                                    }
+                                    s_turn_lat = std::max(s_turn_lat, std::fabs(m[0] * vv[0] + m[1] * vv[1] + m[2] * vv[2]) * 50.0f * 3.6f);
+                                    const uint32_t te = game_ms() - s_gb;
+                                    {
+                                        static int s_turn_q = -1;
+                                        const int q = static_cast<int>(te / 50u);
+                                        if (q != s_turn_q && q <= 8) {
+                                            s_turn_q = q;
+                                            std::cout << "  [DriveTurnSteer] t_ms=" << te << " steer_angle="
+                                                      << *reinterpret_cast<const float*>(s_veh + 0x2c0ULL)
+                                                      << " turned_deg=" << s_turn_deg << "\n";
+                                        }
+                                    }
+                                    static const uint32_t s_turn_ms = std::getenv("LCS_DIAG_DRIVE_TURN_MS") ? static_cast<uint32_t>(std::atoi(std::getenv("LCS_DIAG_DRIVE_TURN_MS"))) : 1500u;
+                                    if (te >= s_turn_ms) {
+                                        inp.queue_joy_axis(0, 0, 0.0f);
+                                        inp.queue_joy_button_up(0, 0);
+                                        if (std::getenv("LCS_DIAG_DRIVE_TURN_HB")) inp.queue_joy_button_up(0, 7);
+                                        const float rad = std::fabs(s_turn_deg) > 1.0f
+                                            ? static_cast<float>(s_turn_dist) / (std::fabs(s_turn_deg) / 57.29578f) : -1.0f;
+                                        std::cout << "  [DriveTurn] max_fps=" << lcs::core::g_config.max_fps
+                                                  << " time_scale=" << s_time_scale << " steer=" << s_turn_env
+                                                  << " from_kmh=" << s_brake_v << " turned_deg=" << s_turn_deg
+                                                  << " yaw_dps=" << s_turn_deg / (te / 1000.0f) << " vmin_kmh=" << s_turn_vmin
+                                                  << " v_end_kmh=" << v << " path_m=" << s_turn_dist << " radius_m=" << rad
+                                                  << " lat_max_kmh=" << s_turn_lat << " skid_pct="
+                                                  << 25.0f * s_turn_skid / std::max(1u, s_turn_frames) << " spin_pct="
+                                                  << 25.0f * s_turn_spin / std::max(1u, s_turn_frames) << "\n";
+                                        if (s_time_scale > 0.0f && s_tscale_a) *reinterpret_cast<float*>(s_tscale_a) = 1.0f;
+                                        std::cout << "  [VerifyDone] Drive turn probe complete.\n" << std::flush;
+                                        break;
+                                    }
+                                }
+                                if (!s_turn_env && s_state == 1 && (v >= s_brake_at || dist_from(s_p0) >= 230.0f || gt >= 9.0)) {
                                     inp.queue_joy_button_up(0, 0);
                                     inp.queue_joy_button_down(0, 2);
                                     s_state = 2;

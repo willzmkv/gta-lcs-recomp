@@ -10,7 +10,9 @@
 #include <cstdlib>
 #include <chrono>
 #include <cstring>
+#include <initializer_list>
 #include <iostream>
+#include <vector>
 
 #if defined(LCS_PLATFORM_WINDOWS)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -205,8 +207,11 @@ void install_physics_timing_hooks(const lcs::cpu::ElfImage& image_game, lcs::cpu
     phys_state->steer_thresh = 0.005f;
     phys_state->bike_lim = 0.82f;          // Motorcycle wheel brake lock cap (prevents rear spinout/endo flip)
 
-    // 1. ApplyTurnForce(this [x0], fx [s0], fy [s1], fz [s2], px [s3], py [s4], pz [s5])
-    {
+    // Each fix below can be turned off on its own (=0) to A/B it in the rig.
+    auto fix_on = [](const char* name) { const char* e = std::getenv(name); return !(e && e[0] == '0'); };
+
+    // 1. ApplyTurnForce(this [x0], fx [s0], fy [s1], fz [s2], px [s3], py [s4], pz [s5]) (LCS_PHYS_TURN)
+    if (fix_on("LCS_PHYS_TURN")) {
         const uint64_t cb_va = hle.register_function("__phys_turn_scale",
             [load_bias, ts_ptr_va](const uint64_t* args) -> uint64_t {
                 const uint64_t ra = args[0] - load_bias;
@@ -345,17 +350,18 @@ void install_physics_timing_hooks(const lcs::cpu::ElfImage& image_game, lcs::cpu
         cursor = (cursor + 15) & ~size_t(15);
     };
 
-    install_roll_wrapper(kGotProcessWheelRva,
+    if (fix_on("LCS_PHYS_ROLL")) install_roll_wrapper(kGotProcessWheelRva,
                          "_ZN8CVehicle12ProcessWheelER7CVectorS1_S1_S1_ifffcPfP11tWheelStatet",
                          "__phys_car_wheel_pre", "__phys_car_wheel_post");
-    install_roll_wrapper(kGotProcessBikeWheelRva,
+    if (fix_on("LCS_PHYS_ROLL")) install_roll_wrapper(kGotProcessBikeWheelRva,
                          "_ZN8CVehicle16ProcessBikeWheelER7CVectorS1_S1_S1_iffffcPfP11tWheelState17eBikeWheelSpecialt",
                          "__phys_bike_wheel_pre", "__phys_bike_wheel_post");
 
     // 3. Locked-wheel longitudinal brake clamp in CVehicle::ProcessWheel (0x4f770c):
     //    Replaces unclamped `s16 = s1 (-fwd_speed / step)` with `clamp(s1, -lim, +lim)` so steering under Square
     //    retains lateral grip while straight-line braking and R1 handbrake drift remain full strength.
-    {
+    //    (LCS_PHYS_WHEEL_LOCK)
+    if (fix_on("LCS_PHYS_WHEEL_LOCK")) {
         const uint64_t patch_va = load_bias + kWheelLockPatchRva;
         static constexpr uint32_t kExpected[4] = {0x1e204160u, 0x1e204030u, 0x52800068u, 0xb9000388u};
         uint32_t actual[4]{};
@@ -408,6 +414,242 @@ void install_physics_timing_hooks(const lcs::cpu::ElfImage& image_game, lcs::cpu
             patch_bytes(cpu, patch_va, &detour, sizeof(detour));
         } else {
             std::cerr << "  [WARN] ProcessWheel lock signature mismatch; car braking grip patch skipped.\n";
+        }
+    }
+
+    // 5. Sideways grip in CVehicle::ProcessWheel (LCS_PHYS_LATERAL): `right = -contactSpeedRight /
+    //    wheelsOnGround` (+0x4f755c) cancels the whole sideways speed at the contact every frame, but the
+    //    adhesion it is checked against is scaled by the timestep (s9 = timestep * adhesion, +0x4f74b4).
+    //    Above 30 fps the needed impulse stays the same while the adhesion shrinks, so the tyres went
+    //    past it in every turn: WHEEL_STATE_SKIDDING (tyre smoke), fTractionLoss, a stiff wide turn and
+    //    longer braking. re3 flags the same line (FIX_BUGS: right *= GetTimeStepFix()); here `right` is
+    //    scaled by min(1, timestep / 1.667), unchanged at 30 fps and below.
+    if (fix_on("LCS_PHYS_LATERAL")) {
+        constexpr uint64_t kSiteRva = 0x4f755cULL, kContRva = 0x4f756cULL, kNeRva = 0x4f75a8ULL;
+        // fdiv s11, s0, s1; and w9, w9, #0xffff; cmp w9, #1; b.ne +0x40 (0x4f75a8)
+        static constexpr uint32_t kExpected[4] = {0x1e21180bu, 0x12003d29u, 0x7100053fu, 0x54000201u};
+        const uint64_t ts_va = image_game.find_symbol("_ZN6CTimer12ms_fTimeStepE");
+        uint8_t* page = (ts_va && std::memcmp(reinterpret_cast<const void*>(load_bias + kSiteRva), kExpected, sizeof(kExpected)) == 0)
+                            ? alloc_stub_page() : nullptr;
+        if (!page) {
+            std::cerr << "  [PhysicsTiming] ProcessWheel sideways grip layout differs; left alone.\n";
+        } else {
+            static constexpr uint32_t kStub[16] = {
+                0x1e21180bu, // 0x00: fdiv  s11, s0, s1        right (s0 / s1 are dead after this)
+                0x580001f0u, // 0x04: ldr   x16, =ms_fTimeStep (0x40)
+                0xbd400200u, // 0x08: ldr   s0, [x16]
+                0x1c000261u, // 0x0c: ldr   s1, 0.6f (0x58)
+                0x1e210800u, // 0x10: fmul  s0, s0, s1          timestep / 1.667
+                0x1e2e1001u, // 0x14: fmov  s1, #1.0
+                0x1e215800u, // 0x18: fmin  s0, s0, s1
+                0x1e20096bu, // 0x1c: fmul  s11, s11, s0
+                0x12003d29u, // 0x20: and   w9, w9, #0xffff     (the replaced instructions)
+                0x7100053fu, // 0x24: cmp   w9, #1
+                0x54000081u, // 0x28: b.ne  0x38
+                0x580000f0u, // 0x2c: ldr   x16, =+0x4f756c (0x48)
+                0xd61f0200u, // 0x30: br    x16
+                0xd503201fu, // 0x34: nop
+                0x580000d0u, // 0x38: ldr   x16, =+0x4f75a8 (0x50)
+                0xd61f0200u, // 0x3c: br    x16
+            };
+            std::memcpy(page, kStub, sizeof(kStub));
+            const uint64_t lits[3] = {ts_va, load_bias + kContRva, load_bias + kNeRva};
+            std::memcpy(page + 0x40, lits, sizeof(lits));
+            const float inv_step = 0.6f;
+            std::memcpy(page + 0x58, &inv_step, sizeof(inv_step));
+            const uint64_t page_va = reinterpret_cast<uint64_t>(page);
+            cpu.invalidate_cache(page_va, 0x60);
+            struct { uint32_t ldr_x16, br_x16; uint64_t target; } detour{0x58000050u, 0xd61f0200u, page_va};
+            patch_bytes(cpu, load_bias + kSiteRva, &detour, sizeof(detour));
+            std::cout << "  - Applied frame-rate independent sideways tyre grip (ProcessWheel).\n";
+        }
+    }
+
+    // 6. Steering response (LCS_PHYS_STEER): CAutomobile::ProcessControlInputs eases the steer input
+    //    towards the stick with `input += (stick - input) * 0.2 * timestep` (+0x4d62d0), and
+    //    CBike::ProcessControlInputs does the same for steering (+0x4e262c) and lean (+0x4e2664).
+    //    Stepped at 120 fps this approaches the stick more slowly than at 30 fps (64% vs 70% after
+    //    0.1 s; the steer angle is input squared), so cars turned in late and stiff. The factor is now
+    //    1 - (1 - 0.2 * 1.667)^(timestep / 1.667): every frame rate follows the 30 fps curve.
+    if (fix_on("LCS_PHYS_STEER")) {
+        const uint64_t rate_cb = hle.register_function("__phys_steer_rate", [](const uint64_t* args) -> uint64_t {
+            float ts = 0.0f;
+            const uint32_t in = static_cast<uint32_t>(args[0]);
+            std::memcpy(&ts, &in, sizeof(ts));
+            float k = 0.2f * ts;
+            if (ts > 0.0f && ts < kPs2TimeStep) k = 1.0f - std::pow(1.0f - 0.2f * kPs2TimeStep, ts / kPs2TimeStep);
+            uint32_t out = 0;
+            std::memcpy(&out, &k, sizeof(out));
+            return out;
+        });
+        // pre: replaced instructions that run first; ts_in_x8: the timestep is still at [x8] (car), else
+        // already in s2 (bike); post: the fmadd with the new factor plus the replaced instruction after it.
+        auto install_steer_ramp = [&](uint64_t site_rva, uint64_t ret_rva, const uint32_t (&expected)[4],
+                                      std::initializer_list<uint32_t> pre, bool ts_in_x8, uint32_t after) {
+            if (std::memcmp(reinterpret_cast<const void*>(load_bias + site_rva), expected, sizeof(expected)) != 0) return false;
+            uint8_t* page = alloc_stub_page();
+            if (!page) return false;
+            std::vector<uint32_t> w(pre);
+            w.insert(w.end(), {
+                0xd10103ffu, // sub  sp, sp, #0x40
+                0xa9007be0u, // stp  x0, x30, [sp]       (w0 already holds the pad index for the next GetPad)
+                0x6d0107e0u, // stp  d0, d1, [sp, #0x10] (stick - input, input)
+                0xa90227e8u, // stp  x8, x9, [sp, #0x20]
+            });
+            if (ts_in_x8) w.push_back(0xbd400102u); // ldr s2, [x8]
+            w.push_back(0x1e260040u);               // fmov w0, s2 (timestep)
+            const size_t cb_ldr = w.size();
+            w.push_back(0);                         // ldr x16, =__phys_steer_rate
+            w.insert(w.end(), {
+                0xd63f0200u, // blr  x16
+                0x1e270002u, // fmov s2, w0 (factor)
+                0x6d4107e0u, // ldp  d0, d1, [sp, #0x10]
+                0xa94227e8u, // ldp  x8, x9, [sp, #0x20]
+                0xa9407be0u, // ldp  x0, x30, [sp]
+                0x910103ffu, // add  sp, sp, #0x40
+                0x1f020400u, // fmadd s0, s0, s2, s1
+                after,
+            });
+            const size_t ret_ldr = w.size();
+            w.insert(w.end(), {0, 0xd61f0200u}); // ldr x16, =return; br x16
+            const size_t lits = (w.size() * 4 + 7) & ~size_t(7);
+            w[cb_ldr] = ldr_x_rel(16, cb_ldr * 4, lits);
+            w[ret_ldr] = ldr_x_rel(16, ret_ldr * 4, lits + 8);
+            std::memcpy(page, w.data(), w.size() * 4);
+            const uint64_t targets[2] = {rate_cb, load_bias + ret_rva};
+            std::memcpy(page + lits, targets, sizeof(targets));
+            const uint64_t page_va = reinterpret_cast<uint64_t>(page);
+            cpu.invalidate_cache(page_va, lits + sizeof(targets));
+            struct { uint32_t ldr_x16, br_x16; uint64_t target; } detour{0x58000050u, 0xd61f0200u, page_va};
+            patch_bytes(cpu, load_bias + site_rva, &detour, sizeof(detour));
+            return true;
+        };
+        // fmul s0, s0, s2; ldr s2, [x8]; fmadd s0, s0, s2, s1; fmov s1, #-1.0
+        static constexpr uint32_t kCarSite[4] = {0x1e220800u, 0xbd400102u, 0x1f020400u, 0x1e3e1001u};
+        // fsub s0, s0, s1; fmul s0, s0, s10; fmadd s0, s0, s2, s1; fmaxnm s0, s0, s11
+        static constexpr uint32_t kBikeSite[4] = {0x1e213800u, 0x1e2a0800u, 0x1f020400u, 0x1e2b6800u};
+        const int done = install_steer_ramp(0x4d62d0ULL, 0x4d62e0ULL, kCarSite, {}, true, 0x1e3e1001u) +
+                         install_steer_ramp(0x4e262cULL, 0x4e263cULL, kBikeSite, {0x1e213800u}, false, 0x1e2b6800u) +
+                         install_steer_ramp(0x4e2664ULL, 0x4e2674ULL, kBikeSite, {0x1e213800u}, false, 0x1e2b6800u);
+        if (done == 3) {
+            std::cout << "  - Applied frame-rate independent steering response (cars, bikes).\n";
+        } else {
+            std::cerr << "  [PhysicsTiming] Steering response: " << done << "/3 sites matched.\n";
+        }
+    }
+
+    // 7. Tyre smoke (LCS_PHYS_TYRE_SMOKE): CAutomobile::PreRender and CBike::PreRender add one
+    //    particle 0x42 (tyre smoke, used nowhere else) per spinning/skidding/locked wheel on every
+    //    rendered frame: 4x the smoke at 120 fps, a cloud on any hard turn. The AddParticle GOT slot
+    //    goes through a stub that keeps type 0x42 with a chance of timestep / 1.667.
+    if (fix_on("LCS_PHYS_TYRE_SMOKE")) {
+        constexpr uint64_t kGotAddParticleRva = 0x802628ULL;
+        if (uint8_t* page = alloc_stub_page()) {
+            const uint64_t page_va = reinterpret_cast<uint64_t>(page);
+            const uint64_t gate_cb = hle.register_function("__tyre_smoke_gate", [ts_ptr_va](const uint64_t*) -> uint64_t {
+                static uint32_t s_rng = 0x9e3779b9u;
+                s_rng ^= s_rng << 13; s_rng ^= s_rng >> 17; s_rng ^= s_rng << 5;
+                return (static_cast<float>(s_rng & 0xffffffu) / 16777216.0f < compute_frame_scale(ts_ptr_va)) ? 0u : 1u;
+            });
+            static constexpr uint32_t kStub[26] = {
+                0x7101081fu, // 0x00: cmp  w0, #0x42
+                0x540002a1u, // 0x04: b.ne 0x58 (other particles: straight to AddParticle)
+                0xd10183ffu, // 0x08: sub  sp, sp, #0x60
+                0xa90007e0u, // 0x0c: stp  x0, x1, [sp]
+                0xa9010fe2u, // 0x10: stp  x2, x3, [sp, #0x10]
+                0xa90217e4u, // 0x14: stp  x4, x5, [sp, #0x20]
+                0xa9031fe6u, // 0x18: stp  x6, x7, [sp, #0x30]
+                0x6d0407e0u, // 0x1c: stp  d0, d1, [sp, #0x40]
+                0xf9002bfeu, // 0x20: str  x30, [sp, #0x50]
+                0xaa1e03e0u, // 0x24: mov  x0, x30
+                0x58000210u, // 0x28: ldr  x16, =__tyre_smoke_gate (0x68)
+                0xd63f0200u, // 0x2c: blr  x16
+                0xaa0003e9u, // 0x30: mov  x9, x0 (1 = skip)
+                0xa94007e0u, // 0x34: ldp  x0, x1, [sp]
+                0xa9410fe2u, // 0x38: ldp  x2, x3, [sp, #0x10]
+                0xa94217e4u, // 0x3c: ldp  x4, x5, [sp, #0x20]
+                0xa9431fe6u, // 0x40: ldp  x6, x7, [sp, #0x30]
+                0x6d4407e0u, // 0x44: ldp  d0, d1, [sp, #0x40]
+                0xf9402bfeu, // 0x48: ldr  x30, [sp, #0x50]
+                0x910183ffu, // 0x4c: add  sp, sp, #0x60
+                0xb5000089u, // 0x50: cbnz x9, 0x60
+                0xd503201fu, // 0x54: nop
+                0x580000d0u, // 0x58: ldr  x16, =AddParticle (0x70)
+                0xd61f0200u, // 0x5c: br   x16
+                0xaa1f03e0u, // 0x60: mov  x0, xzr (no particle; the PreRender callers ignore it)
+                0xd65f03c0u, // 0x64: ret
+            };
+            std::memcpy(page, kStub, sizeof(kStub));
+            // Code first, then the GOT slot, then the original's address the slot held.
+            const uint64_t orig = patch_got(cpu, load_bias, kGotAddParticleRva, page_va, image_game,
+                                            "_ZN9CParticle11AddParticleE13tParticleTypeRK7CVectorS3_P7CEntityfiiii");
+            const uint64_t lits[2] = {gate_cb, orig};
+            std::memcpy(page + 0x68, lits, sizeof(lits));
+            cpu.invalidate_cache(page_va, 0x78);
+            std::cout << "  - Applied frame-rate independent tyre smoke.\n";
+        }
+    }
+
+    // 8. Spin damping (LCS_PHYS_TURN_DAMP): for anything whose air resistance is below 0.1 (every
+    //    vehicle) the move speed is scaled by a timestep power but the turn speed by a flat 0.99 every
+    //    frame: 0.74 a second at 30 fps, 0.30 at 120 fps, so cars resisted every turn (stiff steering,
+    //    slow turn-in, the handbrake barely swung the rear). The code is in CPhysical::ProcessControl
+    //    (inlined, +0x348fac: the one vehicles run) and CPhysical::ApplyAirResistance (+0x348bf8).
+    //    The 0.99 becomes 0.99^min(1, timestep / 1.667).
+    if (fix_on("LCS_PHYS_TURN_DAMP")) {
+        constexpr uint64_t kPowfPltRva = 0x7c91c0ULL;
+        const uint64_t ts_va = image_game.find_symbol("_ZN6CTimer12ms_fTimeStepE");
+        // Both sites build 0.99 in w8 (mov w8, #0x70a4 ... movk w8, #0x3f7d, lsl #16) around two other
+        // instructions, which the stub runs after computing the new factor (s0 holds the move speed factor).
+        struct Site { uint64_t rva, ret_rva; uint32_t expected[4]; uint32_t tail[2]; };
+        static constexpr Site kSites[2] = {
+            {0x348facULL, 0x348fbcULL, {0x528e1488u, 0x3dc003e3u, 0x72a7efa8u, 0x1e270101u},
+             {0x3dc003e3u, 0x1e270101u}},  // ldr q3, [sp]; fmov s1, w8
+            {0x348bf8ULL, 0x348c08ULL, {0x528e1488u, 0x1e200922u, 0x72a7efa8u, 0xfc5f8263u},
+             {0x1e200922u, 0xfc5f8263u}},  // fmul s2, s9, s0; ldur d3, [x19, #-8]
+        };
+        int done = 0;
+        for (const Site& site : kSites) {
+            if (!ts_va || std::memcmp(reinterpret_cast<const void*>(load_bias + site.rva), site.expected, sizeof(site.expected)) != 0) continue;
+            uint8_t* page = alloc_stub_page();
+            if (!page) continue;
+            const uint32_t stub[20] = {
+                0xd10083ffu, // 0x00: sub   sp, sp, #0x20
+                0xf90003feu, // 0x04: str   x30, [sp]
+                0xfd000be0u, // 0x08: str   d0, [sp, #0x10]  (the move speed factor)
+                0x58000270u, // 0x0c: ldr   x16, =ms_fTimeStep (0x58)
+                0xbd400201u, // 0x10: ldr   s1, [x16]
+                0x1c0002e2u, // 0x14: ldr   s2, 0.6f (0x70)
+                0x1e220821u, // 0x18: fmul  s1, s1, s2
+                0x1e2e1003u, // 0x1c: fmov  s3, #1.0
+                0x1e237821u, // 0x20: fminnm s1, s1, s3
+                0x1c000280u, // 0x24: ldr   s0, 0.99f (0x74)
+                0x580001d0u, // 0x28: ldr   x16, =powf (0x60)
+                0xd63f0200u, // 0x2c: blr   x16
+                0x1e260008u, // 0x30: fmov  w8, s0           (was the 0.99 constant)
+                0xfd400be0u, // 0x34: ldr   d0, [sp, #0x10]
+                0xf94003feu, // 0x38: ldr   x30, [sp]
+                0x910083ffu, // 0x3c: add   sp, sp, #0x20
+                site.tail[0], // 0x40: the two replaced instructions
+                site.tail[1], // 0x44
+                0x58000110u, // 0x48: ldr   x16, =return (0x68)
+                0xd61f0200u, // 0x4c: br    x16
+            };
+            std::memcpy(page, stub, sizeof(stub));
+            const uint64_t lits[3] = {ts_va, load_bias + kPowfPltRva, load_bias + site.ret_rva};
+            std::memcpy(page + 0x58, lits, sizeof(lits));
+            const float consts[2] = {1.0f / kPs2TimeStep, 0.99f};
+            std::memcpy(page + 0x70, consts, sizeof(consts));
+            const uint64_t page_va = reinterpret_cast<uint64_t>(page);
+            cpu.invalidate_cache(page_va, 0x78);
+            struct { uint32_t ldr_x16, br_x16; uint64_t target; } detour{0x58000050u, 0xd61f0200u, page_va};
+            patch_bytes(cpu, load_bias + site.rva, &detour, sizeof(detour));
+            ++done;
+        }
+        if (done == 2) {
+            std::cout << "  - Applied frame-rate independent spin damping (CPhysical).\n";
+        } else {
+            std::cerr << "  [PhysicsTiming] Spin damping: " << done << "/2 sites matched.\n";
         }
     }
 
