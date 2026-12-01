@@ -67,6 +67,47 @@ uint8_t clamp_u8(int v) {
     return static_cast<uint8_t>(std::clamp(v, 0, 255));
 }
 
+// Set by RenderBridge::set_upload_filter for the texture the game is about to upload on this thread.
+thread_local RenderBridge::UploadFilter t_upload_filter = RenderBridge::UploadFilter::None;
+
+// The tyre tread atlas (tyres.pvr, 32x32 or 64x64) is two bands high, each ending in a light stripe
+// with a hard edge, and every tyre polygon maps one whole band: the edge showed as a straight line
+// on each polygon. Each band is blurred vertically (wrapping inside the band) and its first and
+// last rows are cross-faded, so consecutive polygons meet on the same colour.
+void smooth_tyre_bands(std::vector<uint8_t>& rgba, uint32_t w, uint32_t h) {
+    if (w < 8 || h < 8 || rgba.size() < static_cast<size_t>(w) * h * 4u) return;
+    const uint32_t band = h / 2;
+    const int radius = static_cast<int>(band / 32);  // 32-row bands: 1 (keeps the tread pattern), 16-row: 0
+    const uint32_t fade = std::max(2u, band / 4);
+    std::vector<float> col(band), tmp(band);
+    for (uint32_t b0 = 0; b0 + band <= h; b0 += band) {
+        for (uint32_t x = 0; x < w; ++x) {
+            for (uint32_t c = 0; c < 3; ++c) {
+                for (uint32_t y = 0; y < band; ++y) col[y] = rgba[((static_cast<size_t>(b0) + y) * w + x) * 4u + c];
+                for (uint32_t y = 0; y < band; ++y) {
+                    float sum = 0.0f, wsum = 0.0f;
+                    for (int k = -radius; k <= radius; ++k) {
+                        const float wk = static_cast<float>(radius + 1 - std::abs(k));
+                        sum += wk * col[(y + band + static_cast<uint32_t>(k + static_cast<int>(band))) % band];
+                        wsum += wk;
+                    }
+                    tmp[y] = sum / wsum;
+                }
+                for (uint32_t k = 0; k < fade; ++k) {
+                    const float avg = 0.5f * (tmp[k] + tmp[band - 1u - k]);
+                    const float wgt = 1.0f - (static_cast<float>(k) + 0.5f) / static_cast<float>(fade);
+                    tmp[k] += (avg - tmp[k]) * wgt;
+                    tmp[band - 1u - k] += (avg - tmp[band - 1u - k]) * wgt;
+                }
+                for (uint32_t y = 0; y < band; ++y) {
+                    rgba[((static_cast<size_t>(b0) + y) * w + x) * 4u + c] =
+                        static_cast<uint8_t>(std::clamp(std::lround(tmp[y]), 0L, 255L));
+                }
+            }
+        }
+    }
+}
+
 void unpack_rgb565(uint16_t c, uint8_t& r, uint8_t& g, uint8_t& b) {
     uint8_t r5 = static_cast<uint8_t>((c >> 11) & 0x1F);
     uint8_t g6 = static_cast<uint8_t>((c >> 5) & 0x3F);
@@ -827,6 +868,10 @@ void RenderBridge::set_color_grading(float brightness_mul, float contrast_mul, f
 #else
     (void)brightness_mul; (void)contrast_mul; (void)saturation_mul;
 #endif
+}
+
+void RenderBridge::set_upload_filter(UploadFilter filter) {
+    t_upload_filter = filter;
 }
 
 void RenderBridge::set_texture_stochastic(uint32_t tex_id, bool enabled) {
@@ -1697,10 +1742,13 @@ void RenderBridge::gl_compressed_tex_image_2d(uint32_t target, int32_t level, ui
         }
     }
 
+    // A texture reworked at load (set_upload_filter) takes the synchronous path below.
+    const UploadFilter upload_filter = t_upload_filter;
+
 #if defined(LCS_ENABLE_D3D12)
     // Asynchronous path: copy the payload, decode on the texture pipeline's workers.
     if (m_backend == RenderBackend::Direct3D12 && d3d12::is_d3d12_initialized() &&
-        TexturePipeline::instance().enabled()) {
+        TexturePipeline::instance().enabled() && upload_filter == UploadFilter::None) {
         const uint32_t id = m_bound_textures[m_active_tex_unit];
         if (id == 0) return;
         bool want_mips = false;
@@ -1749,6 +1797,11 @@ void RenderBridge::gl_compressed_tex_image_2d(uint32_t target, int32_t level, ui
                       << " (" << width << "x" << height << ", size=" << image_size << ")\n";
         }
         return;
+    }
+    if (upload_filter == UploadFilter::TyreBands) {
+        smooth_tyre_bands(rgba, static_cast<uint32_t>(width), static_cast<uint32_t>(height));
+        std::cout << "[RenderBridge] Tyre tread smoothed (" << width << "x" << height << ", texture "
+                  << m_bound_textures[m_active_tex_unit] << ").\n";
     }
     const auto t1 = s_tex_audit ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
 

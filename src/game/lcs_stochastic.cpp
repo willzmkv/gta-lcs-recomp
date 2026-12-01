@@ -128,9 +128,35 @@ std::string_view read_libcxx_string(uint64_t va) {
     return {reinterpret_cast<const char*>(data), static_cast<size_t>(size)};
 }
 
+std::string upload_base_name(uint64_t lgl) {
+    const std::string_view path = read_libcxx_string(lgl + kLglPathOff);
+    size_t b = path.find_last_of("/\\");
+    b = (b == std::string_view::npos) ? 0 : b + 1;
+    std::string_view base = path.substr(b);
+    if (const auto dot = base.find_last_of('.'); dot != std::string_view::npos) base = base.substr(0, dot);
+    return lower(base);
+}
+
+// Runs right before uploadPVRTexture/uploadPNGTexture: textures that the port reworks at load
+// (render_bridge.h, UploadFilter) are named here, the upload in between decodes and filters them.
+// The original files are never changed: every run applies the same filter to the user's data.
+void on_upload_pre(uint64_t lgl) {
+    if (!lgl) return;
+    using lcs::graphics::RenderBridge;
+    // The tyre tread atlas ends every band in a light stripe with a hard edge, repeated on each tyre
+    // polygon; LCS_TYRE_SMOOTH=0 keeps it as shipped.
+    static const bool s_tyre_smooth = [] {
+        const char* e = std::getenv("LCS_TYRE_SMOOTH");
+        return !(e && e[0] == '0');
+    }();
+    const bool tyre = s_tyre_smooth && upload_base_name(lgl) == "tyres";
+    RenderBridge::set_upload_filter(tyre ? RenderBridge::UploadFilter::TyreBands : RenderBridge::UploadFilter::None);
+}
+
 // Runs right after uploadPVRTexture/uploadPNGTexture returns. The recycler can hand an old GL
 // name to a new texture, so every upload sets the flag either way.
 void on_upload_post(uint64_t lgl) {
+    lcs::graphics::RenderBridge::set_upload_filter(lcs::graphics::RenderBridge::UploadFilter::None);
     if (!lgl) return;
     const uint32_t gl_id = *reinterpret_cast<const uint32_t*>(lgl + kLglGlIdOff);
     if (!gl_id) return;
@@ -181,23 +207,29 @@ void install_stochastic_texture_hooks(const lcs::cpu::ElfImage& image_game, lcs:
 
     const uint64_t post_va = lcs::cpu::HLEManager::instance().register_function(
         "__lcs_sto_upload_post", [](const uint64_t* a) -> uint64_t { on_upload_post(a[0]); return 0; });
+    const uint64_t pre_va = lcs::cpu::HLEManager::instance().register_function(
+        "__lcs_sto_upload_pre", [](const uint64_t* a) -> uint64_t { on_upload_pre(a[0]); return 0; });
 
-    // orig(x0, x1); post(saved x0); return orig's x0.
-    static constexpr uint32_t kStub[14] = {
-        0xa9be7bfdu, // stp x29, x30, [sp, #-0x20]!
-        0xf9000bf3u, // str x19, [sp, #0x10]
-        0xaa0003f3u, // mov x19, x0
-        0x58000170u, // ldr x16, #0x38 (orig)
-        0xd63f0200u, // blr x16
-        0xf9000fe0u, // str x0, [sp, #0x18]
-        0xaa1303e0u, // mov x0, x19
-        0x58000130u, // ldr x16, #0x40 (post)
-        0xd63f0200u, // blr x16
-        0xf9400fe0u, // ldr x0, [sp, #0x18]
-        0xf9400bf3u, // ldr x19, [sp, #0x10]
-        0xa8c27bfdu, // ldp x29, x30, [sp], #0x20
-        0xd65f03c0u, // ret
-        0xd503201fu, // nop
+    // pre(x0); orig(x0, x1); post(saved x0); return orig's x0.
+    static constexpr uint32_t kStub[18] = {
+        0xa9bd7bfdu, // 0x00: stp x29, x30, [sp, #-0x30]!
+        0xf9000bf3u, // 0x04: str x19, [sp, #0x10]
+        0xf90013e1u, // 0x08: str x1, [sp, #0x20]
+        0xaa0003f3u, // 0x0c: mov x19, x0
+        0x58000250u, // 0x10: ldr x16, #0x58 (pre)
+        0xd63f0200u, // 0x14: blr x16
+        0xaa1303e0u, // 0x18: mov x0, x19
+        0xf94013e1u, // 0x1c: ldr x1, [sp, #0x20]
+        0x58000150u, // 0x20: ldr x16, #0x48 (orig)
+        0xd63f0200u, // 0x24: blr x16
+        0xf9000fe0u, // 0x28: str x0, [sp, #0x18]
+        0xaa1303e0u, // 0x2c: mov x0, x19
+        0x58000110u, // 0x30: ldr x16, #0x50 (post)
+        0xd63f0200u, // 0x34: blr x16
+        0xf9400fe0u, // 0x38: ldr x0, [sp, #0x18]
+        0xf9400bf3u, // 0x3c: ldr x19, [sp, #0x10]
+        0xa8c37bfdu, // 0x40: ldp x29, x30, [sp], #0x30
+        0xd65f03c0u, // 0x44: ret
     };
     struct Hook { uint64_t got_rva; const char* sym; };
     const Hook hooks[] = {
@@ -215,12 +247,12 @@ void install_stochastic_texture_hooks(const lcs::cpu::ElfImage& image_game, lcs:
             std::cerr << "[Stochastic] GOT slot for " << hooks[i].sym << " does not match; skipped.\n";
             continue;
         }
-        uint8_t* stub = page + i * 0x50;
-        const uint64_t stub_va = page_va + i * 0x50;
-        const uint64_t lits[2] = {cur ? cur : expected, post_va};
+        uint8_t* stub = page + i * 0x60;
+        const uint64_t stub_va = page_va + i * 0x60;
+        const uint64_t lits[3] = {cur ? cur : expected, post_va, pre_va};
         std::memcpy(stub, kStub, sizeof(kStub));
-        std::memcpy(stub + 0x38, lits, sizeof(lits));
-        cpu.invalidate_cache(stub_va, 0x50);
+        std::memcpy(stub + 0x48, lits, sizeof(lits));
+        cpu.invalidate_cache(stub_va, 0x60);
         write_got(cpu, slot_va, stub_va);
         ++installed;
     }
