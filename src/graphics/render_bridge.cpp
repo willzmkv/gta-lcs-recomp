@@ -1677,6 +1677,26 @@ void RenderBridge::gl_compressed_tex_image_2d(uint32_t target, int32_t level, ui
                                               int32_t image_size, const void* data) {
     if (level != 0 || width <= 0 || height <= 0 || !data) return;
 
+    // LCS_DIAG_TEXDUMP_ID=gl name (from LCS_DIAG_TEXNAMES): write that texture's level 0 to
+    // scratch/texdump_<id>.ppm.
+    static const uint32_t s_dump_id = [] {
+        const char* e = std::getenv("LCS_DIAG_TEXDUMP_ID");
+        return e ? static_cast<uint32_t>(std::strtoul(e, nullptr, 10)) : 0u;
+    }();
+    if (s_dump_id != 0 && m_bound_textures[m_active_tex_unit] == s_dump_id) {
+        std::vector<uint8_t> px;
+        if (decode_compressed_to_rgba8(internal_format, static_cast<uint32_t>(width), static_cast<uint32_t>(height),
+                                       image_size, data, px)) {
+            const std::string path = "scratch/texdump_" + std::to_string(s_dump_id) + ".ppm";
+            if (FILE* f = std::fopen(path.c_str(), "wb")) {
+                std::fprintf(f, "P6\n%d %d\n255\n", width, height);
+                for (size_t i = 0; i + 3 < px.size(); i += 4) std::fwrite(&px[i], 1, 3, f);
+                std::fclose(f);
+                std::cout << "[TexDump] " << path << " fmt=0x" << std::hex << internal_format << std::dec << "\n";
+            }
+        }
+    }
+
 #if defined(LCS_ENABLE_D3D12)
     // Asynchronous path: copy the payload, decode on the texture pipeline's workers.
     if (m_backend == RenderBackend::Direct3D12 && d3d12::is_d3d12_initialized() &&

@@ -3562,6 +3562,14 @@ int main(int argc, char* argv[]) {
                                         *reinterpret_cast<float*>(cam + 0xbcULL) = 0.12f;
                                     }
                                 }
+                                // LCS_DIAG_DRIVE_SIDESHOT_V=n: cycle the car camera n times (V) first (closer views)
+                                if (const char* vn = std::getenv("LCS_DIAG_DRIVE_SIDESHOT_V")) {
+                                    const int k = (s_vframes - 100) / 10, r = (s_vframes - 100) % 10;
+                                    if (k < std::atoi(vn)) {
+                                        if (r == 0) set_hold_vk('V', true);
+                                        if (r == 4) set_hold_vk('V', false);
+                                    }
+                                }
                                 if (s_vframes == 145) cap_frame("scratch/drive_side.bmp");
                             }
                             // LCS_DIAG_DRIVE_TAXI=1 (with _MODEL=taxi:151): stay parked in the taxi with its
