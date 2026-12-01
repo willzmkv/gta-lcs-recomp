@@ -160,6 +160,9 @@ public:
     void al_source_unqueue_buffers(uint32_t source, int nb, uint32_t* buffers);
     void al_get_source_i(uint32_t source, int param, int* value);
 
+    // Diagnostics: how many sources are in an AL state (AL_PLAYING, AL_PAUSED, ...).
+    int count_sources_in_state(int state);
+
 private:
     OpenALBridge() = default;
     ~OpenALBridge() = default;

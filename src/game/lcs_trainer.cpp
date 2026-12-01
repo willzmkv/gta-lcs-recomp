@@ -478,6 +478,9 @@ void LCSTrainer::attach(const lcs::cpu::ElfImage& image_game, lcs::cpu::Dynarmic
     m_fn_start_new_game     = image_game.find_symbol("_ZN12CMenuManager12StartNewGameEv");
     m_fn_check_slot_valid   = image_game.find_symbol("_Z18CheckSlotDataValidi");
     m_fn_play_fe_sound      = image_game.find_symbol("_ZN8cDMAudio17PlayFrontEndSoundEtj");
+    m_fn_pause_all_streams  = image_game.find_symbol("_ZN14cSampleManager15PauseAllStreamsEh");
+    m_sample_manager        = image_game.find_symbol("SampleManager");
+    m_cut_running_addr      = image_game.find_symbol("_ZN12CCutsceneMgr10ms_runningE");
 
 #if defined(_WIN32)
     if (!m_scratch_key_va) {
@@ -548,6 +551,18 @@ void LCSTrainer::set_user_pause(bool paused) {
     m_menu_paused = paused;
     if (m_user_pause_addr) {
         *reinterpret_cast<uint8_t*>(m_user_pause_addr) = paused ? 1 : 0;
+    }
+    // A cutscene's music and dialogue is an MP3 stream that CTimer's user pause does not stop (the
+    // game's own pause menu changed the music mode first). It kept playing under the menu, so after
+    // a long pause the scene ran on with the audio far ahead or already over. Hold the streams with
+    // the game, the way the Android build does when the app is sent to the background.
+    const bool in_cutscene = m_cut_running_addr && *reinterpret_cast<const uint8_t*>(m_cut_running_addr) != 0;
+    const bool hold = paused && in_cutscene;
+    if (hold != m_streams_paused && m_fn_pause_all_streams && m_cpu) {
+        m_streams_paused = hold;
+        enqueue_cpu_action([this, hold]() {
+            if (m_cpu) call_guest(m_fn_pause_all_streams, {m_sample_manager, hold ? 1ULL : 0ULL});
+        });
     }
 }
 

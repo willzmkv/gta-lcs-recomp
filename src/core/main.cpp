@@ -4638,6 +4638,49 @@ int main(int argc, char* argv[]) {
                                     s_vstage = 13; s_vframes = 0;
                                 }
                             }
+                        } else if (s_vstage == 10 && s_in_cutscene_ctx && std::getenv("LCS_DIAG_CUT_PAUSE")) {
+                            // LCS_DIAG_CUT_PAUSE=s: the pause menu over the intro cutscene for s seconds. [CutPause] logs the
+                            // cutscene timer and stream state; scratch/cutpause_<n>.bmp before, during and after.
+                            static int s_cp = 0;
+                            static auto s_cp_t = std::chrono::steady_clock::now();
+                            static const uint64_t s_ct_a = image_game.find_symbol("_ZN12CCutsceneMgr16ms_cutsceneTimerE");
+                            const double el = std::chrono::duration<double>(std::chrono::steady_clock::now() - s_cp_t).count();
+                            auto cp_log = [&](const char* what) {
+                                std::cout << "  [CutPause] " << what << " timer=" << (s_ct_a ? *reinterpret_cast<const float*>(s_ct_a) : -1.0f)
+                                          << " menu=" << ui::globalMenuOpen() << " gp=" << tr.is_in_gameplay()
+                                          << " draws=" << s_last_frame_draws
+                                          << " play=" << *reinterpret_cast<const int32_t*>(image_game.get_load_bias() + 0x848a50ULL)
+                                          << " run=" << int(*reinterpret_cast<const uint8_t*>(image_game.get_load_bias() + 0x847d35ULL))
+                                          << " al_playing=" << lcs::audio::OpenALBridge::instance().count_sources_in_state(lcs::audio::AL_PLAYING)
+                                          << " al_paused=" << lcs::audio::OpenALBridge::instance().count_sources_in_state(lcs::audio::AL_PAUSED)
+                                          << "\n" << std::flush;
+                            };
+                            auto cp_next = [&](const char* shot) {
+                                if (shot) cap_frame(shot);
+                                ++s_cp;
+                                s_cp_t = std::chrono::steady_clock::now();
+                            };
+                            if (s_cp == 0 && s_last_frame_draws >= 50 && s_vframes >= 600) {
+                                cp_log("start"); cp_next("scratch/cutpause_0.bmp");
+                            } else if (s_cp == 1 && el >= 1.0) {
+                                cp_log("before_pause"); cp_next("scratch/cutpause_1.bmp");
+                                ui::openGlobalMenu(ui::GlobalTab::Jogo);
+                                lcs::graphics::set_menu_active(true);
+                            } else if (s_cp == 2 && el >= 1.0 && el < 1.05) {
+                                cp_log("paused_1s");
+                            } else if (s_cp == 2 && el >= std::max(1.0, std::atof(std::getenv("LCS_DIAG_CUT_PAUSE")))) {
+                                cp_log("paused_end");
+                                ui::closeGlobalMenu();
+                                lcs::graphics::set_menu_active(false);
+                                cp_next(nullptr);
+                            } else if (s_cp >= 3 && s_cp <= 10 && el >= 1.0) {
+                                const std::string shot = "scratch/cutpause_" + std::to_string(s_cp - 1) + ".bmp";
+                                cp_log("after");
+                                cp_next(shot.c_str());
+                            } else if (s_cp == 11) {
+                                std::cout << "  [VerifyDone] Cutscene pause probe complete.\n" << std::flush;
+                                break;
+                            }
                         } else if (s_vstage == 10 && s_in_cutscene_ctx) {
                             if ((s_last_frame_draws >= 50 && lcs::subtitles::has_active_items()) || s_vframes >= 1800) {
                                 std::cout << "  [VerifyIntro] draws=" << s_last_frame_draws << " hasSub=" << lcs::subtitles::has_active_items() << " f=" << s_vframes << "\n" << std::flush;

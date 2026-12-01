@@ -397,6 +397,13 @@ void OpenALBridge::al_source_play(uint32_t source) {
     }
 }
 
+int OpenALBridge::count_sources_in_state(int state) {
+    std::lock_guard<std::recursive_mutex> lock(m_mutex);
+    int n = 0;
+    for (const auto& [id, src] : m_sources) n += src.state == state;
+    return n;
+}
+
 void OpenALBridge::al_source_pause(uint32_t source) {
     std::lock_guard<std::recursive_mutex> lock(m_mutex);
     auto it = m_sources.find(source);

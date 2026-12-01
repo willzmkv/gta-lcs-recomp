@@ -314,6 +314,10 @@ private:
     uint64_t m_fn_start_new_game = 0;
     uint64_t m_fn_check_slot_valid = 0;
     uint64_t m_fn_play_fe_sound = 0;
+    uint64_t m_fn_pause_all_streams = 0; // cSampleManager::PauseAllStreams(bool)
+    uint64_t m_sample_manager = 0;
+    uint64_t m_cut_running_addr = 0;     // CCutsceneMgr::ms_running
+    bool m_streams_paused = false;        // the cutscene stream is held by the menu pause
     lcs::cpu::DynarmicCore* m_cpu = nullptr;
 
     float m_never_wanted_accum = 0.0f;
