@@ -3534,10 +3534,17 @@ int main(int argc, char* argv[]) {
                                     *reinterpret_cast<uint32_t*>(ped + 0x270ULL) = 18; // OBJECTIVE_ENTER_CAR_AS_DRIVER
                                     cpu.call_nested(fn_warp, {ped, veh});
                                     alignas(16) static float s_tp_vec[4] = {1046.5f, -492.0f, 15.5f, 0.0f};
+                                    // LCS_DIAG_DRIVE_AT=x,y,z[,heading]: another start point; heading in degrees as
+                                    // the F3 panel shows it (0 = north, counter-clockwise), default north
+                                    static float s_tp_heading = 0.0f;
+                                    if (const char* at = std::getenv("LCS_DIAG_DRIVE_AT")) {
+                                        std::sscanf(at, "%f,%f,%f,%f", &s_tp_vec[0], &s_tp_vec[1], &s_tp_vec[2], &s_tp_heading);
+                                    }
                                     if (fn_tp) cpu.call_nested(fn_tp, {veh, reinterpret_cast<uint64_t>(s_tp_vec)});
-                                    float* mat = reinterpret_cast<float*>(veh + 0x10ULL); // facing north (+Y)
-                                    mat[0] = 1.0f; mat[1] = 0.0f; mat[2] = 0.0f;
-                                    mat[4] = 0.0f; mat[5] = 1.0f; mat[6] = 0.0f;
+                                    float* mat = reinterpret_cast<float*>(veh + 0x10ULL); // facing s_tp_heading
+                                    const float hr = s_tp_heading * 3.14159265f / 180.0f;
+                                    mat[0] = std::cos(hr); mat[1] = std::sin(hr); mat[2] = 0.0f;
+                                    mat[4] = -std::sin(hr); mat[5] = std::cos(hr); mat[6] = 0.0f;
                                     mat[8] = 0.0f; mat[9] = 0.0f; mat[10] = 1.0f;
                                     float* vel = reinterpret_cast<float*>(veh + 0x90ULL);
                                     vel[0] = vel[1] = vel[2] = 0.0f;
@@ -3588,11 +3595,75 @@ int main(int argc, char* argv[]) {
                                     s_tx_last = last_ped ? *last_ped : 0;
                                     s_tx_phase = 4;
                                 }
+                                // CTheScripts::IsVehicleStopped (the parked taxi the fare walks to): distance moved this
+                                // frame (veh+0x160) <= 0.01 * timestep.
+                                static int s_tx_frames = 0, s_tx_stopped = 0;
+                                static float s_tx_max_dist = 0.0f;
+                                if (s_tx_phase >= 1 && s_veh) {
+                                    static const uint64_t s_ts_tx = image_game.find_symbol("_ZN6CTimer12ms_fTimeStepE");
+                                    const float moved = *reinterpret_cast<const float*>(s_veh + 0x160ULL);
+                                    const float ts = s_ts_tx ? *reinterpret_cast<const float*>(s_ts_tx) : 1.0f;
+                                    ++s_tx_frames;
+                                    if (moved <= 0.01f * ts) ++s_tx_stopped;
+                                    s_tx_max_dist = std::max(s_tx_max_dist, moved);
+                                    if (s_tx_frames % 60 == 0)
+                                        std::cout << "  [DriveTaxiStop] moved=" << moved << " limit=" << 0.01f * ts << " stopped_frames="
+                                                  << s_tx_stopped << "/" << s_tx_frames << " max=" << s_tx_max_dist << "\n" << std::flush;
+                                }
+                                // LCS_DIAG_DRIVE_TAXI_PICK=1: once the mission highlights a fare, put it 3 m to the
+                                // right of the parked taxi and follow it for 10 s ([DriveTaxiPick]: objective, state,
+                                // distance, in a vehicle) - the fare that never got in.
+                                if (std::getenv("LCS_DIAG_DRIVE_TAXI_PICK") && s_tx_phase >= 4 && s_veh) {
+                                    static uint64_t s_pk_ped = 0;
+                                    static uint32_t s_pk_t0 = 0;
+                                    static int s_pk_q = -1;
+                                    const uint64_t pool = **reinterpret_cast<const uint64_t* const*>(lb + 0x7f9a38ULL);
+                                    const int32_t h = last_ped ? *last_ped : -1;
+                                    // the global holds an older ped until the mission picks one
+                                    static int32_t s_pk_base = h;
+                                    if (!s_pk_ped && h > 0 && h != s_pk_base && pool) {
+                                        const auto* flags = *reinterpret_cast<const uint8_t* const*>(pool + 8ULL);
+                                        const uint32_t idx = static_cast<uint32_t>(h) >> 8;
+                                        if (idx < *reinterpret_cast<const uint32_t*>(pool + 0x10ULL) && flags[idx] == (h & 0xff)) {
+                                            s_pk_ped = *reinterpret_cast<const uint64_t*>(pool) + idx * 0xdc0ULL;
+                                            s_pk_t0 = game_ms();
+                                            const uint64_t ped = s_pk_ped, veh = s_veh;
+                                            if (std::atoi(std::getenv("LCS_DIAG_DRIVE_TAXI_PICK")) != 2)  // 2: watch it where it is
+                                            tr.enqueue_cpu_action([ped, veh]() {
+                                                const float* vp = reinterpret_cast<const float*>(veh + 0x40ULL);
+                                                float* pp = reinterpret_cast<float*>(ped + 0x40ULL);
+                                                pp[0] = vp[0] + 3.0f; pp[1] = vp[1]; pp[2] = vp[2] + 0.3f;
+                                            });
+                                            std::cout << "  [DriveTaxiPick] fare handle=" << h << " moved next to the taxi\n" << std::flush;
+                                        }
+                                    }
+                                    if (s_pk_ped) {
+                                        const uint32_t pel = game_ms() - s_pk_t0;
+                                        const int q = static_cast<int>(pel / 500);
+                                        if (q != s_pk_q) {
+                                            s_pk_q = q;
+                                            const float* vp = reinterpret_cast<const float*>(s_veh + 0x40ULL);
+                                            const float* pp = reinterpret_cast<const float*>(s_pk_ped + 0x40ULL);
+                                            const float dx = pp[0] - vp[0], dy = pp[1] - vp[1], dz = pp[2] - vp[2];
+                                            std::cout << "  [DriveTaxiPick] t=" << pel / 1000.0f
+                                                      << " objective=" << *reinterpret_cast<const int32_t*>(s_pk_ped + 0x270ULL)
+                                                      << " state=" << *reinterpret_cast<const int32_t*>(s_pk_ped + 0x3dcULL)
+                                                      << " in_vehicle=" << static_cast<int>(*reinterpret_cast<const uint8_t*>(s_pk_ped + 0x618ULL))
+                                                      << " d=" << std::sqrt(dx * dx + dy * dy) << " dz=" << dz
+                                                      << " car_moved=" << *reinterpret_cast<const float*>(s_veh + 0x160ULL) << "\n" << std::flush;
+                                        }
+                                        if (pel >= 10000) {
+                                            cap_frame("scratch/taxi_pick.bmp");
+                                            std::cout << "  [VerifyDone] Drive taxi pick probe complete.\n" << std::flush;
+                                            break;
+                                        }
+                                    }
+                                }
                                 if (s_tx_phase == 4) {
                                     const int32_t cur = last_ped ? *last_ped : 0;
                                     if (cur != s_tx_last) { ++s_tx_changes; s_tx_last = cur; }
                                     if (el >= 9000 && el < 9100) cap_frame("scratch/taxi_fare.bmp");
-                                    if (el >= 14300) {
+                                    if (el >= (std::getenv("LCS_DIAG_DRIVE_TAXI_PICK") ? 40000u : 14300u)) {
                                         const bool on_mission = space && reinterpret_cast<const int32_t*>(space)[561] != 0;
                                         // Random peds (created-by 1 or mission-held 2) within 60 m of the taxi.
                                         int near_peds = 0;
