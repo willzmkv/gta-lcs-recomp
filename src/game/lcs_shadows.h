@@ -13,4 +13,8 @@ namespace lcs::game {
 // Poisson spread at two texels of the new map, so shadow edges are sharper and less blocky.
 void install_shadow_quality(const lcs::cpu::ElfImage& image_game, lcs::cpu::DynarmicCore& cpu);
 
+// The menu's "Dynamic iPad shadows" (settings ipad_shadows) as the game's own preference
+// (CMenuManager::m_PrefsDynamicShadows). Once per frame from the main loop.
+void sync_dynamic_shadows_setting();
+
 } // namespace lcs::game

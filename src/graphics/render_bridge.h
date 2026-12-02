@@ -56,6 +56,11 @@ struct GLProgramObject {
     std::unordered_map<int32_t, size_t> loc_to_member;
     std::vector<int32_t> loc_to_member_vec;
     int32_t fog_params_loc = -1;
+    // cbuffer byte offsets (-1: none) of the world, view and projection matrices, of the key light's
+    // direction and colour, and of the bones of the lit views' skinned programs (bone palette and
+    // fog; RenderBridge::note_character_draw, apply_display_light)
+    int32_t world_off = -1, view_off = -1, proj_off = -1, skin_bones_off = -1;
+    int32_t light0_dir_off = -1, light0_col_off = -1, ambient_off = -1;
     uint32_t uniform_compact_bytes = 0;
     uint64_t uniform_version = 1;
     uint32_t sampler_units[8]{0, 1, 2, 3, 4, 5, 6, 7};
@@ -303,6 +308,12 @@ public:
     void get_content_rect(float& out_x, float& out_y, float& out_w, float& out_h) const;
 
     uint64_t get_frame_count() const { return m_frame_count; }
+    // Characters (skinned meshes of the lit view) whose root bone was in the last frame's shot,
+    // 1.5-10 m from the camera (lcs_save_thumbs picks frames with someone in them).
+    uint32_t characters_in_view() const { return m_chars_in_view_last; }
+    // A weapon shop's display is on screen (its "buy / exit" help, set by the main loop each frame):
+    // what is drawn within 3 m of the camera takes the key light from behind the camera.
+    void set_display_light(bool on) { m_display_light = on; }
     uint64_t get_draw_call_count() const { return m_draw_calls; }
     size_t get_shader_count() const { return m_shaders.size(); }
     size_t get_program_count() const { return m_programs.size(); }
@@ -329,6 +340,16 @@ private:
     uint32_t m_guest_height = 720;
     uint64_t m_frame_count = 0;
     uint64_t m_draw_calls = 0;
+    uint32_t m_chars_in_view = 0, m_chars_in_view_last = 0;
+    bool m_display_light = false;
+    void note_character_draw();
+    struct DisplayLight {
+        GLProgramObject* prog = nullptr;
+        float dir[4]{}, col[4]{}, amb[4]{};
+    };
+    bool apply_display_light(DisplayLight& saved);
+    void restore_display_light(const DisplayLight& saved);
+    void diag_near_draw();
     uint32_t m_last_error = 0x3000; // EGL_SUCCESS
     int32_t m_swap_interval = 1;
     bool m_vsync_enabled = false;

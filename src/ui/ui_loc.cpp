@@ -174,7 +174,7 @@ constexpr Row kTable[] = {
     // SettingsTitle
     {"SETTINGS", "PARAMÈTRES", "EINSTELLUNGEN", "IMPOSTAZIONI", "AJUSTES", "НАСТРОЙКИ", "設定", "CONFIGURAÇÕES"},
     // CatDisplay
-    {"Display & Graphics", "Affichage", "Anzeige & Grafik", "Schermo e Grafica", "Pantalla y Gráficos", "Экран и графика", "画面・グラフィック", "Tela e Gráficos"},
+    {"Graphics", "Graphismes", "Grafik", "Grafica", "Gráficos", "Графика", "グラフィック", "Gráficos"},
     // CatAudio
     {"Audio", "Audio", "Audio", "Audio", "Audio", "Аудио", "オーディオ", "Áudio"},
     // CatControls

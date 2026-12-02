@@ -1033,12 +1033,14 @@ namespace ui
                 const auto &art = shot.valid() ? shot : ui::assets::loadingScreenTexture(slotSel);
                 if (art.valid())
                 {
-                    // Shown 16:9; 4:3 art keeps the middle three quarters of its height.
+                    // Shown 16:9: 4:3 art keeps the middle three quarters of its height, a cutscene frame
+                    // (its cinema bars cut off, wider than 16:9) the middle of its width.
                     const float iw = cx1 - cx0, ih = iw * 9.0f / 16.0f;
                     const float ar = static_cast<float>(art.w) / static_cast<float>(std::max(1, art.h));
                     const float crop = std::clamp((1.0f - ar * 9.0f / 16.0f) * 0.5f, 0.0f, 0.4f);
-                    dl->AddImage(art.id, ImVec2(cx0, ty), ImVec2(cx1, ty + ih), ImVec2(0, crop), ImVec2(1, 1.0f - crop),
-                                 u32(kWhite, fadeA));
+                    const float cropX = std::clamp((1.0f - (16.0f / 9.0f) / ar) * 0.5f, 0.0f, 0.3f);
+                    dl->AddImage(art.id, ImVec2(cx0, ty), ImVec2(cx1, ty + ih), ImVec2(cropX, crop),
+                                 ImVec2(1.0f - cropX, 1.0f - crop), u32(kWhite, fadeA));
                     ty += ih + L.u(22.0f);
                 }
                 if (!slots[slotSel].date.empty())

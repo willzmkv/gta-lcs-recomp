@@ -1,4 +1,4 @@
-#include "render_bridge.h"
+﻿#include "render_bridge.h"
 #include "window.h"
 #include "texture_pipeline.h"
 
@@ -703,6 +703,8 @@ void RenderBridge::end_frame_and_present() {
         std::lock_guard<std::mutex> lock(m_ps2_mutex);
         m_ps2_applied_this_frame = false;
     }
+    m_chars_in_view_last = m_chars_in_view;
+    m_chars_in_view = 0;
     m_frame_count++;
 #if defined(LCS_ENABLE_D3D12)
     if (m_backend == RenderBackend::Direct3D12 && d3d12::is_d3d12_initialized()) {
@@ -2028,6 +2030,39 @@ void RenderBridge::gl_link_program(uint32_t program) {
             if (kv.first > max_loc) max_loc = kv.first;
         }
         prog.loc_to_member_vec.assign(static_cast<size_t>(max_loc) + 1, -1);
+        prog.world_off = prog.view_off = prog.proj_off = prog.skin_bones_off = -1;
+        prog.light0_dir_off = prog.light0_col_off = prog.ambient_off = -1;
+        bool fogged = false;
+        for (const auto& m : prog.uniform_layout) {
+            if (m.is_sampler) continue;
+            const int32_t off = static_cast<int32_t>(m.byte_offset);
+            if (m.name == "vc_ins_mat4_transform") prog.world_off = off;
+            else if (m.name == "vc_scn_mat4_view") prog.view_off = off;
+            else if (m.name == "vc_scn_mat4_projection") prog.proj_off = off;
+            else if (m.name == "vc_ins_mat4_transforms") prog.skin_bones_off = off;
+            else if (m.name == "vc_scn_vec4_light0_dir") prog.light0_dir_off = off;
+            else if (m.name == "vc_scn_vec4_light0_col") prog.light0_col_off = off;
+            else if (m.name == "vc_scn_vec4_ambient_colour") prog.ambient_off = off;
+            else if (m.name == "vc_scn_vec4_fog_parameters") fogged = true;
+        }
+        if (!fogged || prog.world_off < 0 || prog.view_off < 0 || prog.proj_off < 0) {
+            prog.skin_bones_off = -1;  // the shadow casters' skinned program has no fog
+        }
+        // LCS_DIAG_THUMBS=1: the uniforms of the skinned programs (bone palettes)
+        static const bool s_diag_skin = std::getenv("LCS_DIAG_THUMBS") != nullptr;
+        if (s_diag_skin) {
+            bool has_bones = false;
+            for (const auto& m : prog.uniform_layout) {
+                std::string l = m.name;
+                for (auto& ch : l) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+                if (l.find("bone") != std::string::npos) has_bones = true;
+            }
+            if (has_bones || std::getenv("LCS_DIAG_THUMBS")[0] == '2') {
+                std::cout << "  [SkinProgram] " << prog.id << ":";
+                for (const auto& m : prog.uniform_layout) std::cout << " " << m.name << "@" << m.byte_offset << "+" << m.byte_size;
+                std::cout << std::endl;
+            }
+        }
         prog.fog_params_loc = -1;
         uint32_t compact_end = 16u;
         for (const auto& m : prog.uniform_layout) {
@@ -3368,8 +3403,134 @@ void RenderBridge::gl_draw_arrays(uint32_t mode, int32_t first, int32_t count) {
     dispatch_d3d12_draw(mode, first, count, false, 0, nullptr);
 }
 
+// A skinned mesh of the lit view: is its root bone in the shot, 1.5-10 m from the camera? The
+// matrices are the program's staged uniforms as GL gave them (column-major).
+void RenderBridge::note_character_draw() {
+    if (m_bound_program == 0) return;
+    if (m_cached_prog_id != m_bound_program || !m_cached_prog) {
+        auto it = m_programs.find(m_bound_program);
+        if (it == m_programs.end()) return;
+        m_cached_prog_id = m_bound_program;
+        m_cached_prog = &it->second;
+    }
+    const auto& p = *m_cached_prog;
+    if (p.skin_bones_off < 0) return;
+    const size_t need = static_cast<size_t>(std::max({p.world_off, p.view_off, p.proj_off, p.skin_bones_off})) + 64;
+    if (p.uniform_staging.size() < need) return;
+    auto mat = [&](int32_t off) { return reinterpret_cast<const float*>(p.uniform_staging.data() + off); };
+    auto mul = [](const float* m, const float v[4], float out[4]) {
+        for (int r = 0; r < 4; ++r) out[r] = m[r] * v[0] + m[4 + r] * v[1] + m[8 + r] * v[2] + m[12 + r] * v[3];
+    };
+    const float* bone = mat(p.skin_bones_off);
+    const float root[4] = {bone[12], bone[13], bone[14], 1.0f};
+    float world[4], view[4], clip[4];
+    mul(mat(p.world_off), root, world);
+    mul(mat(p.view_off), world, view);
+    mul(mat(p.proj_off), view, clip);
+    const float dist = std::sqrt(view[0] * view[0] + view[1] * view[1] + view[2] * view[2]);
+    if (clip[3] <= 0.05f || dist < 1.5f || dist > 10.0f) return;  // not a close-up of a hand, not a passer-by
+    const float nx = clip[0] / clip[3], ny = clip[1] / clip[3];
+    if (std::fabs(nx) < 0.8f && ny > -1.25f && ny < 0.8f) ++m_chars_in_view;
+}
+
+// A weapon shop's display: the sun, wherever it is, leaves the side of the weapon facing the fixed
+// camera in shade (Portland's pistol and Micro SMG came out black). Like a spotlight behind the
+// camera, the lit draws within 3 m of it take a strong key light along the view, a little from
+// above, and a brighter ambient. Restored after the draw (restore_display_light).
+bool RenderBridge::apply_display_light(DisplayLight& saved) {
+    if (!m_display_light || m_bound_program == 0) return false;
+    auto it = m_programs.find(m_bound_program);
+    if (it == m_programs.end()) return false;
+    auto& p = it->second;
+    if (p.light0_dir_off < 0 || p.light0_col_off < 0 || p.ambient_off < 0 || p.world_off < 0 || p.view_off < 0) return false;
+    const size_t need = static_cast<size_t>(std::max({p.light0_dir_off, p.light0_col_off, p.ambient_off, p.world_off, p.view_off})) + 64;
+    if (p.uniform_staging.size() < need) return false;
+    auto* base = p.uniform_staging.data();
+    const auto* world = reinterpret_cast<const float*>(base + p.world_off);
+    const auto* view = reinterpret_cast<const float*>(base + p.view_off);
+    // the camera's position and forward axis from the (rigid, column-major) view matrix
+    const float cx = -(view[0] * view[12] + view[1] * view[13] + view[2] * view[14]);
+    const float cy = -(view[4] * view[12] + view[5] * view[13] + view[6] * view[14]);
+    const float cz = -(view[8] * view[12] + view[9] * view[13] + view[10] * view[14]);
+    const float dx = world[12] - cx, dy = world[13] - cy, dz = world[14] - cz;
+    if (dx * dx + dy * dy + dz * dz > 9.0f) return false;
+    float fx = -view[2], fy = -view[6], fz = -view[10] - 0.35f;
+    const float len = std::sqrt(fx * fx + fy * fy + fz * fz);
+    if (len < 1e-4f) return false;
+    auto* dir = reinterpret_cast<float*>(base + p.light0_dir_off);
+    auto* col = reinterpret_cast<float*>(base + p.light0_col_off);
+    auto* amb = reinterpret_cast<float*>(base + p.ambient_off);
+    saved.prog = &p;
+    std::memcpy(saved.dir, dir, sizeof(saved.dir));
+    std::memcpy(saved.col, col, sizeof(saved.col));
+    std::memcpy(saved.amb, amb, sizeof(saved.amb));
+    dir[0] = fx / len;
+    dir[1] = fy / len;
+    dir[2] = fz / len;
+    for (int c = 0; c < 3; ++c) {
+        col[c] = std::max(col[c], 1.8f);  // a spotlight on dark gunmetal
+        amb[c] = std::max(amb[c], 0.8f);
+    }
+    p.uniform_version++;
+    return true;
+}
+
+void RenderBridge::restore_display_light(const DisplayLight& saved) {
+    if (!saved.prog) return;
+    auto* base = saved.prog->uniform_staging.data();
+    std::memcpy(base + saved.prog->light0_dir_off, saved.dir, sizeof(saved.dir));
+    std::memcpy(base + saved.prog->light0_col_off, saved.col, sizeof(saved.col));
+    std::memcpy(base + saved.prog->ambient_off, saved.amb, sizeof(saved.amb));
+    saved.prog->uniform_version++;
+}
+
+// LCS_DIAG_NEARDRAWS=1: every 200th frame, the lit draws within 3 m of the camera with their lights
+// and per-object vectors ([NearDraw]) - what lights a shop's weapon.
+void RenderBridge::diag_near_draw() {
+    static const bool s_on = std::getenv("LCS_DIAG_NEARDRAWS") != nullptr;
+    if (!s_on || m_frame_count % 200 != 199 || m_bound_program == 0) return;
+    auto it = m_programs.find(m_bound_program);
+    if (it == m_programs.end()) return;
+    const auto& p = it->second;
+    const float* world = nullptr;
+    const float* view = nullptr;
+    auto get = [&](const char* name) -> const float* {
+        for (const auto& m : p.uniform_layout) {
+            if (!m.is_sampler && m.name == name && m.byte_offset + 16 <= p.uniform_staging.size()) {
+                return reinterpret_cast<const float*>(p.uniform_staging.data() + m.byte_offset);
+            }
+        }
+        return nullptr;
+    };
+    world = get("vc_ins_mat4_transform");
+    view = get("vc_scn_mat4_view");
+    if (!world || !view) return;
+    // camera position from the view matrix (column-major, rigid): -R^T t
+    const float cx = -(view[0] * view[12] + view[1] * view[13] + view[2] * view[14]);
+    const float cy = -(view[4] * view[12] + view[5] * view[13] + view[6] * view[14]);
+    const float cz = -(view[8] * view[12] + view[9] * view[13] + view[10] * view[14]);
+    const float dx = world[12] - cx, dy = world[13] - cy, dz = world[14] - cz;
+    if (dx * dx + dy * dy + dz * dz > 64.0f) return;
+    auto v4 = [&](const char* name) {
+        std::string out;
+        if (const float* v = get(name)) {
+            char buf[96];
+            std::snprintf(buf, sizeof(buf), " %s=(%.2f,%.2f,%.2f,%.2f)", name + 7, v[0], v[1], v[2], v[3]);
+            out = buf;
+        }
+        return out;
+    };
+    std::cout << "  [NearDraw] f=" << m_frame_count << " prog=" << m_bound_program << " tex=" << m_bound_textures[0]
+              << " fbo=" << m_bound_fbo << " pos=" << world[12] << "," << world[13] << "," << world[14]
+              << v4("vc_scn_vec4_ambient_colour") << v4("vc_scn_vec4_light0_col") << v4("vc_scn_vec4_light0_dir")
+              << v4("vc_ins_vec4_custom1") << v4("vc_ins_vec4_custom2") << v4("fc_ins_vec4_custom4")
+              << v4("vc_scn_vec4_emissive_colour") << std::endl;
+}
+
 void RenderBridge::gl_draw_elements(uint32_t mode, int32_t count, uint32_t type, const void* indices) {
     m_draw_calls++;
+    note_character_draw();
+    diag_near_draw();
     if (m_draw_records.size() < 200) {
         std::lock_guard<std::mutex> lock(m_mutex);
         GLDrawRecord rec;
@@ -3398,7 +3559,10 @@ void RenderBridge::gl_draw_elements(uint32_t mode, int32_t count, uint32_t type,
     }
     const uint32_t saved_tex0 = m_bound_textures[0];
     if (hubcap_tex) m_bound_textures[0] = hubcap_tex;
+    DisplayLight light;
+    const bool relit = apply_display_light(light);
     dispatch_d3d12_draw(mode, 0, count, true, type, indices);
+    if (relit) restore_display_light(light);
     m_bound_textures[0] = saved_tex0;
 }
 
@@ -3447,6 +3611,8 @@ bool RenderBridge::get_uniform_layout_offset(uint32_t program_id, int32_t locati
 void RenderBridge::draw_elements_batched_compact(uint32_t mode, int32_t count, uint32_t type,
                                                  const void* indices, uint32_t uniform_copy_bytes) {
     m_draw_calls++;
+    note_character_draw();
+    diag_near_draw();
     uint32_t hubcap_tex = 0;  // the hubcap's smoothed copy, bound for this draw only
     if (m_bound_textures[0] < m_tyre_textures.size() && m_tyre_textures[m_bound_textures[0]]) {
         static const bool s_diag_tyre = std::getenv("LCS_DIAG_TYRE_MESH") != nullptr;
@@ -3456,7 +3622,10 @@ void RenderBridge::draw_elements_batched_compact(uint32_t mode, int32_t count, u
     }
     const uint32_t saved_tex0 = m_bound_textures[0];
     if (hubcap_tex) m_bound_textures[0] = hubcap_tex;
+    DisplayLight light;
+    const bool relit = apply_display_light(light);
     dispatch_d3d12_draw(mode, 0, count, true, type, indices, uniform_copy_bytes);
+    if (relit) restore_display_light(light);
     m_bound_textures[0] = saved_tex0;
 }
 

@@ -3,6 +3,7 @@
 #include "cpu/dynarmic_core.h"
 #include "cpu/elf_loader.h"
 #include "graphics/render_bridge.h"
+#include "settings/settings.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -26,6 +27,7 @@ namespace {
 // (`mov w8, #0x44800000`) at these four places (width and height, two code paths each).
 constexpr uint64_t kShadowSizeInsnRvas[] = {0x5600e8ULL, 0x5600fcULL, 0x560114ULL, 0x560128ULL};
 constexpr uint32_t kMovW8Float1024 = 0x52a89008u;  // mov w8, #0x44800000 (1024.0f)
+uint8_t* g_pref_dynamic_shadows = nullptr;  // CMenuManager::m_PrefsDynamicShadows
 
 // mov w8, #<hi16 of the float>, lsl #16
 uint32_t mov_w8_float(float value) {
@@ -37,6 +39,9 @@ uint32_t mov_w8_float(float value) {
 } // namespace
 
 void install_shadow_quality(const lcs::cpu::ElfImage& image_game, lcs::cpu::DynarmicCore& cpu) {
+    if (const uint64_t pref = image_game.find_symbol("_ZN12CMenuManager21m_PrefsDynamicShadowsE")) {
+        g_pref_dynamic_shadows = reinterpret_cast<uint8_t*>(pref);
+    }
     int res = 4096;
     if (const char* e = std::getenv("LCS_SHADOW_RES"); e && *e) res = std::atoi(e);
     // Powers of two only: the map size must survive the hi16-only float encoding.
@@ -69,6 +74,12 @@ void install_shadow_quality(const lcs::cpu::ElfImage& image_game, lcs::cpu::Dyna
         "float pixelSize = 1.0 / 1024.0;",
         "float pixelSize = 1.0 / " + std::to_string(res / 2) + ".0;");
     std::cout << "  - Dynamic shadow map " << res << "x" << res << " (was 1024x1024).\n";
+}
+
+void sync_dynamic_shadows_setting() {
+    if (!g_pref_dynamic_shadows) return;
+    const uint8_t want = lcs::settings::get().ipad_shadows ? 1 : 0;
+    if (*g_pref_dynamic_shadows != want) *g_pref_dynamic_shadows = want;
 }
 
 } // namespace lcs::game

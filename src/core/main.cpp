@@ -3084,7 +3084,7 @@ int main(int argc, char* argv[]) {
                                 if (const char* e = std::getenv("LCS_DIAG_SET"); e && *e) {
                                     auto& cs = lcs::settings::get();
                                     const std::pair<const char*, int*> kFields[] = {
-                                        {"ps2_pipeline", &cs.ps2_pipeline}, {"ps2_radiosity", &cs.ps2_radiosity},
+                                        {"ps2_pipeline", &cs.ps2_pipeline}, {"ps2_radiosity", &cs.ps2_radiosity}, {"ipad_shadows", &cs.ipad_shadows},
                                         {"ps2_color_filter", &cs.ps2_color_filter}, {"ps2_trails", &cs.ps2_trails},
                                         {"ps2_timecycle", &cs.ps2_timecycle}, {"color_grading", &cs.color_grading},
                                     };
@@ -3170,12 +3170,34 @@ int main(int argc, char* argv[]) {
                                 cpu.call_nested(image_game.get_load_bias() + 0x4bfc30ULL,  // CMessages::AddBigMessage
                                                 {reinterpret_cast<uint64_t>(s_big[style]), 800, static_cast<uint64_t>(style)});
                             }
+                            // LCS_DIAG_HUDTIMER=3: a help text per shot (CNTR5, CNTR80, CNTR18, CNTR19, CNTR14), taken
+                            // and shown through the game's own GOT slots so the brief hooks see its GXT key
+                            if (hud_mode == 3 && s_vframes == 150 && shot <= 4) {
+                                static char s_keys[5][8] = {"CNTR5", "CNTR80", "CNTR18", "CNTR19", "CNTR14"};
+                                const uint64_t lb = image_game.get_load_bias();
+                                const uint64_t text_get = *reinterpret_cast<const uint64_t*>(lb + 0x800bd0ULL);  // CText::Get
+                                const uint64_t set_help = *reinterpret_cast<const uint64_t*>(lb + 0x800b90ULL);  // CHud::SetHelpMessage
+                                static const uint64_t s_the_text = image_game.find_symbol("TheText");
+                                const uint64_t txt = cpu.call_nested(text_get, {s_the_text, reinterpret_cast<uint64_t>(s_keys[shot])});
+                                if (txt) cpu.call_nested(set_help, {txt, 0, 1});
+                                // the rig's CText::Get answers an empty text: the help box gets the GXT lines
+                                static const char16_t* const kLines[5] = {
+                                    u"~w~Segure ::BTNA:: para acelerar, use ::BTNLEFTSTICK:: para dirigir.",
+                                    u"~w~Direcione o ::BTNLEFTSTICK:: para cima ou para baixo para deslocar seu peso enquanto estiver em uma moto.",
+                                    // (the game's own codes for accented letters: c-cedilla 0xA7, o-tilde 0xB5, a-acute 0xA1)
+                                    u"~w~Pressione ::BTNDLEFT:: ou ::BTNDRIGHT:: para percorrer as esta§µes de r¡dio.",
+                                    u"~w~Segure ::BTNL2:: e ::BTNR2:: para olhar para tr¡s quando estiver dentro de um carro.",
+                                    u"~w~Use ::BTNDUP:: e ::BTNDDOWN:: para ajustar sua c¢mera quando estiver a p©.",
+                                };
+                                lcs::subtitles::debug_queue_help(reinterpret_cast<const uint16_t*>(kLines[shot]));
+                                std::cout << "  [HelpProbe] " << s_keys[shot] << " key=" << lcs::game::current_help_gxt_key() << "\n" << std::flush;
+                            }
                             // LCS_DIAG_HUDTIMER=2: on screen at the captures - shot 0 the mission title and a
                             // side-mission message, shot 1 the Pricedown ones ("mission passed", "wasted")
                             if (hud_mode == 2 && s_vframes == 150 && shot <= 1) {
                                 static const char16_t s_title[] = u"Home Sweet Home";
                                 static const char16_t s_side[] = u"Nível 2 concluído: $500";
-                                static const char16_t s_passed[] = u"MISSÃO CUMPRIDA!";
+                                static const char16_t s_passed[] = u"MISSION PASSED!~n~$100";
                                 static const char16_t s_wasted[] = u"WASTED";
                                 const uint64_t add_big = image_game.get_load_bias() + 0x4bfc30ULL;  // CMessages::AddBigMessage
                                 if (shot == 0) {
@@ -4762,6 +4784,30 @@ int main(int argc, char* argv[]) {
                                 ui::closeGlobalMenu();
                                 lcs::graphics::set_menu_active(false);
                             }
+                            if (s_vframes == 240) {
+                                // vehicles around the player in mission 1 ([Mission1Veh]) and a plain frame
+                                cap_frame("scratch/mission1_game.bmp");
+                                static const uint64_t s_vp = image_game.find_symbol("_ZN6CPools15ms_pVehiclePoolE");
+                                const uint64_t pool_va = s_vp ? *reinterpret_cast<const uint64_t*>(s_vp) : 0;
+                                const auto ps = tr.read_snapshot();
+                                if (pool_va) {
+                                    const uint64_t objs = *reinterpret_cast<const uint64_t*>(pool_va);
+                                    const uint64_t bmap = *reinterpret_cast<const uint64_t*>(pool_va + 0x08ULL);
+                                    const int32_t size = *reinterpret_cast<const int32_t*>(pool_va + 0x10ULL);
+                                    for (int32_t vi = 0; vi < size && objs && bmap; ++vi) {
+                                        if (*reinterpret_cast<const int8_t*>(bmap + vi) < 0) continue;
+                                        const uint64_t v = objs + static_cast<uint64_t>(vi) * 0x7b0ULL;
+                                        const float* vp = reinterpret_cast<const float*>(v + 0x40ULL);
+                                        const float dx = vp[0] - ps.pos[0], dy = vp[1] - ps.pos[1];
+                                        if (dx * dx + dy * dy > 80.0f * 80.0f) continue;
+                                        std::cout << "  [Mission1Veh] slot=" << vi << " model=" << *reinterpret_cast<const int16_t*>(v + 0x7cULL)
+                                                  << " pos=" << vp[0] << "," << vp[1] << "," << vp[2]
+                                                  << " created_by=" << int(*reinterpret_cast<const uint8_t*>(v + 0x250ULL)) << "\n";
+                                    }
+                                }
+                                std::cout << "  [Mission1Veh] player=" << ps.pos[0] << "," << ps.pos[1] << "," << ps.pos[2]
+                                          << " in_mission=" << ps.in_mission << "\n" << std::flush;
+                            }
                             if (s_vframes == kWarm) lcs::game::save_thumbs::commit(0);
                             const int i = s_vframes < kWarm ? -1 : static_cast<int>(s_vframes - kWarm) / 70;
                             const int f = s_vframes < kWarm ? -1 : static_cast<int>(s_vframes - kWarm) % 70;
@@ -4991,6 +5037,18 @@ int main(int argc, char* argv[]) {
                 lcs::game::LCSPs2Effects::instance().update(dt);
                 lcs::game::LcsWorldHd::instance().on_frame(rendered_frames);
                 lcs::game::LCSTrainer::instance().tick(dt);
+                lcs::game::sync_dynamic_shadows_setting();
+                {
+                    // A weapon shop's display ("buy / exit" help): its spotlight behind the camera
+                    const std::string help = lcs::game::current_help_gxt_key();
+                    const bool display = (help == "CNTR33" || help == "A_H1");
+                    lcs::graphics::RenderBridge::instance().set_display_light(display);
+                    static bool s_display = false;
+                    if (display != s_display && std::getenv("LCS_DIAG_VERIFY")) {
+                        std::cout << "  [DisplayLight] " << (display ? "on" : "off") << " help=" << help << "\n" << std::flush;
+                    }
+                    s_display = display;
+                }
                 lcs::game::save_thumbs::tick(static_cast<float>(dt), pc_controls.in_cutscene(),
                                              lcs::game::LCSTrainer::instance().in_mission(), ui::globalMenuOpen());
                 lcs::game::tick_fixed_rate_effects();
