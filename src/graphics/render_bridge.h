@@ -483,8 +483,15 @@ private:
     uint64_t m_buffer_delete_epoch = 0;
     uint64_t m_buffer_table_epoch = 1;
 
+    // m_buffer_ptrs covers ids below this (the ids glGenBuffers hands out); a name the game binds without
+    // generating it can be anything, and is found in m_buffers instead (see d3d12_backend.cpp kDenseIdLimit)
+    static constexpr uint32_t kDenseBufferIdLimit = 1u << 20;
     inline GLBufferObject* lookup_buffer_fast(uint32_t id) const {
-        return (id < m_buffer_ptrs.size()) ? m_buffer_ptrs[id] : nullptr;
+        if (id < m_buffer_ptrs.size()) return m_buffer_ptrs[id];
+        if (id < kDenseBufferIdLimit) return nullptr;
+        std::lock_guard<std::mutex> lock(m_mutex);
+        auto it = m_buffers.find(id);
+        return it == m_buffers.end() ? nullptr : const_cast<GLBufferObject*>(&it->second);
     }
 
     std::array<GLVertexAttribState, 16>& get_program_attribs(uint32_t program) {

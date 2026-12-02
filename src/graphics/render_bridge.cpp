@@ -2242,10 +2242,10 @@ void RenderBridge::gl_gen_buffers(int32_t n, uint32_t* buffers) {
         GLBufferObject buf;
         buf.id = id;
         auto [ins_it, inserted] = m_buffers.emplace(id, std::move(buf));
-        if (id >= m_buffer_ptrs.size()) {
-            m_buffer_ptrs.resize(static_cast<size_t>(id) + 64u, nullptr);
+        if (id < kDenseBufferIdLimit) {
+            if (id >= m_buffer_ptrs.size()) m_buffer_ptrs.resize(static_cast<size_t>(id) + 64u, nullptr);
+            m_buffer_ptrs[id] = &ins_it->second;
         }
-        m_buffer_ptrs[id] = &ins_it->second;
     }
 }
 
@@ -2289,10 +2289,10 @@ void RenderBridge::gl_buffer_data(uint32_t target, ptrdiff_t size, const void* d
     if (!bp) {
         std::lock_guard<std::mutex> lock(m_mutex);
         auto& buf = m_buffers[id];
-        if (id >= m_buffer_ptrs.size()) {
-            m_buffer_ptrs.resize(static_cast<size_t>(id) + 64u, nullptr);
+        if (id < kDenseBufferIdLimit) {
+            if (id >= m_buffer_ptrs.size()) m_buffer_ptrs.resize(static_cast<size_t>(id) + 64u, nullptr);
+            m_buffer_ptrs[id] = &buf;
         }
-        m_buffer_ptrs[id] = &buf;
         bp = &buf;
         ++m_buffer_table_epoch;
     }

@@ -41,6 +41,11 @@ constexpr uint32_t kSrvPerFrame = 65536;         // per-frame dynamic tables (PS
 constexpr uint32_t kMaxDsvDescriptors = 32;
 constexpr size_t   kStaticVramChunkBytes = 32ULL * 1024 * 1024;
 constexpr size_t   kStaticVramMaxBytes = 384ULL * 1024 * 1024;
+// The id-indexed pointer tables (tex_ptrs, prog_ptrs, raw_gpu_bufs) only cover ids below this: GL names the game
+// binds without generating them can be anything (it binds 0x3F000000, a float 0.5, as its model env map when that
+// texture has no implementation), and one such id grew tex_ptrs to a billion entries (8 GB). Ids above it are
+// found in the maps instead.
+constexpr uint32_t kDenseIdLimit = 1u << 20;
 constexpr uint32_t kSamplerTablesPerSet = 9;   // 3 AddressU x 3 AddressV
 constexpr uint32_t kSamplerSets = 5;           // trilinear, anisotropic 2x/4x/8x/16x
 constexpr uint32_t kSamplerHeapSize = 512;     // >= kSamplerSets * kSamplerTablesPerSet * 8
@@ -3236,10 +3241,10 @@ bool register_d3d12_program(uint32_t prog_id, const TranslatedProgramHLSL& trans
     entry.valid = true;
     auto& slot = g_d3d.programs[prog_id];
     slot = std::move(entry);
-    if (prog_id >= g_d3d.prog_ptrs.size()) {
-        g_d3d.prog_ptrs.resize(static_cast<size_t>(prog_id) + 32u, nullptr);
+    if (prog_id < kDenseIdLimit) {
+        if (prog_id >= g_d3d.prog_ptrs.size()) g_d3d.prog_ptrs.resize(static_cast<size_t>(prog_id) + 32u, nullptr);
+        g_d3d.prog_ptrs[prog_id] = &slot;
     }
-    g_d3d.prog_ptrs[prog_id] = &slot;
     if (g_d3d.cached_prog_id == prog_id) {
         g_d3d.cached_prog_id = 0;
         g_d3d.cached_prog_entry = nullptr;
@@ -3523,10 +3528,10 @@ inline D3D12TextureEntry* lookup_tex_fast(uint32_t tex_id) {
     }
     auto it = g_d3d.textures.find(tex_id);
     if (it == g_d3d.textures.end()) return nullptr;
-    if (tex_id >= g_d3d.tex_ptrs.size()) {
-        g_d3d.tex_ptrs.resize(static_cast<size_t>(tex_id) + 128u, nullptr);
+    if (tex_id < kDenseIdLimit) {
+        if (tex_id >= g_d3d.tex_ptrs.size()) g_d3d.tex_ptrs.resize(static_cast<size_t>(tex_id) + 128u, nullptr);
+        g_d3d.tex_ptrs[tex_id] = &it->second;
     }
-    g_d3d.tex_ptrs[tex_id] = &it->second;
     return &it->second;
 }
 
@@ -3548,10 +3553,10 @@ const D3D12ProgramEntry* find_program_fast(uint32_t prog_id) {
         auto pit = g_d3d.programs.find(prog_id);
         if (pit == g_d3d.programs.end()) return nullptr;
         p = &pit->second;
-        if (prog_id >= g_d3d.prog_ptrs.size()) {
-            g_d3d.prog_ptrs.resize(static_cast<size_t>(prog_id) + 32u, nullptr);
+        if (prog_id < kDenseIdLimit) {
+            if (prog_id >= g_d3d.prog_ptrs.size()) g_d3d.prog_ptrs.resize(static_cast<size_t>(prog_id) + 32u, nullptr);
+            g_d3d.prog_ptrs[prog_id] = p;
         }
-        g_d3d.prog_ptrs[prog_id] = p;
     }
     if (!p->valid) return nullptr;
     g_d3d.cached_prog_id = prog_id;
@@ -3815,7 +3820,8 @@ bool ensure_raw_gpu_buffer(uint32_t buf_id,
                            size_t size,
                            D3D12_GPU_VIRTUAL_ADDRESS& out_va,
                            uint32_t& out_static_chunk) {
-    if (buf_id == 0 || !data || size == 0) return false;
+    // an id beyond the table isn't cached: the caller uploads it with the frame's data, as for an uncached buffer
+    if (buf_id == 0 || buf_id >= kDenseIdLimit || !data || size == 0) return false;
     if (buf_id >= g_d3d.raw_gpu_bufs.size()) {
         g_d3d.raw_gpu_bufs.resize(static_cast<size_t>(buf_id) + 128u);
     }
