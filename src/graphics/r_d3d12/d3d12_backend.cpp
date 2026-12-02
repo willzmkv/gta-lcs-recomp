@@ -19,7 +19,9 @@
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
+#include <map>
 #include <iostream>
 #include <mutex>
 #include <string>
@@ -434,6 +436,7 @@ struct D3D12State {
     uint64_t tmp_frame_start_ns = 0;
     uint64_t tmp_wait_ns = 0;
     uint64_t tmp_pso_ns = 0;
+    uint64_t tmp_vscomp_ns = 0;   // of tmp_pso_ns: HLSL compiles of vertex shader variants
     uint32_t tmp_pso_cnt = 0;
     uint64_t tmp_tex_ns = 0;
     uint32_t tmp_tex_cnt = 0;
@@ -1474,6 +1477,171 @@ static inline bool is_dxgi_uint_format(DXGI_FORMAT fmt) {
            fmt == DXGI_FORMAT_R16_UINT || fmt == DXGI_FORMAT_R16G16_UINT || fmt == DXGI_FORMAT_R16G16B16A16_UINT;
 }
 
+// Compiled shaders kept across sessions (build/shaders/dxbc_cache.bin). The game's GLSL is translated to HLSL
+// and compiled with D3DCompile when a program or a vertex-shader variant is first needed: 4-16 ms each, which
+// showed up as hitches whenever a new variant appeared in play (92% of the PSO creation time in the benchmark
+// tour), and at every load. Keyed by the HLSL source, entry point, target and flags (two 64-bit hashes), so a
+// change in the translator changes the key. Append-only records after an 8-byte magic:
+// [key0 u64][key1 u64][size u32][check u64][size bytes]; a truncated or damaged record ends the load.
+// LCS_SHADER_CACHE=0 turns it off.
+class ShaderBlobCache {
+public:
+    // Same as D3DCompile(src, len, nullptr, nullptr, nullptr, entry, target, flags, 0, &out, &err)
+    HRESULT compile(const char* src, size_t len, const char* entry, const char* target, UINT flags,
+                    ComPtr<ID3DBlob>& out, ComPtr<ID3DBlob>& err) {
+        uint64_t k0 = 0, k1 = 0;
+        key_of(src, len, entry, target, flags, k0, k1);
+        std::lock_guard<std::mutex> lk(m_mutex);
+        if (enabled()) {
+            auto it = m_blobs.find({k0, k1});
+            if (it != m_blobs.end()) {
+                out = it->second;
+                ++m_hits;
+                return S_OK;
+            }
+        }
+        const auto t0 = std::chrono::steady_clock::now();
+        const HRESULT hr = D3DCompile(src, len, nullptr, nullptr, nullptr, entry, target, flags, 0, &out, &err);
+        m_compile_ns += static_cast<uint64_t>(
+            std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
+        ++m_misses;
+        if (SUCCEEDED(hr) && out && enabled()) {
+            m_blobs[{k0, k1}] = out;
+            append(k0, k1, out.Get());
+        }
+        return hr;
+    }
+
+    void print_stats() {
+        std::lock_guard<std::mutex> lk(m_mutex);
+        if (m_hits + m_misses == 0) return;
+        std::cout << "[ShaderCache] " << m_hits << " shaders from the cache, " << m_misses << " compiled ("
+                  << (m_compile_ns / 1000000ULL) << " ms)\n" << std::flush;
+    }
+
+private:
+    static constexpr char kMagic[8] = {'L', 'C', 'S', 'D', 'X', 'B', 'C', '1'};
+    static constexpr size_t kMaxFileBytes = 64ull * 1024ull * 1024ull;
+
+    static uint64_t fnv1a(uint64_t h, const void* data, size_t n) {
+        const auto* p = static_cast<const uint8_t*>(data);
+        for (size_t i = 0; i < n; ++i) {
+            h ^= p[i];
+            h *= 1099511628211ULL;
+        }
+        return h;
+    }
+    static uint64_t mix64(uint64_t h, const void* data, size_t n) {
+        const auto* p = static_cast<const uint8_t*>(data);
+        for (size_t i = 0; i < n; ++i) {
+            h = (h ^ p[i]) * 0x9E3779B97F4A7C15ULL;
+            h ^= h >> 29;
+        }
+        return h;
+    }
+    static void key_of(const char* src, size_t len, const char* entry, const char* target, UINT flags,
+                       uint64_t& k0, uint64_t& k1) {
+        const uint64_t tail[2] = {static_cast<uint64_t>(len), static_cast<uint64_t>(flags)};
+        k0 = fnv1a(14695981039346656037ULL, src, len);
+        k0 = fnv1a(k0, entry, std::strlen(entry) + 1);
+        k0 = fnv1a(k0, target, std::strlen(target) + 1);
+        k0 = fnv1a(k0, tail, sizeof(tail));
+        k1 = mix64(0xC2B2AE3D27D4EB4FULL, src, len);
+        k1 = mix64(k1, entry, std::strlen(entry) + 1);
+        k1 = mix64(k1, target, std::strlen(target) + 1);
+        k1 = mix64(k1, tail, sizeof(tail));
+    }
+
+    bool enabled() {
+        if (!m_loaded) load();
+        return m_enabled;
+    }
+
+    void load() {
+        m_loaded = true;
+        if (const char* e = std::getenv("LCS_SHADER_CACHE"); e && *e == '0') return;
+        m_enabled = true;
+        std::error_code ec;
+        const auto size = std::filesystem::file_size(m_path, ec);
+        if (ec || size < sizeof(kMagic) || size > kMaxFileBytes) return;  // none yet (or too big: start over)
+        std::ifstream in(m_path, std::ios::binary);
+        std::vector<char> buf(static_cast<size_t>(size));
+        if (!in.read(buf.data(), static_cast<std::streamsize>(buf.size())) ||
+            std::memcmp(buf.data(), kMagic, sizeof(kMagic)) != 0) {
+            return;
+        }
+        size_t pos = sizeof(kMagic);
+        size_t good_end = pos;
+        while (pos + 28u <= buf.size()) {
+            uint64_t k0 = 0, k1 = 0, check = 0;
+            uint32_t n = 0;
+            std::memcpy(&k0, buf.data() + pos, 8);
+            std::memcpy(&k1, buf.data() + pos + 8, 8);
+            std::memcpy(&n, buf.data() + pos + 16, 4);
+            std::memcpy(&check, buf.data() + pos + 20, 8);
+            if (n == 0 || pos + 28u + n > buf.size()) break;
+            const char* bytes = buf.data() + pos + 28u;
+            if (mix64(0, bytes, n) != check) break;
+            ComPtr<ID3DBlob> blob;
+            if (FAILED(D3DCreateBlob(n, &blob)) || !blob) break;
+            std::memcpy(blob->GetBufferPointer(), bytes, n);
+            m_blobs[{k0, k1}] = std::move(blob);
+            pos += 28u + n;
+            good_end = pos;
+        }
+        m_file_end = good_end;  // records after a damaged one are written over
+        std::cout << "[ShaderCache] " << m_blobs.size() << " compiled shaders loaded from " << m_path.string()
+                  << "\n" << std::flush;
+    }
+
+    void append(uint64_t k0, uint64_t k1, ID3DBlob* blob) {
+        if (m_write_failed) return;
+        const uint32_t n = static_cast<uint32_t>(blob->GetBufferSize());
+        if (m_file_end + 28u + n > kMaxFileBytes) return;
+        std::error_code ec;
+        std::filesystem::create_directories(m_path.parent_path(), ec);
+        std::fstream f;
+        if (m_file_end == 0) {
+            f.open(m_path, std::ios::binary | std::ios::out | std::ios::trunc);
+            if (f) f.write(kMagic, sizeof(kMagic));
+            m_file_end = sizeof(kMagic);
+        } else {
+            f.open(m_path, std::ios::binary | std::ios::in | std::ios::out);
+            if (f) f.seekp(static_cast<std::streamoff>(m_file_end));
+        }
+        const uint64_t check = mix64(0, blob->GetBufferPointer(), n);
+        if (f) {
+            f.write(reinterpret_cast<const char*>(&k0), 8);
+            f.write(reinterpret_cast<const char*>(&k1), 8);
+            f.write(reinterpret_cast<const char*>(&n), 4);
+            f.write(reinterpret_cast<const char*>(&check), 8);
+            f.write(static_cast<const char*>(blob->GetBufferPointer()), n);
+        }
+        if (!f) {
+            m_write_failed = true;
+            std::cerr << "[ShaderCache] Could not write " << m_path.string() << "\n";
+            return;
+        }
+        m_file_end += 28u + n;
+    }
+
+    std::mutex m_mutex;
+    const std::filesystem::path m_path = std::filesystem::path("build") / "shaders" / "dxbc_cache.bin";
+    std::map<std::pair<uint64_t, uint64_t>, ComPtr<ID3DBlob>> m_blobs;
+    bool m_loaded = false;
+    bool m_enabled = false;
+    bool m_write_failed = false;
+    size_t m_file_end = 0;
+    uint64_t m_hits = 0;
+    uint64_t m_misses = 0;
+    uint64_t m_compile_ns = 0;
+};
+
+ShaderBlobCache& shader_cache() {
+    static ShaderBlobCache s_cache;
+    return s_cache;
+}
+
 ID3D12PipelineState* get_or_create_pso(const PSOKey& key, const D3D12ProgramEntry& prog) {
     const size_t pso_slot = PSOKeyHash{}(key) & (D3D12State::kFastPsoCacheSize - 1);
     auto& fe = g_d3d.fast_pso_cache[pso_slot];
@@ -1527,10 +1695,9 @@ ID3D12PipelineState* get_or_create_pso(const PSOKey& key, const D3D12ProgramEntr
             ComPtr<ID3DBlob> new_vs;
             ComPtr<ID3DBlob> err_blob;
             const UINT compile_flags = D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL2;
-            HRESULT hr_vs = D3DCompile(
-                var_hlsl.vs_hlsl.data(), var_hlsl.vs_hlsl.size(),
-                nullptr, nullptr, nullptr, "main", "vs_5_0",
-                compile_flags, 0, &new_vs, &err_blob);
+            TmpScopedNsTimer vscomp_timer(g_d3d.tmp_audit_enabled, &g_d3d.tmp_vscomp_ns);
+            HRESULT hr_vs = shader_cache().compile(var_hlsl.vs_hlsl.data(), var_hlsl.vs_hlsl.size(), "main", "vs_5_0",
+                                                   compile_flags, new_vs, err_blob);
             if (FAILED(hr_vs) || !new_vs) {
                 std::cerr << "[D3D12] VS variant compile failed for program " << key.prog_id
                           << " sint=0x" << std::hex << sint_mask << " uint=0x" << uint_mask << std::dec << ": "
@@ -2321,7 +2488,7 @@ void begin_d3d12_frame() {
     }
     const auto b_t0 = g_d3d.tmp_audit_enabled ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
     g_d3d.tmp_wait_ns = 0;
-    g_d3d.tmp_pso_ns = 0; g_d3d.tmp_pso_cnt = 0;
+    g_d3d.tmp_pso_ns = 0; g_d3d.tmp_pso_cnt = 0; g_d3d.tmp_vscomp_ns = 0;
     g_d3d.tmp_tex_ns = 0; g_d3d.tmp_tex_cnt = 0;
     g_d3d.tmp_buf_del_ns = 0; g_d3d.tmp_buf_del_cnt = 0;
     g_d3d.tmp_buf_up_ns = 0; g_d3d.tmp_vram_fail = 0; g_d3d.tmp_buf_up_bytes = 0;
@@ -3243,10 +3410,8 @@ bool register_d3d12_program(uint32_t prog_id, const TranslatedProgramHLSL& trans
     UINT compile_flags = D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL2;
     ComPtr<ID3DBlob> err_blob;
 
-    HRESULT hr = D3DCompile(
-        translated.vs_hlsl.data(), translated.vs_hlsl.size(),
-        nullptr, nullptr, nullptr, "main", "vs_5_0",
-        compile_flags, 0, &entry.vs_bytecode, &err_blob);
+    HRESULT hr = shader_cache().compile(translated.vs_hlsl.data(), translated.vs_hlsl.size(), "main", "vs_5_0",
+                                        compile_flags, entry.vs_bytecode, err_blob);
     if (FAILED(hr)) {
         std::cerr << "[D3D12] VS compile failed for program " << prog_id << ": "
                   << (err_blob ? static_cast<const char*>(err_blob->GetBufferPointer()) : "unknown") << "\n";
@@ -3254,10 +3419,8 @@ bool register_d3d12_program(uint32_t prog_id, const TranslatedProgramHLSL& trans
     }
 
     err_blob.Reset();
-    hr = D3DCompile(
-        translated.ps_hlsl.data(), translated.ps_hlsl.size(),
-        nullptr, nullptr, nullptr, "main", "ps_5_0",
-        compile_flags, 0, &entry.ps_bytecode, &err_blob);
+    hr = shader_cache().compile(translated.ps_hlsl.data(), translated.ps_hlsl.size(), "main", "ps_5_0",
+                                compile_flags, entry.ps_bytecode, err_blob);
     if (FAILED(hr)) {
         std::cerr << "[D3D12] PS compile failed for program " << prog_id << ": "
                   << (err_blob ? static_cast<const char*>(err_blob->GetBufferPointer()) : "unknown") << "\n";
@@ -4845,6 +5008,7 @@ void end_d3d12_frame_and_present(uint32_t sync_interval) {
                           << " wall=" << wall_ms << " guest=" << guest_ms << " draw=" << draw_ms
                           << " ps2=" << ps2_ms << " exec=" << exec_ms << " wait=" << wait_ms << " pres=" << pres_ms
                           << " pso=" << pso_ms << "(n=" << g_d3d.tmp_pso_cnt << ")"
+                          << " vscomp=" << (static_cast<double>(g_d3d.tmp_vscomp_ns) / 1e6)
                           << " tex=" << tex_ms << "(n=" << g_d3d.tmp_tex_cnt << ")"
                           << " texwait=" << (static_cast<double>(g_d3d.tmp_texwait_ns) / 1e6)
                           << "(n=" << g_d3d.tmp_texwait_cnt << ")"
@@ -5010,6 +5174,7 @@ void shutdown_d3d12() {
         g_tex_pool.free.clear();
         g_tex_pool.bytes = 0;
     }
+    shader_cache().print_stats();
     for (auto& v : g_d3d.retired_srv_slots) v.clear();
 
     if (g_d3d.upload_ring && g_d3d.upload_ring_mapped) {
