@@ -1013,11 +1013,17 @@ static std::string kbPromptKey(int vk) {
     }
 }
 
+std::string promptKeyForVk(int vk) {
+    return kbPromptKey(vk);
+}
+
 std::string promptKeyForToken(int platformPreset, const char* token) {
     std::string key;
     for (const char* p = token ? token : ""; *p; ++p) {
         if (*p != ' ') key.push_back(static_cast<char>(std::toupper(static_cast<unsigned char>(*p))));
     }
+    // "=KEY": a key already resolved (lcs_subtitles' per-sentence prompts), shown as it is.
+    if (!key.empty() && key[0] == '=') return key.substr(1);
     auto is = [&key](std::initializer_list<const char*> names) {
         for (const char* n : names) {
             if (key == n) return true;
@@ -1065,7 +1071,7 @@ std::string promptKeyForToken(int platformPreset, const char* token) {
         // is the horn in a vehicle. Left / right switch weapons on foot, the radio in a vehicle.
         if (is({"BTNDDOWN", "DPADDOWN"})) return veh ? kbPromptKey(b.horn) : std::string("SCROLL");
         if (is({"BTNDUP", "DPADUP", "DPAD", "BTNDPAD"})) return "SCROLL";
-        if (is({"BTNDLEFT", "DPADLEFT"})) return kbPromptKey(veh ? b.radio_next : b.prev_weapon);
+        if (is({"BTNDLEFT", "DPADLEFT"})) return veh ? std::string("SCROLL") : kbPromptKey(b.prev_weapon);  // wheel: previous station
         if (is({"BTNDRIGHT", "DPADRIGHT"})) return kbPromptKey(veh ? b.radio_next : b.next_weapon);
         return key;
     }

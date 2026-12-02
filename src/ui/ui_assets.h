@@ -52,4 +52,6 @@ namespace ui::assets
     // current context (on foot / vehicle, pad layout) and keyboard bindings: a Kenney PNG name
     // ("H", "RMB", "LB", "D-PAD") or, for keys without one, the key's name.
     std::string promptKeyForToken(int platformPreset, const char *token);
+    // The prompt name of a Win32 virtual key (W, SHIFT, LMB...), usable as a "=NAME" token.
+    std::string promptKeyForVk(int vk);
 }

@@ -202,6 +202,7 @@ std::vector<RealBriefEntry> g_captured_briefs;
 uint64_t g_brief_load_bias = 0;
 uint64_t g_cutscene_proc_addr = 0;
 uint64_t g_cutscene_run_ptr_addr = 0;
+std::string g_help_key;  // GXT key of the text last given to CHud::SetHelpMessage
 
 void clear_brief_capture() {
     std::lock_guard<std::mutex> lk(g_brief_cap_mutex);
@@ -251,6 +252,10 @@ void on_text_get_post(uint64_t ret_u16_va, const char* key) {
 }
 
 void on_brief_msg_call(int kind, const uint64_t* regs) {
+    if (kind == 0 && regs && !regs[0]) {  // CHud::SetHelpMessage(nullptr): the help box cleared
+        std::lock_guard<std::mutex> lk(g_brief_cap_mutex);
+        g_help_key.clear();
+    }
     if (!regs || !regs[0]) return;
     const uint64_t text_va = regs[0];
     if (!is_readable_ptr(text_va, 2)) return;
@@ -272,6 +277,7 @@ void on_brief_msg_call(int kind, const uint64_t* regs) {
     {
         std::lock_guard<std::mutex> lk(g_brief_cap_mutex);
         key = lookup_recent_key_locked(text_va);
+        if (kind == 0) g_help_key = key;
     }
     const int lang = lcs::settings::get().game_language;
     // Objective/HUD color tags (~b~, ~g~, ~r~, ~y~, ~p~) identify navigation targets/objectives,
@@ -1621,6 +1627,11 @@ void LCSTrainer::refresh_save_slots_sync() {
     }
     std::lock_guard<std::mutex> lock(m_data_mutex);
     m_cached_save_slots = std::move(list);
+}
+
+std::string current_help_gxt_key() {
+    std::lock_guard<std::mutex> lk(g_brief_cap_mutex);
+    return g_help_key;
 }
 
 std::string LCSTrainer::read_last_mission_passed() const {

@@ -5,6 +5,8 @@
 #include "cpu/dynarmic_core.h"
 #include "cpu/elf_loader.h"
 #include "game/lcs_prompts.h"
+#include "game/lcs_trainer.h"
+#include "input/pc_controls.h"
 #include "settings/settings.h"
 #include "ui/ui_assets.h"
 #include "ui/ui_theme.h"
@@ -14,6 +16,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cctype>
 #include <cstdlib>
 #include <cstring>
@@ -67,12 +70,14 @@ struct ColorSeg {
 std::mutex g_sub_mutex;
 std::vector<QueuedText> g_sub_queue;
 bool g_letterbox_active = false;
+std::string g_debug_help;  // debug_queue_help: a help text the rig shows
+std::chrono::steady_clock::time_point g_debug_help_until{};
 
 // Other CHud texts redrawn in Oswald where the game places them, with its alignment, scale,
 // colour and drop shadow (CFont::Details). Positions are the game's 640x448 virtual canvas.
 struct HudText {
     float x = 0.0f, y = 0.0f;
-    float scale_y = 1.0f;
+    float scale_x = 1.0f, scale_y = 1.0f;
     float wrap_w = 0.0f;  // centred texts wrap at this virtual width (0: one line)
     int align = 0;        // 0 left, 1 centre, 2 right
     int style = 1;        // CFont style: 0 the title font, 1 the HUD / subtitle font
@@ -430,6 +435,113 @@ int active_prompt_platform_for_hud() {
     return 1;
 }
 
+// A key as a resolved "=NAME" token. The arrow keys have no Kenney PNG: they are drawn as keycaps
+// with an arrow (draw_inline_token).
+std::string literal_key_token(int vk) {
+    switch (vk) {
+    case 37: return "=ARROW_LEFT";
+    case 38: return "=ARROW_UP";
+    case 39: return "=ARROW_RIGHT";
+    case 40: return "=ARROW_DOWN";
+    default: return "=" + ui::assets::promptKeyForVk(vk);
+    }
+}
+
+// The keys a help text's ::TOKEN:: stands for on keyboard when the pad button's usual key is not what
+// that sentence asks for (steering is A / D, the bike leans on the lean keys, the camera distance on
+// foot is the camera key, the previous radio station is the mouse wheel...). Keyed by the GXT entry,
+// so every language gets them. Empty: the usual key (promptKeyForToken).
+std::vector<std::string> kb_sentence_keys(const std::string& gxt, const std::string& tok) {
+    const auto& b = lcs::input::PCControls::instance().keybinds();
+    auto is = [&gxt](std::initializer_list<const char*> keys) {
+        for (const char* k : keys) {
+            if (gxt == k) return true;
+        }
+        return false;
+    };
+    const bool stick = (tok == "BTNLEFTSTICK");
+    const bool dupdown = (tok == "BTNDUP" || tok == "BTNDDOWN");
+    const bool dleftright = (tok == "BTNDLEFT" || tok == "BTNDRIGHT");
+    if (stick && is({"CNTR1"})) {  // move Toni
+        return {literal_key_token(b.move_forward), literal_key_token(b.move_left), literal_key_token(b.move_backward),
+                literal_key_token(b.move_right)};
+    }
+    if (stick && is({"CNTR5", "CNTR10"})) return {literal_key_token(b.move_left), literal_key_token(b.move_right)};  // steer
+    // the driving lessons, also when they show up before Toni is in the car
+    if (tok == "BTNA" && is({"CNTR5"})) return {literal_key_token(b.move_forward)};   // accelerate
+    if (tok == "BTNX" && is({"CNTR6"})) return {literal_key_token(b.move_backward)};  // brake / reverse
+    if (tok == "BTNR1" && is({"CNTR7"})) return {literal_key_token(b.jump)};          // handbrake
+    if (stick && is({"CNTR80"})) return {literal_key_token(b.lean_forward), literal_key_token(b.lean_back)};  // bike lean
+    if (dupdown && is({"CNTR14"})) return {literal_key_token(b.camera_mode)};  // camera distance on foot
+    if (dupdown && is({"CNTR43"})) return {"=SCROLL"};                          // camera (photo) zoom
+    if (dleftright && is({"CNTR23"})) return {"=SCROLL"};                       // cannon aim
+    if (is({"CNTR18"})) {  // radio: the wheel steps both ways, the radio key forward
+        if (tok == "BTNDLEFT") return {"=SCROLL"};
+        if (tok == "BTNDRIGHT") return {literal_key_token(b.radio_next)};
+    }
+    if (is({"CNTR19"}) && (tok == "BTNL2" || tok == "BTNR2")) return {literal_key_token(b.crouch)};  // look behind
+    if (is({"CNTR74", "FEC_HBB"})) return {literal_key_token(b.jump)};          // handbrake: A + X on the pad
+    if (is({"CNTR71"})) return {literal_key_token(b.aim)};                      // free aim: R1 + D-pad down
+    return {};
+}
+
+bool is_conjunction(const std::string& w) {
+    static const char* const kWords[] = {"e", "ou", "and", "or", "y", "o", "et", "und", "oder", "i", "lub",
+                                         "\xD0\xB8", "\xD0\xB8\xD0\xBB\xD0\xB8"};  // ru: и, или
+    std::string l;
+    for (char ch : w) l.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(ch))));
+    for (const char* k : kWords) {
+        if (l == k) return true;
+    }
+    return false;
+}
+
+// Help box tokens: the per-sentence keyboard keys above, then "[K] or [K]" / "[K] and [K]" for two
+// tokens that end up on the same key or button (L2 and R2 both looking behind, the two D-pad buttons
+// that are one D-pad icon) shortened to "[K]".
+void rewrite_help_prompts(std::vector<ColorSeg>& words, int plat) {
+    if (plat == 3) {
+        const std::string gxt = lcs::game::current_help_gxt_key();
+        if (!gxt.empty()) {
+            std::vector<ColorSeg> out;
+            out.reserve(words.size() + 4);
+            for (auto& w : words) {
+                if (w.kind == ColorSeg::Kind::Token) {
+                    std::string tok;
+                    for (char ch : w.text) {
+                        if (ch != ' ') tok.push_back(static_cast<char>(std::toupper(static_cast<unsigned char>(ch))));
+                    }
+                    const auto keys = kb_sentence_keys(gxt, tok);
+                    if (!keys.empty()) {
+                        for (const auto& k : keys) out.push_back({ColorSeg::Kind::Token, k, w.color});
+                        continue;
+                    }
+                }
+                out.push_back(std::move(w));
+            }
+            words.swap(out);
+        }
+    }
+    for (size_t i = 0; i + 4 < words.size(); ++i) {
+        const auto& a = words[i];
+        const auto& c = words[i + 2];
+        const auto& z = words[i + 4];
+        if (a.kind != ColorSeg::Kind::Token || z.kind != ColorSeg::Kind::Token || c.kind != ColorSeg::Kind::Text) continue;
+        if (words[i + 1].text != " " || words[i + 3].text != " " || !is_conjunction(c.text)) continue;
+        if (ui::assets::promptKeyForToken(plat, a.text.c_str()) != ui::assets::promptKeyForToken(plat, z.text.c_str())) continue;
+        words.erase(words.begin() + static_cast<std::ptrdiff_t>(i + 1), words.begin() + static_cast<std::ptrdiff_t>(i + 5));
+    }
+}
+
+bool arrow_label(const std::string& lbl, int& dir) {
+    if (lbl == "ARROW_UP") dir = 0;
+    else if (lbl == "ARROW_DOWN") dir = 1;
+    else if (lbl == "ARROW_LEFT") dir = 2;
+    else if (lbl == "ARROW_RIGHT") dir = 3;
+    else return false;
+    return true;
+}
+
 // Text drawn for a token whose key has no prompt PNG (a rebound key, a pad without icons).
 std::string token_fallback_label(const std::string& tok) {
     const std::string key = ui::assets::promptKeyForToken(active_prompt_platform_for_hud(), tok.c_str());
@@ -523,7 +635,8 @@ uint64_t handle_print_string(const uint64_t* args) {
         const uint32_t bx = static_cast<uint32_t>(args[2]), by = static_cast<uint32_t>(args[3]);
         std::memcpy(&ht.x, &bx, 4);
         std::memcpy(&ht.y, &by, 4);
-        float scale_y = 1.0f, alpha_fade = 255.0f, centre_size = 0.0f, shadow = 0.0f;
+        float scale_x = 1.0f, scale_y = 1.0f, alpha_fade = 255.0f, centre_size = 0.0f, shadow = 0.0f;
+        std::memcpy(&scale_x, det + 0x04, 4);
         std::memcpy(&scale_y, det + 0x08, 4);
         std::memcpy(&alpha_fade, det + 0x24, 4);
         std::memcpy(&centre_size, det + 0x30, 4);
@@ -531,6 +644,7 @@ uint64_t handle_print_string(const uint64_t* args) {
         std::memcpy(&style, det + 0x38, 2);
         std::memcpy(&shadow_pos, det + 0x40, 2);
         shadow = static_cast<float>(shadow_pos);
+        ht.scale_x = std::clamp(scale_x, 0.1f, 4.0f);
         ht.scale_y = std::clamp(scale_y, 0.1f, 4.0f);
         ht.align = det[0x1a] ? 2 : (det[0x19] ? 1 : 0);
         ht.wrap_w = (hk != HudKind::Line && ht.align == 1) ? centre_size : 0.0f;
@@ -621,7 +735,11 @@ void layout_wrapped_lines(ImFont* font, float font_size, float max_w,
         }
         if (t.kind == ColorSeg::Kind::Token) {
             const auto& tex = ui::assets::inputPromptTexture(plat, t.text.c_str());
-            float w = tex.valid() ? icon_w : (font->CalcTextSizeA(font_size, FLT_MAX, 0.0f, token_fallback_label(t.text).c_str()).x + font_size * 0.45f);
+            const std::string lbl = tex.valid() ? std::string() : token_fallback_label(t.text);
+            int arrow = 0;
+            float w = (tex.valid() || arrow_label(lbl, arrow))
+                          ? icon_w
+                          : (font->CalcTextSizeA(font_size, FLT_MAX, 0.0f, lbl.c_str()).x + font_size * 0.45f);
             if (cur_w > 0.5f && cur_w + w > max_w) {
                 out_lines.emplace_back();
                 cur_w = 0.0f;
@@ -681,6 +799,23 @@ void draw_inline_token(ImDrawList* dl, ImFont* font, float font_size, ImVec2 pos
         return;
     }
     const std::string lbl = token_fallback_label(tok);
+    if (int dir = 0; arrow_label(lbl, dir)) {
+        // A keycap like the Kenney ones (white, rounded, dark glyph) with an arrow on it.
+        const float pad = (w - h) * 0.5f;
+        const ImVec2 p0(pos.x + pad + h * 0.06f, y0 + h * 0.06f), p1(pos.x + pad + h * 0.94f, y0 + h * 0.94f);
+        dl->AddRectFilled(p0, p1, IM_COL32(246, 246, 248, alpha), h * 0.16f);
+        const ImVec2 c((p0.x + p1.x) * 0.5f, (p0.y + p1.y) * 0.5f);
+        const float r = h * 0.27f;
+        const ImU32 ink = IM_COL32(32, 32, 40, alpha);
+        static constexpr float kDir[4][2] = {{0, -1}, {0, 1}, {-1, 0}, {1, 0}};
+        const float dx = kDir[dir][0], dy = kDir[dir][1];
+        const ImVec2 tip(c.x + dx * r, c.y + dy * r);
+        const ImVec2 base(c.x + dx * r * 0.05f, c.y + dy * r * 0.05f);
+        dl->AddTriangleFilled(tip, ImVec2(base.x - dy * r * 0.72f, base.y + dx * r * 0.72f),
+                              ImVec2(base.x + dy * r * 0.72f, base.y - dx * r * 0.72f), ink);
+        dl->AddLine(ImVec2(c.x - dx * r, c.y - dy * r), base, ink, h * 0.12f);
+        return;
+    }
     const float tw = font->CalcTextSizeA(font_size * 0.82f, FLT_MAX, 0.0f, lbl.c_str()).x;
     dl->AddRectFilled(ImVec2(pos.x + 1.0f, y0 + 1.0f), ImVec2(pos.x + w - 1.0f, y0 + h - 1.0f),
                       IM_COL32(235, 235, 240, alpha), font_size * 0.16f);
@@ -784,7 +919,7 @@ void begin_frame() {
 bool has_active_items() {
     if (lcs::settings::get().subtitle_font != 1) return false;
     std::lock_guard<std::mutex> lk(g_sub_mutex);
-    return !g_sub_queue.empty();
+    return !g_sub_queue.empty() || (!g_debug_help.empty() && std::chrono::steady_clock::now() < g_debug_help_until);
 }
 
 bool has_active_hud_items() {
@@ -813,6 +948,13 @@ void draw_overlay(ImDrawList* dl, float display_w, float display_h) {
     float letterbox_top_frac = 0.8973f;
     {
         std::lock_guard<std::mutex> lk(g_sub_mutex);
+        if (!g_debug_help.empty() && std::chrono::steady_clock::now() < g_debug_help_until) {
+            QueuedText qt;
+            qt.is_help_box = true;
+            qt.alpha = 1.0f;
+            qt.raw_tagged = g_debug_help;
+            g_sub_queue.push_back(std::move(qt));
+        }
         if (g_sub_queue.empty() && g_hud_queue.empty()) return;
         items = g_sub_queue;
         hud_items = g_hud_queue;
@@ -845,9 +987,14 @@ void draw_overlay(ImDrawList* dl, float display_w, float display_h) {
         if (h.alpha == 0) continue;
         // Oswald (Pricedown for style 2) at the bitmap font's glyph height; style 0, the title
         // font, is larger
-        ImFont* hf = (h.style == 2 && ui::fontPricedown()) ? ui::fontPricedown() : font;
-        const float px_per_scale = h.style == 2 ? 11.5f : (h.style == 0 ? 22.0f : 17.5f);
+        const bool pricedown = (h.style == 2 && ui::fontPricedown());
+        ImFont* hf = pricedown ? ui::fontPricedown() : font;
+        // Pricedown as the game draws it (measured against the bitmap font with LCS_DIAG_HUDTIMER=2):
+        // capitals 11 * scale_y virtual pixels tall, their top at the text's y, and 1.23 times wider
+        // than Pricedown Bl's own proportions at scale_x / scale_y = 1 / 1.8.
+        const float px_per_scale = h.style == 2 ? 22.0f : (h.style == 0 ? 22.0f : 17.5f);
         const float font_sz = std::max(10.0f, h.scale_y * px_per_scale * vy);
+        const float stretch = pricedown ? std::clamp(2.215f * h.scale_x / h.scale_y, 0.5f, 3.0f) : 1.0f;
         const float max_w = h.wrap_w > 0.0f ? h.wrap_w * vx : FLT_MAX;
         const ImU32 base = (h.color & 0x00FFFFFFu) | (static_cast<ImU32>(h.alpha) << IM_COL32_A_SHIFT);
         const auto words = tokenize_words(parse_tagged_segments(h.raw_tagged, base, false, h.alpha));
@@ -856,12 +1003,15 @@ void draw_overlay(ImDrawList* dl, float display_w, float display_h) {
         const float sh = h.shadow * vy;
         const uint8_t sh_a = static_cast<uint8_t>(((h.shadow_color >> IM_COL32_A_SHIFT) & 0xFFu) * (h.alpha / 255.0f));
         const ImU32 sh_col = (h.shadow_color & 0x00FFFFFFu) | (static_cast<ImU32>(sh_a) << IM_COL32_A_SHIFT);
-        float cy = h.y * vy + font_sz * 0.12f;
+        float cy = h.y * vy + font_sz * (pricedown ? -0.268f : 0.12f);
         for (const auto& ln : lines) {
             float lw = 0.0f;
             for (const auto& r : ln) lw += r.width;
             const float hx = (h.align == 2 && is_timer_label_ra(h.ra) && timer_label_col < FLT_MAX) ? timer_label_col : h.x;
-            float cx = hx * vx - (h.align == 2 ? lw : h.align == 1 ? lw * 0.5f : 0.0f);
+            const float lws = lw * stretch;
+            float cx = hx * vx - (h.align == 2 ? lws : h.align == 1 ? lws * 0.5f : 0.0f);
+            const float line_x0 = cx;
+            const int vtx0 = dl->VtxBuffer.Size;
             for (const auto& r : ln) {
                 if (r.kind == ColorSeg::Kind::Token) {
                     draw_inline_token(dl, hf, font_sz, ImVec2(cx, cy), r.width, r.text, r.plat, h.alpha);
@@ -873,7 +1023,12 @@ void draw_overlay(ImDrawList* dl, float display_w, float display_h) {
                 }
                 cx += r.width;
             }
-            cy += font_sz * 1.12f;
+            if (stretch != 1.0f) {
+                for (int v = vtx0; v < dl->VtxBuffer.Size; ++v) {
+                    dl->VtxBuffer[v].pos.x = line_x0 + (dl->VtxBuffer[v].pos.x - line_x0) * stretch;
+                }
+            }
+            cy += font_sz * (pricedown ? 0.80f : 1.12f);
         }
     }
 
@@ -888,7 +1043,8 @@ void draw_overlay(ImDrawList* dl, float display_w, float display_h) {
             const float max_w = std::min(safe_w * 0.36f, 430.0f * base_h);
 
             const auto segs = parse_tagged_segments(item.raw_tagged, IM_COL32(236, 236, 240, alpha), false, alpha);
-            const auto words = tokenize_words(segs);
+            auto words = tokenize_words(segs);
+            rewrite_help_prompts(words, active_prompt_platform_for_hud());
             std::vector<std::vector<RenderedRun>> lines;
             layout_wrapped_lines(font, font_sz, max_w - pad_x * 2.0f, words, lines);
             if (lines.empty()) continue;
@@ -1013,6 +1169,16 @@ void append_decoded_u16_char(uint16_t ch, int lang, std::string& out) {
         out.push_back(static_cast<char>(0x80u | ((cp >> 6) & 0x3Fu)));
         out.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
     }
+}
+
+void debug_queue_help(const uint16_t* text) {
+    if (!text || !text[0]) return;
+    std::string raw;
+    bool cjk = false;
+    if (!decode_u16_preserve_tags(text, raw, cjk)) return;
+    std::lock_guard<std::mutex> lk(g_sub_mutex);
+    g_debug_help = std::move(raw);
+    g_debug_help_until = std::chrono::steady_clock::now() + std::chrono::seconds(3);
 }
 
 } // namespace lcs::subtitles

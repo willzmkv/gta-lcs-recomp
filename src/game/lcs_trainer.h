@@ -349,4 +349,7 @@ private:
     std::string m_resolved_mission_name;
 };
 
+// GXT key (CNTR18, A_H1...) of the help box's current text, empty when it is not a GXT entry.
+std::string current_help_gxt_key();
+
 } // namespace lcs::game

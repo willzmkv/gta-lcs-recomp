@@ -35,4 +35,7 @@ void draw_overlay(ImDrawList* dl, float display_w, float display_h);
 // when lang is 6 (Japanese) or 5 (Russian), otherwise encodes Unicode as UTF-8.
 void append_decoded_u16_char(uint16_t ch, int lang, std::string& out);
 
+// Rig only (LCS_DIAG_HUDTIMER=3): a game text shown in the help box this frame.
+void debug_queue_help(const uint16_t* text);
+
 } // namespace lcs::subtitles
