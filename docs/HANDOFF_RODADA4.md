@@ -366,3 +366,26 @@ logo + JOGAR, pilha de ações à direita), visual do menu do jogo (`PRODUCT.md`
 - **Pendentes medidos**: texturas criadas e enviadas na thread principal (1,4-6 ms nos quadros com 8-28 texturas
   novas: as engasgadas do 1% low); o buffer de upload de 96 MB por quadro enche nos teleportes e força uma espera
   total da GPU (`split_command_list_and_wait`, 20 vezes no tour); 4,2 GB de memória comprometida mas não tocada.
+
+### 13.1 Engasgadas de streaming e shaders (2026-12-02, tarde)
+
+- **Medição**: `LCS_DIAG_AUDIT=1` agora separa `texwait` (draw esperando a decodificação de uma textura pedida no
+  mesmo quadro), `texrec` (upload gravado pelo draw), `bufup` (cópias de buffer) e `vscomp` (compilação de variante
+  de VS). Nos quadros lentos do tour: `texwait` até 40 ms (PVRTC 4bpp 512x512 com mips) e PSO 9-16 ms, 92% dele
+  `D3DCompile`. Buffers: ~0.
+- **PVRTC 4bpp em SSE2** (`decode_pvrtc4_rgba8_sse2`): mistura bilinear separável, idêntica bit a bit à referência
+  (`LCS_DIAG_PVRTC_VERIFY=1`: 4000 texturas, 0 bytes diferentes; `LCS_PVRTC_FAST=0` volta à antiga). `texwait` no
+  tour 327 -> 105 ms, quadros > 20 ms 72 -> 27, workers 18,6 -> 11 s.
+- **Cache de shaders em disco** (`ShaderBlobCache`, `build/shaders/dxbc_cache.bin`): segunda sessão 121 shaders do
+  cache, 0 compilados; PSO em gameplay 183 -> 18 ms. Capturas iguais (`tools/bench_shot_compare.py`).
+  `LCS_SHADER_CACHE=0` desliga.
+- **Launcher**: o "SCSKiller" era encenação (hash dos .glsl num arquivo que o jogo não lia, contagens inventadas,
+  log demo). Agora "Cache de shaders" mostra o cache real e "Aquecer" roda o tour do benchmark oculto com
+  `LCS_SHADER_WARMUP=1` (não grava `perf_bench.ini`). A base de RAM da estimativa foi remedida: 1430 MB.
+- **Rejeitado: cópia de textura para a memória de upload nos workers** (backup em `scratch/*.staging.*.bak`). Tirava a
+  cópia da thread principal e os 20 `split_command_list_and_wait` do tour, mas alongava cada job (buffers UPLOAD
+  novos ~0,7 ms) e o `texwait` crescia mais do que a cópia economizava; em carregamentos sem quadros os buffers se
+  acumulavam (+600-900 MB de RAM). A/B de 4+4 execuções: sem ganho na thread principal.
+- **Próximo**: criar texturas é 37% do tempo de cada job (`CreateCommittedResource` ~0,7 ms, 8200 por tour; o pool
+  só reaproveita ~900). Recursos "placed" em heaps grandes cortariam isso para dezenas de µs. Depois: picos do
+  código do jogo (20-28 ms) e `Present` bloqueando (~17 ms) em alguns quadros.
