@@ -21,6 +21,11 @@
 #include <map>
 #include <set>
 
+#if defined(_M_X64) || defined(__x86_64__) || defined(__SSE2__)
+#define LCS_PVRTC_SSE2 1
+#include <emmintrin.h>
+#endif
+
 namespace lcs::graphics {
 
 namespace {
@@ -427,8 +432,8 @@ void decode_pvrtc_colors(uint32_t color_word, PvrtcColor& out_a, PvrtcColor& out
     }
 }
 
-bool decode_pvrtc_rgba8(uint32_t width, uint32_t height, bool is_2bpp, bool has_alpha,
-                        int32_t image_size, const uint8_t* src, std::vector<uint8_t>& out) {
+bool decode_pvrtc_rgba8_reference(uint32_t width, uint32_t height, bool is_2bpp, bool has_alpha,
+                                  int32_t image_size, const uint8_t* src, std::vector<uint8_t>& out) {
     const uint32_t word_w = is_2bpp ? 8u : 4u;
     const uint32_t word_h = 4u;
     const uint32_t nx = std::max(2u, (width + word_w - 1u) / word_w);
@@ -572,6 +577,141 @@ bool decode_pvrtc_rgba8(uint32_t width, uint32_t height, bool is_2bpp, bool has_
         }
     }
     return true;
+}
+
+#if defined(LCS_PVRTC_SSE2)
+// PVRTC 4bpp with the same output as decode_pvrtc_rgba8_reference, several times faster (the decode is what a
+// draw waits for when it needs a texture streamed in that same frame). A pixel's A and B colours are the
+// bilinear blend of its four nearest words' colours, and that blend is separable: each pixel row first blends
+// its two word rows (V = w_top*row0 + w_bot*row1, per word column), then each pixel blends two of those
+// ((4-fx)*V[x0] + fx*V[x1]: the reference's four-weight sum regrouped, exact in integers). A's and B's RGBA sit
+// in the eight 16-bit lanes of one SSE2 register (at most 4*4*255 = 4080 before the shift).
+bool decode_pvrtc4_rgba8_sse2(uint32_t width, uint32_t height, bool has_alpha, const uint8_t* src,
+                              uint32_t nx, uint32_t ny, std::vector<uint8_t>& out) {
+    const size_t nwords = static_cast<size_t>(nx) * ny;
+    std::vector<uint16_t> colors(nwords * 8u);  // per word: A.rgba, B.rgba
+    std::vector<uint32_t> mods(nwords);
+    std::vector<uint8_t> punch_modes(nwords);
+    for (uint32_t wy = 0; wy < ny; ++wy) {
+        for (uint32_t wx = 0; wx < nx; ++wx) {
+            const uint8_t* p = src + static_cast<size_t>(pvrtc_twiddle(wx, wy, nx, ny)) * 8u;
+            const uint32_t mod_w = static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8) |
+                                   (static_cast<uint32_t>(p[2]) << 16) | (static_cast<uint32_t>(p[3]) << 24);
+            const uint32_t col_w = static_cast<uint32_t>(p[4]) | (static_cast<uint32_t>(p[5]) << 8) |
+                                   (static_cast<uint32_t>(p[6]) << 16) | (static_cast<uint32_t>(p[7]) << 24);
+            PvrtcColor a{}, b{};
+            bool mode = false;
+            decode_pvrtc_colors(col_w, a, b, mode);
+            const size_t i = static_cast<size_t>(wy) * nx + wx;
+            uint16_t* c = &colors[i * 8u];
+            c[0] = a.r; c[1] = a.g; c[2] = a.b; c[3] = a.a;
+            c[4] = b.r; c[5] = b.g; c[6] = b.b; c[7] = b.a;
+            mods[i] = mod_w;
+            punch_modes[i] = mode ? 1u : 0u;
+        }
+    }
+
+    // Modulation by mode*4 + the pixel's 2-bit value: A's lanes (0-3) get 8 - w, B's lanes (4-7) get w
+    static constexpr int16_t kModW[8] = {0, 3, 5, 8, 0, 4, 4, 8};
+    __m128i mod_vec[8];
+    for (int i = 0; i < 8; ++i) {
+        const int16_t w = kModW[i];
+        const int16_t iw = static_cast<int16_t>(8 - w);
+        mod_vec[i] = _mm_set_epi16(w, w, w, w, iw, iw, iw, iw);
+    }
+    // Horizontal weights by the pixel's column in its word: fx = lx + 2 for lx < 2, lx - 2 after
+    __m128i w_left[4], w_right[4];
+    for (uint32_t lx = 0; lx < 4u; ++lx) {
+        const int16_t fx = static_cast<int16_t>(lx < 2u ? lx + 2u : lx - 2u);
+        w_left[lx] = _mm_set1_epi16(static_cast<int16_t>(4 - fx));
+        w_right[lx] = _mm_set1_epi16(fx);
+    }
+
+    out.resize(static_cast<size_t>(width) * height * 4u);
+    std::vector<uint16_t> vrow(static_cast<size_t>(nx) * 8u);
+    for (uint32_t py = 0; py < height; ++py) {
+        const uint32_t by = py >> 2;
+        const uint32_t ly = py & 3u;
+        const uint32_t wy0 = (ly < 2u) ? (by == 0 ? ny - 1u : by - 1u) : by;
+        const uint32_t wy1 = (ly < 2u) ? by : (by + 1u == ny ? 0u : by + 1u);
+        const int16_t fy = static_cast<int16_t>(ly < 2u ? ly + 2u : ly - 2u);
+        const __m128i w_top = _mm_set1_epi16(static_cast<int16_t>(4 - fy));
+        const __m128i w_bot = _mm_set1_epi16(fy);
+        const uint16_t* row0 = &colors[static_cast<size_t>(wy0) * nx * 8u];
+        const uint16_t* row1 = &colors[static_cast<size_t>(wy1) * nx * 8u];
+        for (uint32_t x = 0; x < nx; ++x) {
+            const __m128i c0 = _mm_loadu_si128(reinterpret_cast<const __m128i*>(row0 + x * 8u));
+            const __m128i c1 = _mm_loadu_si128(reinterpret_cast<const __m128i*>(row1 + x * 8u));
+            _mm_storeu_si128(reinterpret_cast<__m128i*>(&vrow[x * 8u]),
+                             _mm_add_epi16(_mm_mullo_epi16(c0, w_top), _mm_mullo_epi16(c1, w_bot)));
+        }
+        const uint32_t* mod_row = &mods[static_cast<size_t>(by) * nx];
+        const uint8_t* mode_row = &punch_modes[static_cast<size_t>(by) * nx];
+        uint8_t* dst = out.data() + static_cast<size_t>(py) * width * 4u;
+        for (uint32_t px = 0; px < width; ++px) {
+            const uint32_t bx = px >> 2;
+            const uint32_t lx = px & 3u;
+            const uint32_t wx0 = (lx < 2u) ? (bx == 0 ? nx - 1u : bx - 1u) : bx;
+            const uint32_t wx1 = (lx < 2u) ? bx : (bx + 1u == nx ? 0u : bx + 1u);
+            const __m128i v0 = _mm_loadu_si128(reinterpret_cast<const __m128i*>(&vrow[wx0 * 8u]));
+            const __m128i v1 = _mm_loadu_si128(reinterpret_cast<const __m128i*>(&vrow[wx1 * 8u]));
+            const __m128i ab = _mm_srli_epi16(
+                _mm_add_epi16(_mm_mullo_epi16(v0, w_left[lx]), _mm_mullo_epi16(v1, w_right[lx])), 4);
+            const uint32_t mv = (mod_row[bx] >> ((ly * 4u + lx) * 2u)) & 3u;
+            const uint32_t mode = mode_row[bx];
+            const __m128i q = _mm_mullo_epi16(ab, mod_vec[mode * 4u + mv]);
+            const __m128i mixed = _mm_srli_epi16(_mm_add_epi16(q, _mm_srli_si128(q, 8)), 3);
+            uint32_t rgba = static_cast<uint32_t>(_mm_cvtsi128_si32(_mm_packus_epi16(mixed, mixed)));
+            if (!has_alpha) {
+                rgba |= 0xFF000000u;
+            } else if (mode && mv == 2u) {
+                rgba &= 0x00FFFFFFu;  // punch-through
+            }
+            std::memcpy(dst + static_cast<size_t>(px) * 4u, &rgba, 4u);
+        }
+    }
+    return true;
+}
+#endif
+
+bool decode_pvrtc_rgba8(uint32_t width, uint32_t height, bool is_2bpp, bool has_alpha,
+                        int32_t image_size, const uint8_t* src, std::vector<uint8_t>& out) {
+#if defined(LCS_PVRTC_SSE2)
+    // LCS_PVRTC_FAST=0: the reference decoder only (A/B). LCS_DIAG_PVRTC_VERIFY=1: every 4bpp texture is decoded
+    // both ways and any difference is reported.
+    static const bool s_fast = [] {
+        const char* e = std::getenv("LCS_PVRTC_FAST");
+        return !(e && *e == '0');
+    }();
+    static const bool s_verify = std::getenv("LCS_DIAG_PVRTC_VERIFY") != nullptr;
+    if (!is_2bpp && s_fast) {
+        const uint32_t nx = std::max(2u, (width + 3u) / 4u);
+        const uint32_t ny = std::max(2u, (height + 3u) / 4u);
+        if (image_size > 0 && static_cast<size_t>(image_size) < static_cast<size_t>(nx) * ny * 8u) return false;
+        if (!decode_pvrtc4_rgba8_sse2(width, height, has_alpha, src, nx, ny, out)) return false;
+        if (s_verify) {
+            static std::atomic<uint64_t> s_checked{0}, s_mismatched{0};
+            std::vector<uint8_t> ref;
+            decode_pvrtc_rgba8_reference(width, height, false, has_alpha, image_size, src, ref);
+            const bool same = (ref == out);
+            const uint64_t checked = s_checked.fetch_add(1, std::memory_order_relaxed) + 1;
+            const uint64_t mismatched = s_mismatched.fetch_add(same ? 0u : 1u, std::memory_order_relaxed) + (same ? 0u : 1u);
+            if (!same) {
+                size_t i = 0;
+                while (i < ref.size() && i < out.size() && ref[i] == out[i]) ++i;
+                std::cout << "[PVRTC verify] MISMATCH " << width << "x" << height << (has_alpha ? " rgba" : " rgb")
+                          << " at byte " << i << " (pixel " << (i / 4) << "): ref="
+                          << (i < ref.size() ? int(ref[i]) : -1) << " fast=" << (i < out.size() ? int(out[i]) : -1)
+                          << "\n" << std::flush;
+            }
+            if (!same || checked % 500 == 0) {
+                std::cout << "[PVRTC verify] checked=" << checked << " mismatched=" << mismatched << "\n" << std::flush;
+            }
+        }
+        return true;
+    }
+#endif
+    return decode_pvrtc_rgba8_reference(width, height, is_2bpp, has_alpha, image_size, src, out);
 }
 
 // GL_NEAREST_MIPMAP_NEAREST .. GL_LINEAR_MIPMAP_LINEAR: the game samples this texture's mip

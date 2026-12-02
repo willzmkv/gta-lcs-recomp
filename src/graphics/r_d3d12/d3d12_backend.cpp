@@ -440,6 +440,11 @@ struct D3D12State {
     uint64_t tmp_buf_del_ns = 0;
     uint32_t tmp_buf_del_cnt = 0;
     uint64_t tmp_buf_up_ns = 0;
+    uint64_t tmp_buf_up_bytes = 0;
+    uint64_t tmp_texwait_ns = 0;     // draws waiting for a texture decode still in flight
+    uint32_t tmp_texwait_cnt = 0;
+    uint64_t tmp_texrec_ns = 0;      // texture uploads recorded by a draw (before the flush)
+    uint32_t tmp_texrec_cnt = 0;
     uint32_t tmp_vram_fail = 0;
     uint32_t tmp_split_cnt = 0;
     uint32_t tmp_draws = 0;
@@ -1007,10 +1012,26 @@ void poll_async_textures() {
 // (or a recycled resource still holding another texture's pixels).
 void prepare_texture_for_draw(uint32_t tex_id, D3D12TextureEntry& tex) {
     if (tex.async_job) {
+        const bool audit = g_d3d.tmp_audit_enabled && !tex.async_job->done();
+        const auto tw0 = audit ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
         lcs::graphics::TexturePipeline::instance().complete(*tex.async_job);
+        if (audit) {
+            const uint64_t ns = static_cast<uint64_t>(
+                std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - tw0).count());
+            g_d3d.tmp_texwait_ns += ns;
+            ++g_d3d.tmp_texwait_cnt;
+            if (ns > 2000000u) {
+                const auto& j = *tex.async_job;
+                std::cout << "  [TMP_D3D] texwait " << (static_cast<double>(ns) / 1e6) << " ms fmt=0x" << std::hex
+                          << j.internal_format << std::dec << " " << j.width << "x" << j.height
+                          << (j.want_mips ? " mips" : "") << "\n";
+            }
+        }
         attach_async_texture(tex_id, tex);
     }
     if (tex.pending_upload && g_d3d.frame_recording) {
+        TmpScopedNsTimer rec_timer(g_d3d.tmp_audit_enabled, &g_d3d.tmp_texrec_ns);
+        if (g_d3d.tmp_audit_enabled) ++g_d3d.tmp_texrec_cnt;
         record_texture_upload(tex_id, tex);
     }
 }
@@ -1100,7 +1121,11 @@ bool upload_to_static_vram_pool(const void* data, size_t bytes, size_t alignment
 
     UploadAllocation stage{};
     if (!alloc_frame_upload(bytes, 16, stage)) return false;
-    std::memcpy(stage.cpu_ptr, data, bytes);
+    {
+        TmpScopedNsTimer up_timer(g_d3d.tmp_audit_enabled, &g_d3d.tmp_buf_up_ns);
+        std::memcpy(stage.cpu_ptr, data, bytes);
+        g_d3d.tmp_buf_up_bytes += bytes;
+    }
 
     auto& ch = g_d3d.static_vram_chunks[chosen];
     transition_static_chunk(ch, D3D12_RESOURCE_STATE_COPY_DEST);
@@ -2299,7 +2324,8 @@ void begin_d3d12_frame() {
     g_d3d.tmp_pso_ns = 0; g_d3d.tmp_pso_cnt = 0;
     g_d3d.tmp_tex_ns = 0; g_d3d.tmp_tex_cnt = 0;
     g_d3d.tmp_buf_del_ns = 0; g_d3d.tmp_buf_del_cnt = 0;
-    g_d3d.tmp_buf_up_ns = 0; g_d3d.tmp_vram_fail = 0;
+    g_d3d.tmp_buf_up_ns = 0; g_d3d.tmp_vram_fail = 0; g_d3d.tmp_buf_up_bytes = 0;
+    g_d3d.tmp_texwait_ns = 0; g_d3d.tmp_texwait_cnt = 0; g_d3d.tmp_texrec_ns = 0; g_d3d.tmp_texrec_cnt = 0;
     g_d3d.tmp_split_cnt = 0; g_d3d.tmp_draws = 0;
     g_d3d.tmp_pres_ns = 0;
     g_d3d.tmp_draw_ns = 0; g_d3d.tmp_ps2_ns = 0; g_d3d.tmp_exec_ns = 0;
@@ -3861,7 +3887,11 @@ bool ensure_raw_gpu_buffer(uint32_t buf_id,
 
     UploadAllocation ua{};
     if (!alloc_frame_upload(size, 16, ua)) return false;
-    std::memcpy(ua.cpu_ptr, data, size);
+    {
+        TmpScopedNsTimer up_timer(g_d3d.tmp_audit_enabled, &g_d3d.tmp_buf_up_ns);
+        std::memcpy(ua.cpu_ptr, data, size);
+        g_d3d.tmp_buf_up_bytes += size;
+    }
     entry.version = ver;
     entry.chunk_idx = UINT32_MAX;
     entry.static_gpu_va = 0;
@@ -4816,6 +4846,12 @@ void end_d3d12_frame_and_present(uint32_t sync_interval) {
                           << " ps2=" << ps2_ms << " exec=" << exec_ms << " wait=" << wait_ms << " pres=" << pres_ms
                           << " pso=" << pso_ms << "(n=" << g_d3d.tmp_pso_cnt << ")"
                           << " tex=" << tex_ms << "(n=" << g_d3d.tmp_tex_cnt << ")"
+                          << " texwait=" << (static_cast<double>(g_d3d.tmp_texwait_ns) / 1e6)
+                          << "(n=" << g_d3d.tmp_texwait_cnt << ")"
+                          << " texrec=" << (static_cast<double>(g_d3d.tmp_texrec_ns) / 1e6)
+                          << "(n=" << g_d3d.tmp_texrec_cnt << ")"
+                          << " bufup=" << (static_cast<double>(g_d3d.tmp_buf_up_ns) / 1e6)
+                          << "(" << (g_d3d.tmp_buf_up_bytes >> 20) << "MB)"
                           << " bdel=" << bdel_ms << "(n=" << g_d3d.tmp_buf_del_cnt << ")"
                           << " vramMB=" << (g_d3d.static_vram_total_bytes / (1024 * 1024))
                           << " vramFail=" << g_d3d.tmp_vram_fail
