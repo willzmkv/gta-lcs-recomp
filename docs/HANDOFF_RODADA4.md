@@ -386,6 +386,11 @@ logo + JOGAR, pilha de ações à direita), visual do menu do jogo (`PRODUCT.md`
   cópia da thread principal e os 20 `split_command_list_and_wait` do tour, mas alongava cada job (buffers UPLOAD
   novos ~0,7 ms) e o `texwait` crescia mais do que a cópia economizava; em carregamentos sem quadros os buffers se
   acumulavam (+600-900 MB de RAM). A/B de 4+4 execuções: sem ganho na thread principal.
-- **Próximo**: criar texturas é 37% do tempo de cada job (`CreateCommittedResource` ~0,7 ms, 8200 por tour; o pool
-  só reaproveita ~900). Recursos "placed" em heaps grandes cortariam isso para dezenas de µs. Depois: picos do
-  código do jogo (20-28 ms) e `Present` bloqueando (~17 ms) em alguns quadros.
+- **Texturas em heaps de 64 MB** (`TextureHeaps`, `CreatePlacedResource`): criar uma textura committed custava
+  ~0,7 ms (a alocação no kernel; criar sem zerar não mudou nada), 37% de cada job. Agora: criação 6,1-7,7 s ->
+  0,7-1,8 s no tour, jobs 12-14 -> 7-8 s, `texwait` 112-183 -> 57-63 ms, VRAM 2705 -> 2631 MB (4 KB de alinhamento
+  nas texturas pequenas), mesmo FPS (A/B intercalado). O bloco de cada textura fica nela (private data): uma
+  liberada por outro caminho só deixa o bloco sem uso, nunca entregue duas vezes. `LCS_TEX_PLACED=0` desliga.
+- **Medir com o PC em uso**: execuções iguais variaram de 34 a 75 FPS com outro programa pesado aberto. Comparar só
+  A/B intercalados do mesmo lote.
+- **Próximo**: picos do código do jogo (20-28 ms) e `Present` bloqueando (~17 ms) em alguns quadros.
