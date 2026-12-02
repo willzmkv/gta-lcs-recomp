@@ -393,4 +393,8 @@ logo + JOGAR, pilha de ações à direita), visual do menu do jogo (`PRODUCT.md`
   liberada por outro caminho só deixa o bloco sem uso, nunca entregue duas vezes. `LCS_TEX_PLACED=0` desliga.
 - **Medir com o PC em uso**: execuções iguais variaram de 34 a 75 FPS com outro programa pesado aberto. Comparar só
   A/B intercalados do mesmo lote.
-- **Próximo**: picos do código do jogo (20-28 ms) e `Present` bloqueando (~17 ms) em alguns quadros.
+- **`split_command_list_and_wait` fica**: os ~20 por tour são todos por upload e só acontecem em quadros de
+  carregamento (400-1700 ms) ou de chegada de teleporte (50-117 ms, 100-245 texturas novas), onde a espera da GPU é
+  pequena perto da cópia e da decodificação. Um buffer de upload extra no lugar dele não pagaria o risco.
+- **Próximo**: picos do código do jogo (20-28 ms) e `Present` bloqueando (~17 ms) em alguns quadros; medir dirigindo
+  (streaming gradual) em vez de teleportes.
