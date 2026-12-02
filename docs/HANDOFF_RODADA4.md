@@ -300,3 +300,69 @@ Commits `3b90462` (HUD), `7c1d54d` (mira / câmera), `4ed0869` (câmera sem mola
   segurava o ângulo do mouse com ela ligada). Nova opção Configurações > Câmera > "Recentralizar câmera do
   veículo" (`camera.vehicle_recenter`): desligada, a câmera fica fixa na direção do mundo e só o mouse a gira.
   Rig: `LCS_DIAG_MOUSECAM=car`, `LCS_DIAG_RECENTER=0|1`.
+
+## 12. Launcher com identidade própria (2026-12-02)
+
+O LCSLauncher deixou de ser a cópia do launcher do VCS. Mesma organização (biblioteca à esquerda, abas, Home com
+logo + JOGAR, pilha de ações à direita), visual do menu do jogo (`PRODUCT.md`, `.impeccable/surfaces/launcher.md`).
+
+- **Identidade**: paleta carmim-crepúsculo (`ui/theme.h`), Oswald + Inter em `third_party/fonts/` (OFL), chips
+  inclinados, seleção branca, régua carmim; o kit inteiro (`ui/widgets.cpp`: botões, cards, pílulas, linhas).
+- **Arte**: logo Franken'Liberty (`launcher/assets/logo.png`) e Toni (`launcher/assets/toni.png`) no git; a cópia
+  do jogador cobre a falta (`menu_LCSLogo.png`, `menu_sub_1.png`). Fundo da Home: o horizonte real do iPad
+  (`Sub_menu_background.png`, a imagem em que o menu do jogo se apoia) grande, com as janelas dele vazadas para o
+  céu; o crepúsculo, o sol nascendo atrás das torres, as estrelas, os aviões e as nuvens animados por cima
+  (`screens/backdrop.cpp`). Sem a cópia do jogador, as torres desenhadas. `launcher/assets/home_bg.png` (ou
+  `LCS_LAUNCHER_BG_FILE`), se existir, vira uma arte de fundo com o céu animado por cima. Ícones: os glifos do menu do iPad (`ui::icon`); prompts de botão: os mesmos PNGs
+  do menu do jogo. `LCS_LAUNCHER_ART=ipad|none|scene` testa as alternativas nas capturas.
+- **Setup**: no molde das outras páginas (chips das etapas, linhas com fio, ações "< Escolher >", painel embaixo).
+- **Sons**: os do próprio LCS (NonPedBank 5522 mover, 5515 voltar, 5518 confirmar), reamostrados com sinc
+  (Kaiser, 32 taps) + passa-baixa 8 kHz: a interpolação linear deixava imagens a -16 dB acima de 12,5 kHz (o som
+  "crispy"); agora -61 dB. **O jogo ainda mixa com interpolação linear** (`openal_bridge.cpp`): mesmo efeito nos
+  sons do menu do jogo; corrigir lá muda todo o áudio do jogo (pendente de decisão).
+- **Configurações = as do jogo**: o launcher usa `RuntimeSettings` e o mesmo leitor/gravador do `lcs.ini`
+  (`src/settings/settings_io.cpp`, compilado nos dois). Abas e linhas copiadas do menu do jogo (Jogabilidade, Tela,
+  Gráficos, Interface, Câmera, Áudio; Controles = Esquema de controle + Controle com as teclas do
+  `gtalcs/controls.ini`). As ~25 opções do VCS saíram; ao gravar, as chaves do VCS e os apelidos antigos somem.
+  Com o jogo aberto as linhas ficam travadas (o menu dele grava o arquivo inteiro).
+- **Painel de desempenho = o que o jogo vai consumir**: FPS esperado (1% low, ms), a parte da CPU e da GPU que o
+  jogo ocupa, RAM e vídeo, para as opções escolhidas (`launcher::perf::expected`). Ordem: o benchmark com essas
+  mesmas opções (`perf_bench.ini`) ou a última partida (`perf_last.ini`, gravado a cada 30 s de gameplay; nunca com
+  `LCS_HIDDEN_WINDOW=1`); senão uma estimativa: a medição deste PC com outras opções, movida pelo peso das opções; ou
+  o PC de referência (5800X + RX 7700 XT) escalado pelo processador (núcleo único) e pela placa (tabela de modelos).
+  Botão **Medir desempenho**: `lcs.exe` oculto e mudo com `LCS_BENCHMARK=1` (save mais recente só leitura, ou jogo
+  novo; 6 pontos fixos às 20 h, 3 s de streaming descartados + 7 s medidos cada; ~80 s), mede FPS e o consumo do
+  próprio processo (`GetProcessTimes`, working set, VRAM por DXGI, GPU por PDH do PID). `LCS_BENCH_SET=chave=valor,...`
+  muda opções só na memória (calibração).
+- **Calibração (2026-12-02, 720p, sem limite)**: o jogo ocupa ~1,07 núcleo e é limitado pela CPU (GPU < 12%).
+  Baixo 260 FPS, padrão 200, tudo no máximo ~100, ruído ±7% entre rodadas iguais. Modelo:
+  `CPU ms = 3,61 + 0,32·raio HD + 0,39·distância + 4,49·população²·densidade` (`model/perf.cpp`, `kCalib`).
+- **lcs.conf**: o jogo pega modo de tela, V-Sync, limite de FPS, brilho, contraste e saturação do
+  `gtalcs/lcs.conf` ao iniciar (depois do `lcs.ini`); o launcher agora lê esses seis de lá e grava de volta só as
+  linhas que mudam (como o menu do jogo), só se o arquivo existir.
+- **Removidos**: o mockup `screens/gamemenu.cpp`, `fundo.png` e os `.wav` do VCS. Ainda do VCS no git: `grid.png`,
+  `hero.png`, `icone.png`, `launcher.png/.ico` (arte da Steam e ícone) - trocar pela arte do SteamGridDB
+  (jogo 33713; a página não abre sem JavaScript: precisa da chave da API do usuário ou dos arquivos baixados).
+
+## 13. Desempenho e memória (2026-12-02)
+
+- **RAM 9,3 GB -> 1,5 GB**: o jogo liga, como mapa de reflexo dos modelos, a textura `0x3F000000` (um float 0,5:
+  `_renderDeferredModels` -> `C_DeferredBatchManager::Render` lê `+0xF8` quando a textura não tem `impl`, igual ao
+  original). A tabela `tex_ptrs` do D3D12 (ponteiro por id) cresceu até esse id: 1 bilhão de entradas, 8 GB zerados
+  e residentes. As tabelas densas por id (`tex_ptrs`, `prog_ptrs`, `raw_gpu_bufs`, `m_buffer_ptrs`) cobrem só ids
+  < 2^20; acima disso, o mapa (`kDenseIdLimit`). Achado com o mapa de regiões do processo (VirtualQueryEx: uma região privada de 8064 MB, toda
+  residente e zerada) e um log do id na hora em que a tabela cresce.
+  `LCS_DIAG_BIGALLOC=1` registra alocações >= 64 MB do jogo (nenhuma: os 8 GB eram do port).
+- **Vulkan não existe**: `src/graphics/r_vulkan` são stubs vazios desde o commit inicial e o jogo sempre inicia em
+  D3D12 (`main.cpp`). A opção "API gráfica" (menu do jogo, F2, launcher) mostra só Direct3D 12 e diz isso;
+  `display.renderer` limitado a 0.
+- **Onde vai o tempo** (`LCS_PROFILE=1`, a cada 600 quadros de gameplay): a thread principal gasta ~11-12 ms por
+  quadro sem limite: ~60% código do jogo no JIT (single-thread por natureza), ~30% desenho do port (lotes de mundo e
+  modelos: preparo 0,2-0,35 ms + emissão 1,3-2 ms; `Present` 0,4-1,3 ms na janela oculta, sem espera de GPU), mutex
+  do jogo 3.500-11.000 por quadro. `LCS_DIAG_AUDIT=1` detalha o quadro do D3D12.
+- **Mutex e despacho de HLE**: cache por thread endereço -> mutex (os objetos são imortais) e tabela indexada de
+  SVCs no lugar do hash: mutex ~2,5x mais barato (0,1-0,4 ms por quadro). `LCS_NO_MUTEX_CACHE=1` desliga (A/B).
+  Benchmarks iguais variam ±7% entre execuções (o PC em uso pesa mais que ganhos desse tamanho).
+- **Pendentes medidos**: texturas criadas e enviadas na thread principal (1,4-6 ms nos quadros com 8-28 texturas
+  novas: as engasgadas do 1% low); o buffer de upload de 96 MB por quadro enche nos teleportes e força uma espera
+  total da GPU (`split_command_list_and_wait`, 20 vezes no tour); 4,2 GB de memória comprometida mas não tocada.
