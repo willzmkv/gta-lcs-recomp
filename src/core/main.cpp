@@ -2900,6 +2900,18 @@ int main(int argc, char* argv[]) {
                             s_bmark = BClock::now();
                         } else if (since_mark > 3.0) {
                             lcs::perf::bench_measure(true);
+#if defined(LCS_ENABLE_D3D12)
+                            // LCS_BENCH_SHOTS=prefix: one capture near the end of each spot (prefix_N.bmp), to
+                            // compare renderer changes
+                            static int s_shot_spot = -1;
+                            if (since_mark > 9.0 && s_shot_spot != s_spot) {
+                                if (const char* sp = std::getenv("LCS_BENCH_SHOTS"); sp && *sp) {
+                                    s_shot_spot = s_spot;
+                                    const std::string path = std::string(sp) + "_" + std::to_string(s_spot) + ".bmp";
+                                    lcs::graphics::d3d12::set_d3d12_screenshot_request(path.c_str());
+                                }
+                            }
+#endif
                         }
                     }
                     if (since_start > 300.0) {
