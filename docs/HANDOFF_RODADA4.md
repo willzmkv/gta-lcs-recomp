@@ -286,3 +286,17 @@ Commits `1990850` (pools), `0cdb9bf` (HUD), `e29ad36` (print do save, luz da loj
 - **Ammu-Nation**: luz "de vitrine" atrás da câmera enquanto a ajuda `CNTR33`/`A_H1` está na tela
   (`apply_display_light`). A sombra dinâmica não era a causa (testado com ela desligada).
 - **Sombras dinâmicas iPad**: a opção do menu agora controla `CMenuManager::m_PrefsDynamicShadows`.
+
+## 11. Segunda rodada de feedback (2026-12-02)
+
+Commits `3b90462` (HUD), `7c1d54d` (mira / câmera), `4ed0869` (câmera sem mola).
+
+- **Mira livre**: pedestres agora reagem à arma apontada (`LCSFreeAim::react_aimed_ped`: mesmas chamadas do
+  lock-on, `CanSeeEntity` + `ReactToPointGun`). `DynarmicCore::call_nested_f` passa floats. **Não testado no
+  rig** (o rig não entra na mira livre: `CPad::EnterFreeAim` nunca é chamado ali); `LCS_DIAG_AIMREACT=1` loga.
+- **Mensagens grandes**: contorno do Pricedown fino como o bitmap (~5% das maiúsculas, 16 cópias acima de
+  2,5 px); estilo 7 (`0x481efc`, "Missão de Taxista cancelada") passa pelo renderizador do port.
+- **Câmera do carro**: tremia com a mira livre desligada (o gancho no meio de `Process_FollowCar_SA` só
+  segurava o ângulo do mouse com ela ligada). Nova opção Configurações > Câmera > "Recentralizar câmera do
+  veículo" (`camera.vehicle_recenter`): desligada, a câmera fica fixa na direção do mundo e só o mouse a gira.
+  Rig: `LCS_DIAG_MOUSECAM=car`, `LCS_DIAG_RECENTER=0|1`.
