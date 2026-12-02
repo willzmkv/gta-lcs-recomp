@@ -97,7 +97,7 @@ bool is_timer_label_ra(uint64_t ra_rva) {
 }
 
 // CFont::PrintString return addresses of those texts, found with the rig
-// (LCS_DIAG_HUDTIMER: COnscreenTimer::AddClock / AddCounter and CMessages::AddBigMessage).
+// (LCS_DIAG_HUDTIMER=1: COnscreenTimer::AddClock / AddCounter and CMessages::AddBigMessage 0..8).
 enum class HudKind { None, Line, Wrapped, Pricedown };
 HudKind classify_hud_ra(uint64_t ra_rva) {
     switch (ra_rva) {
@@ -111,6 +111,7 @@ HudKind classify_hud_ra(uint64_t ra_rva) {
     case 0x484e7cULL:  // big message styles 3, 4 and 5: side-mission messages, centred
     case 0x484f54ULL:
     case 0x4851acULL:
+    case 0x481efcULL:  // big message style 7: an odd job's line under "Mission over" ("Taxi mission cancelled")
         return HudKind::Wrapped;
     case 0x482614ULL:  // big message style 0 ("Missão cumprida"), Pricedown, centred
     case 0x48273cULL:  // big message style 2 ("Wasted" / "Busted"), Pricedown, centred
@@ -776,12 +777,11 @@ void draw_text_with_outline(ImDrawList* dl, ImFont* font, float font_size, ImVec
     if (outline_pct > 1.0f) {
         const float r = std::max(0.8f, font_size * 0.048f * (outline_pct / 100.0f));
         const ImU32 ocol = IM_COL32(0, 0, 0, alpha);
-        static constexpr float kDirs[8][2] = {
-            {-1, 0}, {1, 0}, {0, -1}, {0, 1},
-            {-0.707f, -0.707f}, {0.707f, -0.707f}, {-0.707f, 0.707f}, {0.707f, 0.707f}
-        };
-        for (const auto& d : kDirs) {
-            dl->AddText(font, font_size, ImVec2(pos.x + d[0] * r, pos.y + d[1] * r), ocol, text);
+        // 8 copies around the text; 16 once the ring is wide enough for 8 to show corners
+        const int dirs = r > 2.5f ? 16 : 8;
+        for (int i = 0; i < dirs; ++i) {
+            const float a = 6.2831853f * static_cast<float>(i) / static_cast<float>(dirs);
+            dl->AddText(font, font_size, ImVec2(pos.x + std::cos(a) * r, pos.y + std::sin(a) * r), ocol, text);
         }
     }
     dl->AddText(font, font_size, pos, col, text);
@@ -1017,9 +1017,9 @@ void draw_overlay(ImDrawList* dl, float display_w, float display_h) {
                     draw_inline_token(dl, hf, font_sz, ImVec2(cx, cy), r.width, r.text, r.plat, h.alpha);
                 } else {
                     if (sh > 0.0f && sh_a > 0) dl->AddText(hf, font_sz, ImVec2(cx + sh, cy + sh), sh_col, r.text.c_str());
-                    // (the Pricedown bitmap glyphs carry a thick black outline)
+                    // (the Pricedown bitmap glyphs carry a thin black rim, about 5% of the capitals)
                     draw_text_with_outline(dl, hf, font_sz, ImVec2(cx, cy), r.text.c_str(), r.color, h.alpha,
-                                           h.style == 2 ? 160.0f : outline_pct * 0.5f, false);
+                                           h.style == 2 ? 55.0f : outline_pct * 0.5f, false);  // Pricedown: the bitmap's thin rim
                 }
                 cx += r.width;
             }
