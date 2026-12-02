@@ -96,12 +96,10 @@ namespace screens
         Dialog dialog = Dialog::None, dialogShown = Dialog::None;
         float dialogT = 0;
 
-        int configSubTab = 0; // 0=Display, 1=Graphics, 2=World, 3=Population, 4=Audio & Game
+        int configSubTab = 0; // the game menu's pages: 0 Gameplay, 1 Display, 2 Graphics, 3 Interface, 4 Camera, 5 Audio
         int modsSubTab = 0;   // 0=All, 1=Compatible, 2=Incompatible, 3=ModLoader
-        int controlsSubTab = 0; // 0=PS2, 1=Xbox, 2=DS4, 3=DualSense, 4=Switch, 5=KB+Mouse, 6=Settings
-        int gameMenuTab = 0;    // the game menu's page (gamemenu.cpp): 0 Map .. 6 Trainer
-        int gameMenuSlot = 0;   // its Game page's selected save slot
-        bool gameMenuControllerLayout = false; // Options > Controls > Adjust Control Layout open: the launcher's controllers
+        int controlsSubTab = 0; // the game menu's schemes: 0 Xbox, 1 PS5, 2 PS2, 3 Switch, 4 keyboard & mouse; 5 Controls
+        int controlsPreview = 0; // the scheme's preview: 0 on foot, 1 aiming, 2 melee, 3 vehicles
         int aboutSubTab = 0;  // 0=Project, 1=Disc & Install, 2=Memory Card
         bool buildConfirmOpen = false;
         bool c64TerminalOpen = false;
@@ -192,8 +190,9 @@ namespace screens
     void drawDialogs(Rect window);
     void drawToasts(Rect window);
     void drawGallery(Rect r);
-    void drawGameMenu(Rect window); // the in-game menu (T12), full screen; --screen gamemenu:N shows it
-    void vcCategoryBar(Rect barR, const char *const *labels, int count, int &activeTab);
-    void vcFillStripes(Rect tableR, float currentY, float rowH, int &rowIdx);
     void drawFolderBody(Rect r, float &y);   // the folder step's content, also the Folder sheet's
+    // the pages' frame (sheets.cpp), shared with Setup: the sub-tab chips, and the panel under each page (what the
+    // hovered row does, and this PC's real numbers)
+    void pageTabs(Rect bar, const char *const *labels, int count, int &active);
+    void pagePanel(Rect r, std::string_view title, std::string_view desc, std::string_view badge);
 }

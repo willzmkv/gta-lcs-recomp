@@ -1,7 +1,7 @@
-// Home ("JOGO" / "GAME" tab): Rockstar Games Launcher layout for GTA: Vice City Stories (VCS.rec).
-// Features the Vice City Stories .REC logo over the background art, the animated PLAY GAME / JOGAR button, the 4
-// localized Rockstar glass action buttons on the right, the Build Confirmation bar, and the Vice City Commodore 64
-// live CMD terminal (Terminal.png style) in the bottom area.
+// Home ("JOGO" / "GAME" tab), laid out as the Vice City Stories launcher's: Liberty City at dusk behind everything
+// (backdrop.cpp), the Liberty City Stories logo over JOGAR on the left, Toni standing mid-screen, the action stack on
+// the right as the game's pause hub, and at the bottom the build folder's confirmation, the build's log or the status
+// line. The logo and Toni come from the player's own copy (render/draw.cpp's candidates); before setup, a wordmark.
 #include "shell.h"
 
 #include "model/os.h"
@@ -30,27 +30,46 @@ namespace screens
                                (app.task && (app.task->kind == "build" || app.task->kind == "auto_update" ||
                                              app.task->kind == "shader_cache"));
 
-        // 1. Left-center: Grand Theft Auto: Vice City Stories (.REC) Logo + PLAY GAME / JOGAR Button
-        const float leftX = r.x + std::max(px(64), r.w * 0.082f);
-        const float logoW = px(252);
-        const float logoH = px(246);
-        const float logoY = r.y + (c64Active ? px(6) : std::max(px(12), r.h * 0.025f));
-        const Rect logoRect{leftX, logoY, logoW, logoH};
+        // 0. Toni, standing mid-screen behind everything else, from the player's copy
+        if (const ImageEntry &toni = imageInfo(ImageId::Character); toni.valid)
+        {
+            pushReveal(since, 0);
+            const float h = std::min(r.h * 0.97f, px(820));
+            const float w = h * toni.aspect;
+            const float cx = r.x + r.w * (c64Active ? 0.50f : 0.55f);
+            image({std::round(cx - w * 0.5f), r.bottom() - h, w, h}, ImageId::Character, {},
+                  core::withAlpha(rgb(0xFFFFFF), c64Active ? 0.35f : 1.0f));
+            // the bottom of the figure into the status line's shade
+            gradient({r.x, r.bottom() - px(120), r.w, px(120)}, withAlpha(theme::kNight, 0), withAlpha(theme::kNight, 0.75f));
+            popReveal();
+        }
+
+        // 1. Left: the Liberty City Stories logo over JOGAR
+        const float leftX = r.x + std::max(px(56), r.w * 0.075f);
+        const float logoY = r.y + (c64Active ? px(6) : std::max(px(18), r.h * 0.04f));
+        Rect logoRect{leftX, logoY, px(280), px(200)};
 
         pushReveal(since, 0);
-        if (imageInfo(ImageId::GameLogo).valid)
+        if (const ImageEntry &logo = imageInfo(ImageId::GameLogo); logo.valid)
         {
+            // the logo's own proportions inside its box, top left
+            const float w = std::min(logoRect.w, logoRect.h * logo.aspect);
+            logoRect = {leftX, logoY, w, w / logo.aspect};
             image(logoRect, ImageId::GameLogo);
         }
         else
         {
-            const float size = fontFound(kFontBrand) ? px(56) : px(48);
-            drawText(kFontBrand, size, leftX, logoY + px(120), theme::kText, "Liberty City Stories");
+            // before setup: the title set in the game menus' Oswald (no Rockstar mark: that comes from the player's copy)
+            const float big = px(58);
+            ui::label(kFontDisplay, px(17), {leftX + px(3), logoY + px(10), logoRect.w, px(22)}, theme::kDim, "GRAND THEFT AUTO");
+            drawText(kFontDisplay, big, leftX, logoY + px(36) + metrics(kFontDisplay, big).ascent, theme::kText, "LIBERTY CITY");
+            drawText(kFontDisplay, big, leftX, logoY + px(36) + big * 1.02f + metrics(kFontDisplay, big).ascent, theme::kPink, "STORIES");
+            logoRect.h = px(36) + big * 2.1f;
         }
         popReveal();
 
         // Primary CTA: JOGAR / PLAY GAME
-        const Rect playRect{leftX + px(6), logoRect.bottom() + px(14), px(240), px(54)};
+        const Rect playRect{leftX + px(2), logoRect.bottom() + px(18), px(248), px(58)};
         pushReveal(since, 1);
         if (app.gameRunning)
         {
@@ -96,10 +115,10 @@ namespace screens
         }
         popReveal();
 
-        // 2. Right-Side Vertical Stack of 6 LCS Noir Action Buttons (Localized PT-BR / EN):
-        const float btnW = px(218);
-        const float btnH = c64Active ? px(48) : px(52);
-        const float btnGap = c64Active ? px(7) : px(9);
+        // 2. Right: the action stack, six rows as the game's pause hub (PT-BR / EN)
+        const float btnW = px(236);
+        const float btnH = c64Active ? px(44) : px(50);
+        const float btnGap = c64Active ? px(4) : px(6);
         const float btnX = r.right() - btnW - px(24);
         const float stackH = btnH * 6 + btnGap * 5;
         const float btnY0 = c64Active ? (r.y + px(12)) : std::max(r.y + px(22), r.y + (r.h - stackH) * 0.34f);
@@ -177,8 +196,8 @@ namespace screens
                 app.startShaderCacheBuild();
             }
             ui::tooltip(ui::id("#rockstar-shader-cache"), b4,
-                        tr("Pré-compilar os shaders GLSL do iPad (WorldVs/Ps, ModelXYZ, Sprite2D) para D3D12/Vulkan",
-                           "Pre-compile iPad GLSL shaders (WorldVs/Ps, ModelXYZ, Sprite2D) for D3D12/Vulkan"));
+                        tr("Pré-compilar os shaders GLSL do iPad (WorldVs/Ps, ModelXYZ, Sprite2D) para D3D12",
+                           "Pre-compile iPad GLSL shaders (WorldVs/Ps, ModelXYZ, Sprite2D) for D3D12"));
         }
         popReveal();
 
@@ -258,15 +277,15 @@ namespace screens
         {
             const float barH = px(74);
             const Rect barR{r.x + px(24), r.bottom() - barH - px(16), r.w - px(48), barH};
-            shadow(barR.offset(0, px(5)), rgb(0x000000, 195), px(16), px(2));
-            rectEx(barR, rgb(0x141418, 248), rgb(0x0D0D10, 248), px(3), rgb(0xD91E18, 210), px(1.5f));
-            rect({barR.x, barR.y, px(6), barR.h}, rgb(0xD91E18));
+            shadow(barR.offset(0, px(5)), theme::shade(0.75f), px(16), px(3));
+            rectEx(barR, withAlpha(theme::kBase, 0.97f), withAlpha(theme::kBase, 0.97f), px(3), theme::ink(0.12f), ui::hairline());
+            rect({barR.x, barR.y, barR.w, px(2)}, theme::kPink);
 
             const fs::path targetDir = shell.stagedBuildDir.empty() ? app.build : shell.stagedBuildDir;
-            ui::label(kFontSemibold, px(11.5f), {barR.x + px(20), barR.y + px(12), barR.w * 0.55f, px(18)},
-                      rgb(0xFF3B30), tr("PASTA DE INSTALAÇÃO FINAL DO JOGO", "FINAL GAME INSTALLATION FOLDER"));
-            ui::label(kFontMono, px(12.5f), {barR.x + px(20), barR.y + px(34), barR.w * 0.54f, px(24)},
-                      rgb(0xFFFFFF), launcher::pathText(targetDir));
+            ui::label(kFontDisplay, px(15.0f), {barR.x + px(20), barR.y + px(10), barR.w * 0.55f, px(22)},
+                      theme::kText, tr("PASTA DE INSTALAÇÃO DO JOGO", "GAME INSTALL FOLDER"));
+            ui::label(kFontMono, px(12.5f), {barR.x + px(20), barR.y + px(36), barR.w * 0.54f, px(24)},
+                      theme::kDim, launcher::pathText(targetDir));
 
             const float cancelW = px(96);
             const float confirmW = px(176);
@@ -302,20 +321,19 @@ namespace screens
             const Rect infoHit{r.x + px(22), infoY, px(420), px(40)};
             const ui::Interaction infoIn = ui::interact(ui::id("#home-info-footer"), infoHit, false);
 
-            drawIcon(kFontIcons, px(20), iconCx, iconCy, mix(rgb(0xFFFFFF), theme::kPinkHi, infoIn.w->hover),
-                     theme::icon::kInfo);
+            ui::icon(theme::icon::kInfo, px(20), iconCx, iconCy, mix(theme::kText, theme::kPinkHi, infoIn.w->hover));
 
             const float textX = r.x + px(54);
-            ui::label(kFontSemibold, px(13.5f), {textX, infoY + px(2), px(460), px(20)}, rgb(0xFFFFFF),
+            ui::label(kFontSemibold, px(13.5f), {textX, infoY + px(2), px(460), px(20)}, theme::kText,
                       "Grand Theft Auto: Liberty City Stories (PC)");
 
-            std::string subLine = tr("Port Nativo PC (Android ARM64 + iPad HD)  •  Build 1.0.0",
-                                     "Native PC Port (Android ARM64 + iPad HD)  •  Build 1.0.0");
+            const std::string version = app.sourceVersion.empty() ? std::string("?") : app.sourceVersion;
+            std::string subLine = std::string(tr("Port nativo para PC  •  Versão ", "Native PC port  •  Version ")) + version;
             if (app.gameFilesReady())
                 subLine += tr("  •  Android + iPad prontos", "  •  Android + iPad ready");
             else
                 subLine += tr("  •  Arquivos pendentes", "  •  Files pending");
-            ui::label(kFontBody, px(12.0f), {textX, infoY + px(21), px(540), px(18)}, rgb(0xB5B5BC), subLine);
+            ui::label(kFontBody, px(12.0f), {textX, infoY + px(21), std::min(px(640), r.right() - textX - px(16)), px(18)}, theme::kFaint, subLine);
 
             if (infoIn.clicked)
             {

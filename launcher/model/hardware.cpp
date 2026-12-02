@@ -117,7 +117,7 @@ namespace launcher
         why += ", " + std::to_string(hw.threads) + " threads" + (hw.avx2 ? " (AVX2)" : "") + ", " +
                std::to_string((hw.ramMb + 512) >> 10) + " GB RAM";
 
-        static constexpr GraphicsPreset kTiers[] = {GraphicsPreset::OriginalPS2, GraphicsPreset::Low,
+        static constexpr GraphicsPreset kTiers[] = {GraphicsPreset::Original, GraphicsPreset::Low,
                                                     GraphicsPreset::Medium, GraphicsPreset::High};
         return kTiers[tier];
     }

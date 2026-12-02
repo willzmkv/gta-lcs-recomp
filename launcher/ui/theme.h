@@ -1,6 +1,8 @@
-// The look: hot pink for the thing to do, on a deep black (dark) or on white and blush (light); teal for done, amber
-// and red for attention, and nothing else. Which of the two follows Windows' app mode unless the player picks one
-// (Settings). Every colour the UI draws comes from here; sizes are logical units.
+// The look: the game's own menus (src/ui/ui_theme.h) - Liberty City Stories' crimson at dusk: deep wine grounds, the
+// city's skyline in near-black, crimson for the thing to do and the selection, white selection fills; green for done,
+// amber and red for attention, and nothing else. The light palette is the same family by day (blush and white). Which
+// of the two follows Windows' app mode unless the player picks one (Settings). Every colour the UI draws comes from
+// here; sizes are logical units. ("pink" is the historical name of the primary: it is crimson.)
 #pragma once
 
 #include "core/math.h"
@@ -41,76 +43,76 @@ namespace theme
     };
 
 inline constexpr Palette kDarkPalette{
-    .night = rgb(0x070708),
-    .base = rgb(0x0D0D10),
-    .surface = rgb(0x141418),
-    .surfaceHi = rgb(0x1E1E24),
-    .surfaceTop = rgb(0x282830),
+    .night = rgb(0x0F0609),
+    .base = rgb(0x150B10),
+    .surface = rgb(0x1E0E15),
+    .surfaceHi = rgb(0x2B131C),
+    .surfaceTop = rgb(0x3C1520),
     .text = rgb(0xFFFFFF),
-    .dim = rgb(0xB5B5BC),
-    .faint = rgb(0x6E6E77),
-    .pink = rgb(0xD91E18),
-    .pinkHi = rgb(0xFF2E24),
+    .dim = rgb(0xEDDADD),
+    .faint = rgb(0xBE9CA3),
+    .pink = rgb(0xE5251E),
+    .pinkHi = rgb(0xFF4B3E),
     .onPink = rgb(0xFFFFFF),
-    .teal = rgb(0x2ECC71),
-    .amber = rgb(0xF39C12),
-    .red = rgb(0xE74C3C),
+    .teal = rgb(0x3DD68C),
+    .amber = rgb(0xF5A623),
+    .red = rgb(0xFF5A4E),
     .ink = rgb(0xFFFFFF),
-    .shadow = rgb(0x000000),
-    .scrim = rgb(0x070708, 180),
-    .errorFill = rgb(0x2A0F0F),
-    .doneFill = rgb(0x0F2118),
-    .dangerFill = rgb(0x3A1212),
-    .dangerFillHi = rgb(0x4A1717),
-    .dangerText = rgb(0xFFC9C9),
-    .logFill = rgb(0x0A0A0C),
-    .well = rgb(0x131316),
-    .wellBottom = rgb(0x0E0E11),
-    .wellGlow = rgb(0x2B0B0B),
-    .wellGlowBottom = rgb(0x1F0808),
-    .sky = rgb(0x0B0B0D),
-    .sea = rgb(0x08080A),
-    .horizon = rgb(0x3A0A0A),
-    .skyline = rgb(0x060607),
-    .cloud = rgb(0x141418),
-    .lights = rgb(0xFFB8B0),
-    .contrail = rgb(0xFFC9C2),
+    .shadow = rgb(0x050203),
+    .scrim = rgb(0x0F0609, 190),
+    .errorFill = rgb(0x2E0F12),
+    .doneFill = rgb(0x10241A),
+    .dangerFill = rgb(0x3E1216),
+    .dangerFillHi = rgb(0x52161B),
+    .dangerText = rgb(0xFFCDC9),
+    .logFill = rgb(0x0B0507),
+    .well = rgb(0x1A0C12),
+    .wellBottom = rgb(0x13080D),
+    .wellGlow = rgb(0x3C1218),
+    .wellGlowBottom = rgb(0x2A0C11),
+    .sky = rgb(0x1B0B10),
+    .sea = rgb(0x12070B),
+    .horizon = rgb(0x7E2A34),
+    .skyline = rgb(0x13070A),
+    .cloud = rgb(0x3A1820),
+    .lights = rgb(0xFFC48A),
+    .contrail = rgb(0xFFD2C4),
 };
 
     inline constexpr Palette kLightPalette{
-        .night = rgb(0xFFF5F4),
+        .night = rgb(0xFBEFEF),
         .base = rgb(0xFFFFFF),
         .surface = rgb(0xFFFFFF),
-        .surfaceHi = rgb(0xFFF4F3),
-        .surfaceTop = rgb(0xFFE9E6),
-        .text = rgb(0x1A1A1E),
-        .dim = rgb(0x5E5E66),
-        .faint = rgb(0x94949C),
-        .pink = rgb(0xC41914),
+        .surfaceHi = rgb(0xFCEDEC),
+        .surfaceTop = rgb(0xF7DEDD),
+        .text = rgb(0x1A0C11),
+        .dim = rgb(0x5A3A42),
+        .faint = rgb(0x8C6A72),
+        .pink = rgb(0xC41C16),
         .pinkHi = rgb(0xE5251E),
         .onPink = rgb(0xFFFFFF),
         .teal = rgb(0x1E9E55),
-        .amber = rgb(0xB36E00),
-        .red = rgb(0xC92020),
-        .ink = rgb(0x240B0B, 200),
-        .shadow = rgb(0x7A1512, 85),
-        .scrim = rgb(0xFFF6F5, 160), // light: the content behind washes out
-        .errorFill = rgb(0xFFF0F0),
+        .amber = rgb(0xA86400),
+        .red = rgb(0xC0201A),
+        .ink = rgb(0x2A0E14, 200),
+        .shadow = rgb(0x5A1218, 80),
+        .scrim = rgb(0xFBEFEF, 170),
+        .errorFill = rgb(0xFFF0EF),
         .doneFill = rgb(0xEDF8F0),
-        .dangerFill = rgb(0xFFE4E2),
-        .dangerFillHi = rgb(0xFFD3D0),
-        .dangerText = rgb(0xB02018),
-        .logFill = rgb(0xFFFAF9),
+        .dangerFill = rgb(0xFFE3E0),
+        .dangerFillHi = rgb(0xFFD2CE),
+        .dangerText = rgb(0xA81C16),
+        .logFill = rgb(0xFFF9F8),
         .well = rgb(0xFFFFFF),
-        .wellBottom = rgb(0xFFF8F7),
-        .wellGlow = rgb(0xFFE8E4),
-        .wellGlowBottom = rgb(0xFFDAD5),
-        .sky = rgb(0xFFE2DE),
-        .sea = rgb(0xFFEEEC),
-        .horizon = rgb(0xFFC9C4),
-        .skyline = rgb(0xC9554E),
-        .cloud = rgb(0xFFFAF9),
-        .lights = rgb(0xFFF1EF),
+        .wellBottom = rgb(0xFFF6F5),
+        .wellGlow = rgb(0xFFE6E2),
+        .wellGlowBottom = rgb(0xFFD8D3),
+        .sky = rgb(0xF6D6D6),
+        .sea = rgb(0xEFD2D4),
+        .horizon = rgb(0xF2A59A),
+        .skyline = rgb(0x8E3A44),
+        .cloud = rgb(0xFFF5F3),
+        .lights = rgb(0xFFF1E6),
         .contrail = rgb(0xFFFFFF),
     };
 
@@ -170,6 +172,9 @@ inline constexpr Palette kDarkPalette{
     // a shadow's colour at strength a (light mode's are softer and pinker)
     inline Color shade(float a) { return core::withAlpha(current.shadow, a * core::alphaOf(current.shadow)); }
 
+    // the game menus' selection: a white fill fading to translucent, dark text on it
+    inline Color selectionText() { return core::mix(rgb(0x1A0C11), rgb(0xFFFFFF), 1.0f - darkness); }
+
     // type sizes
     constexpr float kWordmark = 46;
     constexpr float kTitle = 30;
@@ -179,8 +184,8 @@ inline constexpr Palette kDarkPalette{
     constexpr float kEyebrow = 11.5f;
 
     // shape
-    constexpr float kRadius = 12;      // cards
-    constexpr float kRadiusSmall = 8;  // buttons, controls
+    constexpr float kRadius = 4;       // cards (the game's menus are square-cut)
+    constexpr float kRadiusSmall = 3;  // buttons, controls
     constexpr float kTitleBar = 44;
 
     // the icons render/icons.cpp draws (their Segoe Fluent Icons code points, kept as identifiers)

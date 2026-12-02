@@ -1,15 +1,17 @@
-// Behind everything: the sky and its glows, and on Home Vice City at dusk - a striped sun going down behind the towers
-// of the beach, over a sea that moves (the app icon's motif, launcher/make_icon.py), all drawn with the renderer's own
-// primitives. Alive while Home shows and the game isn't running: the sun's stripes slide toward the horizon, clouds
-// come, drift and go, far-off jets draw trails that spread and fade, windows go on and off, the sea's lines roll in
-// and the sun's reflection shimmers - at 30 frames a second (15 when the window isn't focused), slow enough to cost
-// almost nothing; standing still with reduce motion on. Every other screen draws once and sleeps. (A later option: art
-// from the player's own disc in this slot - docs/LAUNCHER.md.)
+// Behind everything: the sky and its glows, and on Home Liberty City at dusk - Staunton Island's towers against a low
+// crimson sun, the Callahan Bridge to the left, the harbour below them mirroring it all - drawn with the renderer's own
+// primitives, so the launcher looks like Liberty City Stories before the player's copy is set up. Alive while Home
+// shows and the game isn't running: clouds come, drift and go, far-off jets draw trails that spread and fade, windows
+// go on and off, the bridge's lights blink, the water's lines roll in and the sun's reflection shimmers - at 30 frames
+// a second (15 when the window isn't focused), slow enough to cost almost nothing; standing still with reduce motion
+// on. Every other screen draws once and sleeps.
 #include "shell.h"
 
 #include "platform/platform.h"
 
 #include <cmath>
+#include <cstdlib>
+#include <string_view>
 #include <cstdint>
 
 namespace screens
@@ -57,43 +59,53 @@ namespace screens
             rect(r, c, radius);
         }
 
-        // the towers of the beach: art deco - setbacks, parapets, a spire
+        // Staunton Island's towers: tall slabs, setbacks, crowns and masts, packed tight
         struct Tower
         {
             float x;      // left edge, a fraction of the width
             float width;  // fractions of the scene's size
             float height;
-            int style;    // 0 flat, 1 stepped, 2 a parapet, 3 spire
+            int style;    // 0 flat, 1 stepped, 2 a crown and slab, 3 a spire, 4 a mast, 5 a stepped pyramid top
         };
         constexpr Tower kTowers[] = {
-            {0.425f, 0.050f, 0.095f, 1}, {0.468f, 0.036f, 0.158f, 3}, {0.500f, 0.058f, 0.118f, 2},
-            {0.551f, 0.040f, 0.072f, 0}, {0.583f, 0.048f, 0.092f, 1}, {0.900f, 0.046f, 0.084f, 2},
-            {0.938f, 0.052f, 0.128f, 1}, {0.982f, 0.044f, 0.070f, 0},
+            {0.380f, 0.040f, 0.150f, 1}, {0.414f, 0.034f, 0.215f, 4}, {0.445f, 0.050f, 0.175f, 0},
+            {0.490f, 0.038f, 0.290f, 3}, {0.524f, 0.046f, 0.205f, 2}, {0.566f, 0.032f, 0.250f, 5},
+            {0.594f, 0.052f, 0.165f, 1}, {0.642f, 0.036f, 0.330f, 4}, {0.674f, 0.048f, 0.230f, 2},
+            {0.718f, 0.040f, 0.185f, 0}, {0.754f, 0.034f, 0.270f, 5}, {0.785f, 0.050f, 0.200f, 1},
+            {0.830f, 0.042f, 0.305f, 3}, {0.868f, 0.046f, 0.175f, 0}, {0.910f, 0.038f, 0.240f, 2},
+            {0.944f, 0.050f, 0.155f, 1}, {0.990f, 0.040f, 0.210f, 4},
         };
 
         void tower(const Scene &S, const Tower &T, Color c, Rect &body)
         {
             const float bw = T.width * S.s, bh = T.height * S.s;
             body = {T.x * S.w, S.horizon - bh, bw, bh + px(1)};
+            block(S, body, c);
             switch (T.style)
             {
             case 1: // two setbacks
-                block(S, body, c);
-                block(S, {body.x + bw * 0.14f, body.y - bh * 0.08f, bw * 0.72f, bh * 0.08f + px(1)}, c);
-                block(S, {body.x + bw * 0.30f, body.y - bh * 0.15f, bw * 0.40f, bh * 0.07f + px(1)}, c);
+                block(S, {body.x + bw * 0.12f, body.y - bh * 0.06f, bw * 0.76f, bh * 0.06f + px(1)}, c);
+                block(S, {body.x + bw * 0.28f, body.y - bh * 0.11f, bw * 0.44f, bh * 0.05f + px(1)}, c);
                 break;
-            case 2: // a parapet, narrower, and a slab on it
-                block(S, body, c);
-                block(S, {body.x + bw * 0.08f, body.y - bh * 0.035f, bw * 0.84f, bh * 0.035f + px(1)}, c);
-                block(S, {body.x + bw * 0.38f, body.y - bh * 0.09f, bw * 0.24f, bh * 0.055f + px(1)}, c);
+            case 2: // a crown, narrower, and a slab on it
+                block(S, {body.x + bw * 0.08f, body.y - bh * 0.03f, bw * 0.84f, bh * 0.03f + px(1)}, c);
+                block(S, {body.x + bw * 0.34f, body.y - bh * 0.07f, bw * 0.32f, bh * 0.04f + px(1)}, c);
                 break;
-            case 3: // a crown and a spire
-                block(S, body, c);
-                block(S, {body.x + bw * 0.2f, body.y - bh * 0.06f, bw * 0.6f, bh * 0.06f + px(1)}, c);
-                block(S, {body.x + bw * 0.5f - px(1), body.y - bh * 0.30f, px(2), bh * 0.25f}, c);
+            case 3: // stepped crown and a spire
+                block(S, {body.x + bw * 0.15f, body.y - bh * 0.05f, bw * 0.70f, bh * 0.05f + px(1)}, c);
+                block(S, {body.x + bw * 0.30f, body.y - bh * 0.09f, bw * 0.40f, bh * 0.04f + px(1)}, c);
+                block(S, {body.x + bw * 0.5f - px(1), body.y - bh * 0.24f, px(2), bh * 0.15f}, c);
+                break;
+            case 4: // a mast
+                block(S, {body.x + bw * 0.5f - px(1), body.y - bh * 0.16f, px(2), bh * 0.16f}, c);
+                break;
+            case 5: // a stepped pyramid top
+                for (int k = 1; k <= 4; ++k)
+                    block(S, {body.x + bw * 0.1f * float(k), body.y - bh * 0.025f * float(k), bw * (1.0f - 0.2f * float(k)),
+                              bh * 0.025f + px(1)}, c);
                 break;
             default:
-                block(S, body, c);
+                break;
             }
         }
 
@@ -219,34 +231,19 @@ namespace screens
             }
         }
 
+        // the sun going down behind the towers: a soft disc in the haze, warm at its top, crimson at the horizon
         void sun(const Scene &S, float cx, float cy, float radius)
         {
-            // its glow over the horizon, two layers
-            shadow({cx - radius * 1.3f, cy - radius * 1.2f, radius * 2.6f, radius * 2.4f}, withAlpha(theme::kPinkHi, 0.16f), radius * 0.6f, radius);
-            shadow({cx - radius * 1.05f, cy - radius * 1.05f, radius * 2.1f, radius * 2.1f}, withAlpha(theme::kPink, 0.22f), radius * 0.18f, radius);
-
-            // the disc, solid above its middle, then in slices sliding down into the horizon; the slices thin and the
-            // gaps between them widen toward it
+            shadow({cx - radius * 1.6f, cy - radius * 1.3f, radius * 3.2f, radius * 2.6f}, withAlpha(theme::kPinkHi, 0.12f), radius * 0.8f, radius);
+            shadow({cx - radius * 1.1f, cy - radius * 1.1f, radius * 2.2f, radius * 2.2f}, withAlpha(theme::kPink, 0.20f), radius * 0.25f, radius);
             const Rect disc{cx - radius, cy - radius, radius * 2, radius * 2};
-            const Color top = mix(theme::kPinkHi, theme::kOnPink, 0.22f), bottom = theme::kPink;
-            const float from = std::round(cy - radius * 0.05f), span = S.horizon - from;
             pushClip({0, 0, S.w, S.horizon});
-            pushClip({0, disc.y, S.w, from - disc.y});
-            gradient(disc, top, bottom, radius);
-            popClip();
-            constexpr int kBands = 6;
-            const float slide = S.t * 0.10f - std::floor(S.t * 0.10f);
-            auto yAt = [&](float u) { return from + span * u * (1.35f - 0.35f * u); };
-            for (int k = -1; k < kBands; ++k)
+            gradient(disc, mix(theme::kPinkHi, theme::kLights, 0.45f), theme::kPink, radius);
+            // haze bands across its lower half, as a dusk sky's layers (still, not the Vice City stripes)
+            for (int k = 0; k < 3; ++k)
             {
-                const float u0 = (float(k) + slide) / kBands, u1 = (float(k) + 1 + slide) / kBands;
-                const float gap = 0.10f + 0.55f * core::clamp01((u0 + u1) * 0.5f);
-                const float y0 = yAt(std::max(u0, 0.0f)), y1 = yAt(std::min(u0 + (u1 - u0) * (1 - gap), 1.0f));
-                if (y1 <= y0)
-                    continue;
-                pushClip({0, y0, S.w, y1 - y0});
-                gradient(disc, top, bottom, radius);
-                popClip();
+                const float y = cy + radius * (0.18f + 0.24f * float(k));
+                rect({disc.x, y, disc.w, radius * (0.035f + 0.02f * float(k))}, withAlpha(theme::kHorizon, 0.45f));
             }
             popClip();
         }
@@ -310,18 +307,102 @@ namespace screens
                 }
         }
 
+        // the Callahan Bridge: two pylons, the deck, the main cables sagging between them and the hangers; its lights
+        // along the deck blink in turn
+        void bridge(const Scene &S, Color c, bool lights)
+        {
+            const float deckY = S.horizon - S.s * 0.045f;
+            const float x0 = -S.w * 0.02f, x1 = S.w * 0.37f;
+            const float p0 = S.w * 0.075f, p1 = S.w * 0.295f; // the pylons
+            const float pylonH = S.s * 0.19f, pylonW = std::max(px(4), S.s * 0.008f);
+            block(S, {x0, deckY, x1 - x0, std::max(px(3), S.s * 0.006f)}, c);       // the deck
+            for (float px0 : {p0, p1})
+            {
+                block(S, {px0 - pylonW, deckY - pylonH, pylonW * 0.8f, pylonH + S.s * 0.045f}, c);
+                block(S, {px0 + pylonW * 0.2f, deckY - pylonH, pylonW * 0.8f, pylonH + S.s * 0.045f}, c);
+                block(S, {px0 - pylonW, deckY - pylonH * 0.72f, pylonW * 2.0f, pylonW * 0.6f}, c); // the cross-beams
+                block(S, {px0 - pylonW, deckY - pylonH * 0.36f, pylonW * 2.0f, pylonW * 0.6f}, c);
+            }
+            // the main cable: a catenary between the pylons, and down to the deck at either end
+            auto cable = [&](float xa, float ya, float xb, float yb, float sag) {
+                constexpr int kSeg = 18;
+                float lx = xa, ly = ya;
+                for (int i = 1; i <= kSeg; ++i)
+                {
+                    const float u = float(i) / kSeg;
+                    const float x = xa + (xb - xa) * u;
+                    const float y = ya + (yb - ya) * u + sag * 4.0f * u * (1.0f - u);
+                    line(lx, S.y(ly), x, S.y(y), std::max(1.0f, px(1.2f)), c);
+                    if (i % 2 == 0 && i < kSeg)
+                        line(x, S.y(y), x, S.y(deckY), std::max(1.0f, px(0.8f)), withAlpha(c, 0.8f)); // a hanger
+                    lx = x;
+                    ly = y;
+                }
+            };
+            cable(p0, deckY - pylonH, p1, deckY - pylonH, pylonH * 0.82f);
+            cable(x0, deckY - S.s * 0.01f, p0, deckY - pylonH, -pylonH * 0.12f);
+            cable(p1, deckY - pylonH, x1, deckY - S.s * 0.01f, -pylonH * 0.12f);
+            if (!lights)
+                return;
+            // the deck's lights, one after another, and the pylons' warning lights
+            for (int i = 0; i < 24; ++i)
+            {
+                const float x = x0 + (x1 - x0) * (float(i) + 0.5f) / 24.0f;
+                const float on = 0.55f + 0.45f * std::sin(S.t * 1.4f - float(i) * 0.5f);
+                circle(x, deckY - px(1), px(1.1f), withAlpha(theme::kLights, 0.55f * on));
+            }
+            if (std::fmod(S.t, 1.8f) < 0.2f)
+                for (float px0 : {p0, p1})
+                {
+                    shadow({px0 - px(4), deckY - pylonH - px(5), px(8), px(8)}, withAlpha(theme::kPinkHi, 0.6f), px(2.5f), px(4));
+                    circle(px0, deckY - pylonH - px(1), px(1.4f), theme::kPinkHi);
+                }
+        }
+
         // the towers; once on the sky, once mirrored in the sea (lights off, sunk toward the sea's colour by `faded`:
         // opaque, so where pieces overlap nothing shows darker)
+        // the real skyline's highest point (its antenna), for the blinking light
+        bool realSkylinePeak(Rect img, float &px0, float &py0)
+        {
+            static float peakU = -1, peakV = 1;
+            if (peakU < 0)
+            {
+                for (int i = 0; i < 512; ++i)
+                {
+                    const float u = (float(i) + 0.5f) / 512.0f;
+                    for (int j = 0; j < 256; ++j)
+                    {
+                        const float v = (float(j) + 0.5f) / 256.0f;
+                        if (imageAlphaAt(ImageId::Skyline, u, v) > 0.5f)
+                        {
+                            if (v < peakV)
+                            {
+                                peakV = v;
+                                peakU = u;
+                            }
+                            break;
+                        }
+                    }
+                }
+                if (peakU < 0)
+                    return false;
+            }
+            px0 = img.x + peakU * img.w;
+            py0 = img.y + peakV * img.h;
+            return true;
+        }
+
         void skyline(const Scene &S, bool lights, float faded = 0)
         {
             const Color near = mix(theme::kSkyline, theme::kSea, faded);
             // far towers, lower and paler in the haze, their windows smaller and dimmer
             const Color far = mix(mix(theme::kSkyline, theme::kHorizon, 0.55f), theme::kSea, faded);
-            float x = S.w * 0.30f;
+            bridge(S, near, lights);
+            float x = S.w * 0.36f;
             for (uint32_t i = 0; x < S.w; ++i)
             {
                 const float bw = S.s * (0.022f + 0.03f * hash(i * 13 + 1));
-                const float bh = S.s * (0.016f + 0.045f * hash(i * 13 + 2));
+                const float bh = S.s * (0.04f + 0.09f * hash(i * 13 + 2));
                 const Rect body{x, S.horizon - bh, bw + px(1), bh + px(1)};
                 block(S, body, far);
                 if (lights)
@@ -410,13 +491,89 @@ namespace screens
         // the ambient clock: real time (a still frame with reduce motion on)
         S.t = ui::state.motion > 0 ? float(std::fmod(ui::state.wall + shell.options.clock, 3600.0)) : 20.0f;
 
+        // the scene is laid out from its own top left corner (right of the library rail on Home)
+        pushClip(r);
+        pushOffset(r.x, r.y);
+        if (imageInfo(ImageId::Skyline).valid && !imageInfo(ImageId::HomeArt).valid)
+        {
+            // Liberty City itself: the iPad menu's skyline (the picture the game's menu stands on), large, wider than
+            // the area, its towers up to the top third and its ground down to the bottom; the dusk brightest just
+            // behind it so the city reads against it, the sun rising behind the towers, the stars, jets and clouds
+            // over the sky. Its windows are its own, open onto the sky.
+            const float imgW = S.w * 1.22f, imgH = imgW * 0.25f;
+            const float base = std::round(S.h * 0.66f);
+            S.horizon = base;
+            sky(S, hero);
+            const float e = core::easeOutCubic(hero);
+            const float radius = S.s * 0.16f;
+            const float cx = S.w * 0.60f;
+            const float cy = base - imgH * 0.52f - radius * 0.35f * e;
+            if (hero > 0.01f)
+            {
+                pushOpacity(hero);
+                stars(S);
+                sun(S, cx, cy, radius);
+                jets(S);
+                clouds(S, cx, radius);
+                popOpacity();
+            }
+            // a glow along the city's top: the sky's brightest band, behind the buildings
+            shadow({-S.w * 0.1f, base - imgH * 0.85f, S.w * 1.2f, imgH * 0.6f}, withAlpha(theme::kPink, 0.16f + 0.10f * hero),
+                   S.s * 0.12f, S.s * 0.1f);
+            const Rect img{std::round((S.w - imgW) * 0.5f), base - imgH, imgW, imgH};
+            image(img, ImageId::Skyline, {}, theme::kSkyline);
+            rect({0, base - px(1), S.w, S.h - base + px(1)}, theme::kSkyline);
+            // the city's foot in the dusk haze, the ground darkening toward the bottom
+            gradient({0, base - imgH * 0.30f, S.w, imgH * 0.30f + S.h * 0.12f}, withAlpha(theme::kHorizon, 0),
+                     withAlpha(theme::kHorizon, 0.16f));
+            gradient({0, base + S.h * 0.12f, S.w, S.h - base - S.h * 0.12f}, withAlpha(theme::kHorizon, 0.16f),
+                     withAlpha(theme::kNight, 0.9f));
+            // the tallest tower's light, blinking
+            float bx = 0, by = 0;
+            if (hero > 0.01f && std::fmod(S.t, 1.6f) < 0.18f && realSkylinePeak(img, bx, by))
+            {
+                shadow({bx - px(4), by - px(5), px(8), px(8)}, withAlpha(theme::kPinkHi, 0.6f * hero), px(2.5f), px(4));
+                circle(bx, by - px(1), px(1.5f), withAlpha(theme::kPinkHi, hero));
+            }
+            popOffset();
+            popClip();
+            if (alive && ui::state.motion > 0 && hero > 0.01f)
+                ui::wakeAt(ui::state.wall + (platform::window.focused ? 1.0 / 30.0 : 1.0 / 15.0));
+            return;
+        }
+        if (imageInfo(ImageId::HomeArt).valid)
+        {
+            // a picture: it fills the area, a dusk wash keeps the words readable, and the sky's motion goes over it
+            const float e = core::easeOutCubic(hero);
+            imageCover({0, 0, S.w, S.h}, ImageId::HomeArt);
+            gradient({0, 0, S.w, S.h}, withAlpha(theme::kNight, 0.55f - 0.25f * e), withAlpha(theme::kNight, 0.80f - 0.20f * e));
+            gradient({0, 0, S.w * 0.55f, S.h}, withAlpha(theme::kNight, 0.55f * e), withAlpha(theme::kNight, 0), {},
+                     Gradient::Horizontal);
+            if (hero > 0.01f)
+            {
+                pushOpacity(hero);
+                stars(S);
+                jets(S);
+                clouds(S, S.w * 0.58f, S.s * 0.17f);
+                popOpacity();
+            }
+            popOffset();
+            popClip();
+            if (alive && ui::state.motion > 0)
+                ui::wakeAt(ui::state.wall + (platform::window.focused ? 1.0 / 30.0 : 1.0 / 15.0));
+            return;
+        }
         sky(S, hero);
         if (hero <= 0.01f)
+        {
+            popOffset();
+            popClip();
             return;
+        }
         const float e = core::easeOutCubic(hero);
-        const float radius = S.s * 0.24f;
-        const float cx = S.w * 0.73f;
-        const float cy = S.horizon - radius * (0.15f + 0.45f * e); // it rises a little as Home appears
+        const float radius = S.s * 0.17f;
+        const float cx = S.w * 0.58f; // between JOGAR and the action stack
+        const float cy = S.horizon - radius * (0.35f + 0.35f * e); // it rises a little as Home appears
         pushOpacity(hero);
         stars(S);
         sun(S, cx, cy, radius);
@@ -425,6 +582,8 @@ namespace screens
         skyline(S, true);
         sea(S, cx, radius);
         popOpacity();
+        popOffset();
+        popClip();
 
         // the next frame of the scene; never while the game runs (it wants the GPU) or with reduce motion on
         if (alive && ui::state.motion > 0)

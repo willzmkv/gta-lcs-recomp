@@ -1,5 +1,7 @@
 #include "game_config.h"
 
+#include "settings/settings_io.h"
+
 #include "os.h"
 #include "system.h"
 
@@ -75,101 +77,123 @@ namespace launcher
         return out.empty() ? "mod" : out;
     }
 
+    namespace
+    {
+        // the game takes the window mode, V-Sync, the frame limit and the colour calibration from gtalcs/lcs.conf when
+        // it starts (main.cpp, after lcs.ini; its menu writes both): read from there, and written back there when
+        // they change. Only an existing lcs.conf, and only the lines that differ, are touched.
+        fs::path confPath(const fs::path &iniPath) { return iniPath.parent_path() / "gtalcs" / "lcs.conf"; }
+
+        std::vector<std::pair<std::string, std::string>> confValues(const lcs::settings::RuntimeSettings &s)
+        {
+            return {{"fullscreen", s.display_window == 0 ? "on" : "off"},
+                    {"vsync", s.display_vsync ? "on" : "off"},
+                    {"max_fps", std::to_string(s.display_fps)},
+                    {"brightness", std::to_string(s.brightness)},
+                    {"contrast", std::to_string(s.contrast)},
+                    {"saturation", std::to_string(s.saturation)}};
+        }
+
+        void readConf(const fs::path &path, lcs::settings::RuntimeSettings &s)
+        {
+            std::ifstream in(path);
+            for (std::string line; std::getline(in, line);)
+            {
+                if (const size_t hash = line.find('#'); hash != std::string::npos)
+                    line.resize(hash);
+                const size_t eq = line.find('=');
+                if (eq == std::string::npos)
+                    continue;
+                const std::string key = trim(line.substr(0, eq)), value = trim(line.substr(eq + 1));
+                const bool on = value == "on" || value == "1" || value == "true";
+                if (key == "fullscreen") s.display_window = on ? 0 : 1;
+                else if (key == "vsync") s.display_vsync = on ? 1 : 0;
+                else if (key == "max_fps") lcs::settings::set_key(s, "display.fps", value);
+                else if (key == "brightness") lcs::settings::set_key(s, "graphics.brightness", value);
+                else if (key == "contrast") lcs::settings::set_key(s, "graphics.contrast", value);
+                else if (key == "saturation") lcs::settings::set_key(s, "graphics.saturation", value);
+            }
+        }
+
+        bool syncConf(const fs::path &path, const lcs::settings::RuntimeSettings &s)
+        {
+            std::error_code ec;
+            if (!fs::is_regular_file(path, ec))
+                return true;
+            const auto want = confValues(s);
+            std::vector<std::string> lines;
+            std::set<std::string> seen;
+            bool changed = false;
+            {
+                std::ifstream in(path);
+                for (std::string raw; std::getline(in, raw);)
+                {
+                    if (!raw.empty() && raw.back() == '\r')
+                        raw.pop_back();
+                    std::string code = raw, comment;
+                    if (const size_t hash = raw.find('#'); hash != std::string::npos)
+                    {
+                        code = raw.substr(0, hash);
+                        comment = raw.substr(hash);
+                    }
+                    const size_t eq = code.find('=');
+                    if (eq != std::string::npos)
+                    {
+                        const std::string key = trim(code.substr(0, eq)), value = trim(code.substr(eq + 1));
+                        for (const auto &[k, v] : want)
+                            if (key == k)
+                            {
+                                seen.insert(k);
+                                if (value != v)
+                                {
+                                    raw = k + "=" + v + (comment.empty() ? "" : " " + comment);
+                                    changed = true;
+                                }
+                            }
+                    }
+                    lines.push_back(raw);
+                }
+            }
+            for (const auto &[k, v] : want)
+                if (!seen.count(k))
+                {
+                    lines.push_back(k + "=" + v);
+                    changed = true;
+                }
+            if (!changed)
+                return true;
+            std::ofstream out(path, std::ios::trunc | std::ios::binary);
+            if (!out)
+                return false;
+            for (const std::string &l : lines)
+                out << l << "\n";
+            return bool(out);
+        }
+    }
+
     bool GameConfig::loadIni(const fs::path &iniPath)
     {
-        graphicsConfigured = false;
-        bool promptsSeen = false; // enhance.prompts read: the old enhance.button_prompts no longer counts
-        std::ifstream in(iniPath);
-        if (!in)
+        int keysRead = 0;
+        if (!lcs::settings::read_ini(iniPath, s, &keysRead))
+        {
+            graphicsConfigured = false;
+            readConf(confPath(iniPath), s);
             return false;
+        }
+        graphicsConfigured = keysRead > 0;
+        readConf(confPath(iniPath), s);
+        // the mods' own switches (mods.<name>), beside the game's mods.enabled
+        std::ifstream in(iniPath);
         std::string line;
         while (std::getline(in, line))
         {
             line = trim(line);
-            if (line.empty() || line[0] == '#' || line[0] == ';')
-                continue;
             const size_t eq = line.find('=');
-            if (eq == std::string::npos)
+            if (line.empty() || line[0] == '#' || line[0] == ';' || eq == std::string::npos)
                 continue;
             const std::string key = trim(line.substr(0, eq));
-            const std::string val = trim(line.substr(eq + 1));
-            if (key == "display.scale" || key == "display.msaa" || key == "world.hd_radius" || key == "world.view_distance")
-                graphicsConfigured = true;
-
-            if (key == "display.window") displayWindow = std::clamp(parseInt(val, displayWindow), 0, 1);
-            else if (key == "display.aspect") displayAspect = parseInt(val, displayAspect);
-            else if (key == "display.hud") displayHud = std::clamp(parseInt(val, displayHud), 0, 2);
-            else if (key == "display.cutscene_bars") displayCutsceneBars = std::clamp(parseInt(val, displayCutsceneBars), 0, 1);
-            else if (key == "display.timing") displayTiming = std::clamp(parseInt(val, displayTiming), 0, 1);
-            else if (key == "display.fps") displayFps = parseInt(val, displayFps);
-            else if (key == "display.vsync") displayVsync = std::clamp(parseInt(val, displayVsync), 0, 2);
-            else if (key == "display.fps_counter") displayFpsCounter = std::clamp(parseInt(val, displayFpsCounter), 0, 4);
-            else if (key == "display.renderer") displayRenderer = std::clamp(parseInt(val, displayRenderer), 0, 2);
-            else if (key == "display.scale") displayScale = std::clamp(parseInt(val, displayScale), 0, 8);
-            else if (key == "display.msaa") displayMsaa = std::clamp(parseInt(val, displayMsaa), 1, 8);
-            else if (key == "display.aniso") displayAniso = std::clamp(parseInt(val, displayAniso), 0, 16);
-            else if (key == "graphics.post_process") graphicsPostProcess = std::clamp(parseInt(val, graphicsPostProcess), 0, 1);
-            else if (key == "graphics.exposure") graphicsExposure = std::clamp(parseInt(val, graphicsExposure), 0, 200);
-            else if (key == "world.hd_radius") worldHdRadius = std::clamp(parseInt(val, worldHdRadius), 0, 3);
-            else if (key == "world.view_distance") worldViewDistance = std::clamp(parseInt(val, worldViewDistance), 0, 100);
-            else if (key == "world.detail_distance") worldDetailDistance = std::clamp(parseInt(val, worldDetailDistance), 0, 100);
-            else if (key == "fog.distance") fogDistance = std::clamp(parseInt(val, fogDistance), 10, 100);
-            else if (key == "fog.start") fogStart = std::clamp(parseInt(val, fogStart), 0, 300);
-            else if (key == "memory.streaming") memoryStreaming = parseInt(val, memoryStreaming);
-            else if (key == "world.population_distance") worldPopulationDistance = std::clamp(parseInt(val, worldPopulationDistance), 0, 100);
-            else if (key == "world.vehicle_density") worldVehicleDensity = std::clamp(parseInt(val, worldVehicleDensity), 0, 100);
-            else if (key == "world.pedestrian_density") worldPedestrianDensity = std::clamp(parseInt(val, worldPedestrianDensity), 0, 100);
-            else if (key == "world.crowd_bands") worldCrowdBands = std::clamp(parseInt(val, worldCrowdBands), 0, 1);
-            else if (key == "world.fps_target") worldFpsTarget = parseInt(val, worldFpsTarget);
-            else if (key == "world.distant_traffic") worldDistantTraffic = std::clamp(parseInt(val, worldDistantTraffic), 0, 100);
-            else if (key == "world.distant_crowds") worldDistantCrowds = std::clamp(parseInt(val, worldDistantCrowds), 0, 100);
-            else if (key == "audio.volume") audioVolume = std::clamp(parseInt(val, audioVolume), 0, 100);
-            else if (key == "audio.movie_volume") audioMovieVolume = std::clamp(parseInt(val, audioMovieVolume), 0, 100);
-            else if (key == "audio.output") audioOutput = std::clamp(parseInt(val, audioOutput), 0, 2);
-            else if (key == "display.skip_intro") displaySkipIntro = std::clamp(parseInt(val, displaySkipIntro), 0, 1);
-            else if (key == "game.background") gameBackground = std::clamp(parseInt(val, gameBackground), 0, 2);
-            else if (key == "enhance.prompts")
-            {
-                enhanceButtonPrompts = std::clamp(parseInt(val, enhanceButtonPrompts), 0, 5);
-                promptsSeen = true;
-            }
-            else if (key == "enhance.button_prompts" && !promptsSeen)
-            {
-                // the launcher's own key before 2026-11-17, numbered Auto / PS2 / PS4-PS5 / Xbox / Switch: the game's
-                // enhance.prompts (Original / Automatic / PlayStation / Xbox / Keyboard) wins when both are there
-                static const int kFromOld[] = {1, 0, 2, 3, 5};
-                enhanceButtonPrompts = kFromOld[std::clamp(parseInt(val, 1), 0, 4)];
-            }
-            else if (key == "enhance.prompt_style") enhancePromptStyle = std::clamp(parseInt(val, enhancePromptStyle), 0, 1);
-            else if (key == "enhance.subtitle_font") subtitleFont = std::clamp(parseInt(val, subtitleFont), 0, 1);
-            else if (key == "enhance.subtitle_outline") subtitleOutline = std::clamp(parseInt(val, subtitleOutline), 0, 100);
-            else if (key == "enhance.subtitle_size") subtitleSize = std::clamp(parseInt(val, subtitleSize), 80, 150);
-            else if (key == "enhance.subtitle_shadow") subtitleShadow = std::clamp(parseInt(val, subtitleShadow), 0, 1);
-            else if (key == "enhance.subtitle_background") subtitleBackground = std::clamp(parseInt(val, subtitleBackground), 0, 75);
-            else if (key == "enhance.subtitle_colour") subtitleColour = std::clamp(parseInt(val, subtitleColour), 0, 1);
-            else if (key == "enhance.driveby_rate") enhanceDrivebyRate = std::clamp(parseInt(val, enhanceDrivebyRate), 0, 1);
-            else if (key == "pad.preset") padPreset = std::clamp(parseInt(val, padPreset), 0, 2);
-            else if (key == "pad.trigger_drive") padTriggerDrive = std::clamp(parseInt(val, padTriggerDrive), 0, 1);
-            else if (key == "pad.trigger_shoot") padTriggerShoot = std::clamp(parseInt(val, padTriggerShoot), 0, 1);
-            else if (key == "pad.free_aim") padFreeAim = std::clamp(parseInt(val, padFreeAim), 0, 1);
-            else if (key == "pad.aim_assist") padAimAssist = std::clamp(parseInt(val, padAimAssist), 0, 1);
-            else if (key == "pad.deadzone_left" || key == "pad.deadzone") padDeadzone = std::clamp(parseInt(val, padDeadzone), 0, 40);
-            else if (key == "pad.camera_speed") padCameraSpeed = std::clamp(parseInt(val, padCameraSpeed), 10, 400);
-            else if (key == "pad.vibration") padVibration = std::clamp(parseInt(val, padVibration), 0, 200);
-            else if (key == "pad.invert_y") padInvertY = std::clamp(parseInt(val, padInvertY), 0, 1);
-            else if (key == "pad.ds_triggers" || key == "dualsense.triggers") dualsenseTriggers = std::clamp(parseInt(val, dualsenseTriggers), 0, 1);
-            else if (key == "pad.ds_lightbar" || key == "dualsense.lightbar") dualsenseLightbar = std::clamp(parseInt(val, dualsenseLightbar), 0, 2);
-            else if (key == "pad.ds_police" || key == "dualsense.police_flash") dualsensePoliceFlash = std::clamp(parseInt(val, dualsensePoliceFlash), 0, 1);
-            else if (key == "pad.ds_speaker" || key == "dualsense.speaker") dualsenseSpeaker = std::clamp(parseInt(val, dualsenseSpeaker), 0, 2);
-            else if (key == "mouse.camera") mouseCamera = std::clamp(parseInt(val, mouseCamera), 0, 1);
-            else if (key == "mouse.sensitivity") mouseSensitivity = std::clamp(parseInt(val, mouseSensitivity), 10, 400);
-            else if (key == "mouse.free_aim") mouseFreeAim = std::clamp(parseInt(val, mouseFreeAim), 0, 1);
-            else if (key == "mouse.invert_y") mouseInvertY = std::clamp(parseInt(val, mouseInvertY), 0, 1);
-            else if (key == "mouse.wheel") mouseWheel = std::clamp(parseInt(val, mouseWheel), 0, 1);
-            else if (key == "mods.enabled") modsEnabled = std::clamp(parseInt(val, modsEnabled), 0, 1);
-            else if (key == "graphics.texture_replacements") graphicsTextureReplacements = std::clamp(parseInt(val, graphicsTextureReplacements), 0, 1);
-            else if (key.rfind("mods.", 0) == 0)
-                modStates[key] = parseInt(val, 1) ? 1 : 0;
+            if (key.rfind("mods.", 0) == 0 && key != "mods.enabled")
+                modStates[key] = parseInt(trim(line.substr(eq + 1)), 1) ? 1 : 0;
         }
         for (ModEntry &m : mods)
             if (auto it = modStates.find(m.key); it != modStates.end())
@@ -179,86 +203,21 @@ namespace launcher
 
     bool GameConfig::saveIni(const fs::path &iniPath) const
     {
-        std::vector<std::pair<std::string, std::string>> known = {
-            {"display.window", std::to_string(displayWindow)},
-            {"display.aspect", std::to_string(displayAspect)},
-            {"display.hud", std::to_string(displayHud)},
-            {"display.cutscene_bars", std::to_string(displayCutsceneBars)},
-            {"display.timing", std::to_string(displayTiming)},
-            {"display.fps", std::to_string(displayFps)},
-            {"display.vsync", std::to_string(displayVsync)},
-            {"display.fps_counter", std::to_string(displayFpsCounter)},
-            {"display.renderer", std::to_string(displayRenderer)},
-            {"display.scale", std::to_string(displayScale)},
-            {"display.msaa", std::to_string(displayMsaa)},
-            {"display.aniso", std::to_string(displayAniso)},
-            {"graphics.post_process", std::to_string(graphicsPostProcess)},
-            {"graphics.exposure", std::to_string(graphicsExposure)},
-            {"world.hd_radius", std::to_string(worldHdRadius)},
-            {"world.view_distance", std::to_string(worldViewDistance)},
-            {"world.detail_distance", std::to_string(worldDetailDistance)},
-            {"fog.distance", std::to_string(fogDistance)},
-            {"fog.start", std::to_string(fogStart)},
-            {"memory.streaming", std::to_string(memoryStreaming)},
-            {"world.population_distance", std::to_string(worldPopulationDistance)},
-            {"world.vehicle_density", std::to_string(worldVehicleDensity)},
-            {"world.pedestrian_density", std::to_string(worldPedestrianDensity)},
-            {"world.crowd_bands", std::to_string(worldCrowdBands)},
-            {"world.fps_target", std::to_string(worldFpsTarget)},
-            {"world.distant_traffic", std::to_string(worldDistantTraffic)},
-            {"world.distant_crowds", std::to_string(worldDistantCrowds)},
-            {"audio.volume", std::to_string(audioVolume)},
-            {"audio.movie_volume", std::to_string(audioMovieVolume)},
-            {"audio.output", std::to_string(audioOutput)},
-            {"display.skip_intro", std::to_string(displaySkipIntro)},
-            {"game.background", std::to_string(gameBackground)},
-            {"enhance.prompts", std::to_string(enhanceButtonPrompts)},
-            {"enhance.prompt_style", std::to_string(enhancePromptStyle)},
-            {"enhance.subtitle_font", std::to_string(subtitleFont)},
-            {"enhance.subtitle_outline", std::to_string(subtitleOutline)},
-            {"enhance.subtitle_size", std::to_string(subtitleSize)},
-            {"enhance.subtitle_shadow", std::to_string(subtitleShadow)},
-            {"enhance.subtitle_background", std::to_string(subtitleBackground)},
-            {"enhance.subtitle_colour", std::to_string(subtitleColour)},
-            {"enhance.driveby_rate", std::to_string(enhanceDrivebyRate)},
-            {"pad.preset", std::to_string(padPreset)},
-            {"pad.trigger_drive", std::to_string(padTriggerDrive)},
-            {"pad.trigger_shoot", std::to_string(padTriggerShoot)},
-            {"pad.free_aim", std::to_string(padFreeAim)},
-            {"pad.aim_assist", std::to_string(padAimAssist)},
-            {"pad.deadzone_left", std::to_string(padDeadzone)},
-            {"pad.deadzone_right", std::to_string(padDeadzone)},
-            {"pad.camera_speed", std::to_string(padCameraSpeed)},
-            {"pad.vibration", std::to_string(padVibration)},
-            {"pad.invert_y", std::to_string(padInvertY)},
-            {"pad.ds_triggers", std::to_string(dualsenseTriggers)},
-            {"pad.ds_lightbar", std::to_string(dualsenseLightbar)},
-            {"pad.ds_police", std::to_string(dualsensePoliceFlash)},
-            {"pad.ds_speaker", std::to_string(dualsenseSpeaker)},
-            {"mouse.camera", std::to_string(mouseCamera)},
-            {"mouse.sensitivity", std::to_string(mouseSensitivity)},
-            {"mouse.free_aim", std::to_string(mouseFreeAim)},
-            {"mouse.invert_y", std::to_string(mouseInvertY)},
-            {"mouse.wheel", std::to_string(mouseWheel)},
-            {"mods.enabled", std::to_string(modsEnabled)},
-            {"graphics.texture_replacements", std::to_string(graphicsTextureReplacements)},
-        };
-        for (const ModEntry &m : mods)
-            known.push_back({m.key, m.enabled ? "1" : "0"});
+        std::error_code ec;
+        if (iniPath.has_parent_path())
+            fs::create_directories(iniPath.parent_path(), ec);
+        if (!lcs::settings::write_ini(iniPath, s))
+            return false;
+        syncConf(confPath(iniPath), s);
+
+        // then each mod's switch, in place or appended
+        std::map<std::string, std::string> modKeys;
         for (const auto &[k, v] : modStates)
-        {
-            bool inMods = false;
-            for (const ModEntry &m : mods)
-                if (m.key == k)
-                    inMods = true;
-            if (!inMods)
-                known.push_back({k, v ? "1" : "0"});
-        }
-
-        std::map<std::string, std::string> lookup;
-        for (const auto &[k, v] : known)
-            lookup[k] = v;
-
+            modKeys[k] = v ? "1" : "0";
+        for (const ModEntry &m : mods)
+            modKeys[m.key] = m.enabled ? "1" : "0";
+        if (modKeys.empty())
+            return true;
         std::vector<std::string> lines;
         std::set<std::string> written;
         {
@@ -273,7 +232,7 @@ namespace launcher
                 if (!t.empty() && t[0] != '#' && t[0] != ';' && eq != std::string::npos)
                 {
                     const std::string key = trim(t.substr(0, eq));
-                    if (auto it = lookup.find(key); it != lookup.end())
+                    if (auto it = modKeys.find(key); it != modKeys.end())
                     {
                         lines.push_back(key + "=" + it->second);
                         written.insert(key);
@@ -283,13 +242,9 @@ namespace launcher
                 lines.push_back(raw);
             }
         }
-        for (const auto &[k, v] : known)
+        for (const auto &[k, v] : modKeys)
             if (!written.count(k))
                 lines.push_back(k + "=" + v);
-
-        std::error_code ec;
-        if (iniPath.has_parent_path())
-            fs::create_directories(iniPath.parent_path(), ec);
         std::ofstream out(iniPath, std::ios::trunc | std::ios::binary);
         if (!out)
             return false;
@@ -300,117 +255,30 @@ namespace launcher
 
     void GameConfig::applyPreset(GraphicsPreset preset)
     {
-        switch (preset)
+        // what weighs on the PC: anti-aliasing, the dynamic shadows, how much of the city is HD and how far it is
+        // drawn, the population's reach and the streaming memory. Medium is the game's own defaults.
+        struct Tier
         {
-        case GraphicsPreset::OriginalPS2:
-            displayScale = 1; // 1x PS2 / PSP nativo (480p)
-            displayMsaa = 1;  // Sem MSAA
-            displayAniso = 0; // Sem filtro anisotrópico
-            graphicsPostProcess = 1;
-            worldHdRadius = 0; // ~260m
-            worldViewDistance = 0;
-            worldDetailDistance = 0;
-            fogDistance = 20;
-            fogStart = 0;
-            memoryStreaming = 0; // 5.4 MB pool PS2 original
-            worldPopulationDistance = 0;
-            worldVehicleDensity = 0;
-            worldPedestrianDensity = 0;
-            worldCrowdBands = 0;
-            worldDistantTraffic = 0;
-            worldDistantCrowds = 0;
-            break;
-        case GraphicsPreset::Low:
-            displayScale = 1; // 1x Nativo (sem supersampling)
-            displayMsaa = 2;  // 2x MSAA suave
-            displayAniso = 4; // 4x Anisotrópico
-            graphicsPostProcess = 1;
-            worldHdRadius = 1; // ~450m
-            worldViewDistance = 25;
-            worldDetailDistance = 20;
-            fogDistance = 35;
-            fogStart = 30;
-            memoryStreaming = 12; // 12 MB
-            worldPopulationDistance = 20;
-            worldVehicleDensity = 15;
-            worldPedestrianDensity = 15;
-            worldCrowdBands = 0;
-            worldDistantTraffic = 20;
-            worldDistantCrowds = 15;
-            break;
-        case GraphicsPreset::Medium:
-            displayScale = 0; // Match window (1080p nativo)
-            displayMsaa = 4;  // 4x MSAA
-            displayAniso = 8; // 8x Anisotrópico
-            graphicsPostProcess = 1;
-            worldHdRadius = 1; // ~450m
-            worldViewDistance = 45;
-            worldDetailDistance = 40;
-            fogDistance = 50;
-            fogStart = 60;
-            memoryStreaming = 20; // 20 MB
-            worldPopulationDistance = 40;
-            worldVehicleDensity = 30;
-            worldPedestrianDensity = 30;
-            worldCrowdBands = 1;
-            worldDistantTraffic = 40;
-            worldDistantCrowds = 35;
-            break;
-        case GraphicsPreset::High:
-            displayScale = 2; // 2x Scale (~1440p supersampling)
-            displayMsaa = 4;  // 4x MSAA
-            displayAniso = 16; // 16x Anisotrópico
-            graphicsPostProcess = 1;
-            worldHdRadius = 2; // ~580m
-            worldViewDistance = 75;
-            worldDetailDistance = 70;
-            fogDistance = 75;
-            fogStart = 120;
-            memoryStreaming = 30; // 30 MB
-            worldPopulationDistance = 65;
-            worldVehicleDensity = 55;
-            worldPedestrianDensity = 55;
-            worldCrowdBands = 1;
-            worldDistantTraffic = 65;
-            worldDistantCrowds = 60;
-            break;
-        case GraphicsPreset::ViceUltra:
-            displayScale = 4; // 4x Scale (~4K UHD supersampling)
-            displayMsaa = 8;  // 8x MSAA
-            displayAniso = 16; // 16x Anisotrópico máximo
-            graphicsPostProcess = 1;
-            worldHdRadius = 3; // ~720m (Mundo HD completo)
-            worldViewDistance = 100;
-            worldDetailDistance = 100;
-            fogDistance = 100;
-            fogStart = 180;
-            memoryStreaming = 30; // 30 MB
-            worldPopulationDistance = 85;
-            worldVehicleDensity = 75;
-            worldPedestrianDensity = 75;
-            worldCrowdBands = 1;
-            worldDistantTraffic = 80;
-            worldDistantCrowds = 80;
-            break;
-        case GraphicsPreset::Custom:
-        default:
-            break;
-        }
-    }
-
-    GraphicsPreset GameConfig::detectPreset() const
-    {
-        if (displayScale == 1 && displayMsaa == 1 && displayAniso == 0 && worldHdRadius == 0 && worldViewDistance == 0 && memoryStreaming == 0)
-            return GraphicsPreset::OriginalPS2;
-        if (displayScale == 1 && displayMsaa == 2 && displayAniso == 4 && worldHdRadius == 1 && worldViewDistance == 25 && memoryStreaming == 12)
-            return GraphicsPreset::Low;
-        if (displayScale == 0 && displayMsaa == 4 && displayAniso == 8 && worldHdRadius == 1 && worldViewDistance == 45 && memoryStreaming == 20)
-            return GraphicsPreset::Medium;
-        if (displayScale == 2 && displayMsaa == 4 && displayAniso == 16 && worldHdRadius == 2 && worldViewDistance == 75 && memoryStreaming == 30)
-            return GraphicsPreset::High;
-        if (displayScale == 4 && displayMsaa == 8 && displayAniso == 16 && worldHdRadius == 3 && worldViewDistance == 100 && memoryStreaming == 30)
-            return GraphicsPreset::ViceUltra;
-        return GraphicsPreset::Custom;
+            int msaa, aniso, shadows, hdRadius, view, detail, population, memory;
+        };
+        static constexpr Tier kTiers[] = {
+            {1, 4, 0, 0, 0, 0, 0, 64},           // Original: the mobile game's reach
+            {1, 8, 1, 1, 25, 25, 25, 128},       // Low
+            {4, 16, 1, 2, 50, 50, 50, 128},      // Medium (the game's defaults)
+            {4, 16, 1, 3, 75, 75, 75, 256},      // High
+            {8, 16, 1, 3, 100, 100, 100, 512},   // Ultra
+        };
+        if (preset == GraphicsPreset::Custom)
+            return;
+        const Tier &t = kTiers[std::clamp(int(preset) - 1, 0, 4)];
+        s.display_msaa = t.msaa;
+        s.display_aniso = t.aniso;
+        s.ipad_shadows = t.shadows;
+        s.world_hd_radius = t.hdRadius;
+        s.view_distance = t.view;
+        s.detail_distance = t.detail;
+        s.population_distance = t.population;
+        s.streaming_memory = t.memory;
     }
 
     bool GameConfig::hasTextureMods() const
@@ -421,140 +289,6 @@ namespace launcher
                 return true;
         }
         return false;
-    }
-
-    void GameConfig::applyPadPreset(int preset)
-    {
-        padPreset = preset;
-        if (preset == 1) // Original PS2
-        {
-            padTriggerDrive = 0;
-            padTriggerShoot = 0;
-            padFreeAim = 0;
-            padAimAssist = 1;
-        }
-        else if (preset == 2) // Modern GTA IV / V
-        {
-            padTriggerDrive = 1;
-            padTriggerShoot = 1;
-            padFreeAim = 1;
-            padAimAssist = 1;
-        }
-    }
-
-    int GameConfig::estimatedGpuCostPercent() const
-    {
-        int score = 12; // Base PS2 1x cost
-        switch (displayScale)
-        {
-        case 1: score += 0; break;
-        case 2: score += 8; break;
-        case 0: score += 16; break;
-        case 3: score += 16; break;
-        case 4: score += 28; break;
-        case 6: score += 45; break;
-        case 8: score += 62; break;
-        default: score += 16; break;
-        }
-        if (displayMsaa == 2) score += 4;
-        else if (displayMsaa == 4) score += 9;
-        else if (displayMsaa >= 8) score += 18;
-        if (displayAniso >= 8) score += 2;
-        if (graphicsPostProcess) score += 4;
-        score += worldHdRadius * 4;
-        score += (worldViewDistance + worldDetailDistance) / 20;
-        return std::clamp(score, 5, 100);
-    }
-
-    int GameConfig::estimatedCpuCostPercent() const
-    {
-        int score = 15; // Base recompiled PS2 MIPS + GS submission
-        score += worldHdRadius * 11;
-        score += worldViewDistance / 8;
-        score += worldDetailDistance / 10;
-        score += (worldPopulationDistance + worldVehicleDensity + worldPedestrianDensity) / 15;
-        score += (worldDistantTraffic + worldDistantCrowds) / 25;
-        if (worldCrowdBands) score += 3;
-        return std::clamp(score, 10, 100);
-    }
-
-    float GameConfig::estimatedStreamingLoadMb() const
-    {
-        // PS2 baseline streaming memory load: 5.4 MB for models and world
-        float load = 5.4f;
-        if (worldHdRadius == 1)
-            load += 2.2f;
-        else if (worldHdRadius == 2)
-            load += 4.4f;
-        else if (worldHdRadius >= 3)
-            load += 6.6f;
-
-        if (modsEnabled)
-        {
-            if (graphicsTextureReplacements)
-                load += 2.0f;
-
-            for (const auto &m : mods)
-            {
-                if (m.enabled && m.compat != ModCompat::Incompatible)
-                {
-                    float cost = 1.2f;
-                    if (m.folderName.find("Texture") != std::string::npos || m.summary.find("Textura") != std::string::npos ||
-                        m.folderName.find("HD") != std::string::npos)
-                        cost = 2.6f;
-                    else if (m.folderName.find("Vehicle") != std::string::npos || m.folderName.find("Car") != std::string::npos ||
-                             m.summary.find("Veículo") != std::string::npos)
-                        cost = 1.8f;
-                    load += cost;
-                }
-            }
-        }
-        return load;
-    }
-
-    float GameConfig::streamingPoolCapacityMb() const
-    {
-        if (memoryStreaming > 0)
-            return float(memoryStreaming);
-
-        // Automatic pool sizing: ensures streaming heap always exceeds active mod load
-        const float load = estimatedStreamingLoadMb();
-        if (load > 20.0f)
-            return 30.0f;
-        if (load > 12.0f)
-            return 20.0f;
-        return 12.0f;
-    }
-
-    float GameConfig::estimatedStreamingMb() const
-    {
-        return estimatedStreamingLoadMb();
-    }
-
-    void GameConfig::recalculateStreamingMemory()
-    {
-        const float load = estimatedStreamingLoadMb();
-        if (memoryStreaming > 0)
-        {
-            // If user explicitly configured a pool that is too small for active mods, scale up
-            if (load > float(memoryStreaming))
-            {
-                if (load > 20.0f)
-                    memoryStreaming = 30;
-                else if (load > 12.0f)
-                    memoryStreaming = 20;
-            }
-        }
-        else
-        {
-            // Automatic mode: pick optimal pool
-            if (load > 20.0f)
-                memoryStreaming = 30;
-            else if (load > 12.0f)
-                memoryStreaming = 20;
-            else
-                memoryStreaming = 12;
-        }
     }
 
     ModEntry GameConfig::classifyModFolder(const fs::path &modDir)
@@ -712,7 +446,7 @@ namespace launcher
         std::ofstream out(modloaderDir / "modloader.ini", std::ios::trunc | std::ios::binary);
         if (!out)
             return false;
-        out << "; Gerenciado pelo VCS.rec Launcher\n"
+        out << "; Gerenciado pelo LCS Launcher\n"
             << "[Profiles.Default.Priority]\n";
         for (const ModEntry &m : mods)
             out << m.folderName << "=" << std::clamp(m.priority, 1, 100) << "\n";

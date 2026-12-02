@@ -90,17 +90,17 @@ namespace launcher
                           "tools for Windows\" (Visual Studio Installer, Modify)."}},
             {"vcvars_failed", {"Visual Studio's environment could not be set up",
                                "Repair Visual Studio from the Visual Studio Installer (More > Repair)."}},
-            {"no_disc", {"No disc image", "Choose your GTA: Vice City Stories (USA) .iso on the Disc step."}},
+            {"no_disc", {"Game files missing", "Choose your GTA: Liberty City Stories Android (.apk) and iPad (.ipa) copies on the Game files step."}},
             {"disc_not_found", {"The disc image is gone", "It was moved or deleted: choose it again on the Disc step."}},
             {"wrong_disc", {"This is not the supported disc",
-                            "Only GTA: Vice City Stories for the USA (SLUS-21590) works. Choose another image."}},
+                            "Only GTA: Liberty City Stories for Android and iPad works. Choose other files."}},
             {"download_failed", {"A download failed",
                                  "The first build downloads libraries. Check the internet connection and try again "
                                  "(a release with a deps folder needs none)."}},
             {"configure_failed", {"Setting up the build failed", "Open the log for the details, or copy a report for help."}},
             {"disk_full", {"The drive is full", "Free some space (a build needs about 3 GB) and build again."}},
             {"path_too_long", {"A path is too long for Windows",
-                               "Move the whole folder somewhere short, like C:\\Games\\VCS, and build again."}},
+                               "Move the whole folder somewhere short, like C:\\Games\\LCS, and build again."}},
             {"file_locked", {"A file was locked",
                              "Often an antivirus scanning the build, or a cloud-synced folder. Build again; if it keeps "
                              "happening, add the folder to Windows Security's exclusions or move it out of OneDrive."}},
@@ -513,6 +513,43 @@ namespace launcher
             gameEnd = now;
             game.reset();
         }
+        if (bench && !bench->running())
+            bench.reset(); // perf_bench.ini is read where it's shown (model/perf.cpp)
+    }
+
+    bool App::startBenchmark(std::string &error)
+    {
+        if (bench || gameRunning)
+            return false;
+        std::error_code ec;
+        fs::path exe = root / os::kGameExe;
+        if (!fs::is_regular_file(exe, ec))
+            exe = build / "bin" / "Release" / os::kGameExe;
+        if (!fs::is_regular_file(exe, ec))
+        {
+            error = isPt() ? "Compile o jogo antes de medir." : "Build the game first.";
+            return false;
+        }
+        fs::create_directories(build / "run", ec);
+        Process::Options options;
+        options.cwd = root;
+        options.outputFile = build / "run" / "benchmark.log";
+        options.env = {{"LCS_HIDDEN_WINDOW", "1"}, {"LCS_BENCHMARK", "1"}};
+        bench = std::make_unique<Process>();
+        if (!bench->start({pathText(exe)}, options, error))
+        {
+            bench.reset();
+            return false;
+        }
+        benchStart = m_now;
+        return true;
+    }
+
+    void App::cancelBenchmark()
+    {
+        if (bench)
+            bench->kill();
+        bench.reset();
     }
 
     void App::handleLine(Task &t, const std::string &line)
@@ -745,7 +782,7 @@ namespace launcher
             "--scskiller",
             pathText(build),
             "--msaa",
-            std::to_string(std::max(1, gameConfig.displayMsaa)),
+            std::to_string(std::max(1, gameConfig.s.display_msaa)),
             "--lang",
             isPt() ? "pt" : "en",
         };
@@ -896,13 +933,20 @@ namespace launcher
         const fs::path ini = iniPath();
         const std::string prefix = key + "=";
         std::vector<std::string> lines;
+        bool same = false; // already there as it is: the file stays untouched
         {
             std::ifstream in(ini);
             std::string line;
             while (std::getline(in, line))
+            {
                 if (line.rfind(prefix, 0) != 0)
                     lines.push_back(line);
+                else if (line == prefix + value || line == prefix + value + "\r")
+                    same = true;
+            }
         }
+        if (same)
+            return true;
         lines.push_back(prefix + value);
         std::error_code ec;
         if (ini.has_parent_path())
@@ -983,7 +1027,7 @@ namespace launcher
         case 0: return "";
         case 2: return "The game found no disc image. Choose your disc again.";
         case 3: return "The game could not read the disc image (moved, or on a drive that's gone?).";
-        case 4: return "The game says this is not the supported disc (GTA: Vice City Stories USA, SLUS-21590).";
+        case 4: return "The game says these are not the supported files (GTA: Liberty City Stories, Android and iPad).";
         case 5: return "The game could not start its window, graphics or sound. Update the graphics driver; "
                        "the log has the details.";
         default: break;

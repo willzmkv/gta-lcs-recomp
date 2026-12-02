@@ -28,15 +28,17 @@ set(LCS_LAUNCHER_COMMON
     screens/sheets.cpp
     screens/overlays.cpp
     screens/gallery.cpp
-    screens/gamemenu.cpp
     model/tasks.cpp
     model/game_config.cpp
     model/hardware.cpp
+    model/perf.cpp
+    model/controls_ini.cpp
     model/scskiller.cpp
     model/sound.cpp
     model/process.cpp
     model/game_files_check.cpp
     model/json.cpp
+    ${LCS_ROOT}/src/settings/settings_io.cpp
 )
 
 if(WIN32)
@@ -63,7 +65,7 @@ if(WIN32)
         launcher.rc
     )
     set_source_files_properties(launcher.rc PROPERTIES OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/launcher.ico")
-    target_link_libraries(LCSLauncher PRIVATE d3d11 dxgi dwrite dwmapi ole32 shell32 uuid winmm advapi32 d3dcompiler)
+    target_link_libraries(LCSLauncher PRIVATE d3d11 dxgi dwrite dwmapi ole32 shell32 uuid winmm advapi32 d3dcompiler pdh)
     target_compile_definitions(LCSLauncher PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
     if(MINGW)
         target_compile_definitions(LCSLauncher PRIVATE _WIN32_WINNT=0x0A00 WINVER=0x0A00)

@@ -14,6 +14,7 @@
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -36,10 +37,10 @@ namespace render
     enum class ImageId : int
     {
         None = 0,
-        Background = 1, // fundo.png
-        GameLogo = 2,   // logo.png
-        BrandLogo = 3,  // minha_logo.png
-        GameIcon = 4,   // icone.png
+        Background = 1, // unused: Home's scene is drawn (screens/backdrop.cpp)
+        GameLogo = 2,   // Liberty City Stories' logo, from the player's copy (images.cpp's candidates)
+        BrandLogo = 3,  // minha_logo.png, the author's mark
+        GameIcon = 4,   // the launcher's own icon (launcher/launcher.png)
         SteamLogo = 5,  // steam.png
         ControllerPs2 = 6,    // controllers/ps2.png
         ControllerXbox = 7,   // controllers/xbox.png
@@ -47,8 +48,32 @@ namespace render
         ControllerPs5 = 9,    // controllers/ps5.png
         ControllerSwitch = 10,// controllers/switch.png
         ControllerKbMouse = 11,// controllers/kb_mouse.png
-        MenuBackdrop = 12,     // menu_backdrop.png: a game frame for the game menu's mockups only (never shipped, .gitignore)
-        Count = 13
+        HomeArt = 12,          // Home's picture behind the moving sky (launcher/assets/home_bg.png; LCS_LAUNCHER_BG_FILE)
+        Character = 13,        // Toni on Home (launcher/assets/toni.png; the player's copy stands in)
+        // the iPad menu's own glyphs (assets/ipad/Textures_Shared/menu/menu_<name>.png), white, alpha kept: the icons the
+        // game's menu uses (src/ui/imgui_overlay.cpp load_menu_art)
+        GlyphStart = 14,       // play
+        GlyphLoad = 15,        // folder
+        GlyphSave = 16,        // floppy
+        GlyphResume = 17,      // play with a return arrow
+        GlyphDisplay = 18,     // tablet
+        GlyphSettings = 19,    // gears
+        GlyphHelp = 20,        // question mark
+        GlyphControls = 21,    // gamepad
+        GlyphAudio = 22,       // note
+        GlyphLanguage = 23,    // speech bubble
+        GlyphStats = 24,       // bars
+        GlyphBrief = 25,       // list
+        GlyphQuit = 26,        // cross
+        GlyphDelete = 27,      // bin
+        GlyphMenu = 28,        // house
+        // Liberty City's skyline from the iPad sub-menu background (menu/Sub_menu_background.png) as a white mask, alpha
+        // 1 on the buildings: its top half, the city against the sky (as the game menu's backdrop)
+        Skyline = 29,
+        // the button prompts the game menu shows (launcher/assets/prompts/<family>/<name>.png), from promptImage()
+        PromptFirst = 30,
+        PromptLast = 109,
+        Count = 110
     };
 
     struct ImageEntry
@@ -69,6 +94,14 @@ namespace render
     extern ImageAtlas imageAtlas;
 
     bool imagesInit(const std::filesystem::path &assetsDir);
+    // once the player's copy has been set up (its art appeared since imagesInit): load it; checked at most every 2 s
+    bool imagesRefresh();
+    // whether an image came from a cut figure whose side is cut off (Character: the edge is feathered)
+    bool imageCutLeft(ImageId id);
+    // the coverage of a mask image (Skyline) at u, v in 0..1: 0 outside it or when it isn't loaded
+    float imageAlphaAt(ImageId id, float u, float v);
+    // a button prompt's image by its file name ("xbox_lt_outline.png"); ImageId::Count when there is none
+    ImageId promptImage(std::string_view file);
     const ImageEntry &imageInfo(ImageId id);
 
     // Keep in sync with Instance in render/d3d11/ui.hlsl.
@@ -152,4 +185,6 @@ namespace render
     void glyph(Rect r, const float uv[4], Color color, float blur = 0); // blur: a radius in pixels
     void image(Rect r, ImageId id, Corners radius = {}, Color tint = 0xFFFFFFFFu, Color border = 0, float borderWidth = 0);
     void imageCover(Rect r, ImageId id, Corners radius = {}, Color tint = 0xFFFFFFFFu);
+    // upside down (a reflection)
+    void imageFlippedV(Rect r, ImageId id, Color tint = 0xFFFFFFFFu);
 }

@@ -12,6 +12,7 @@
 
 #include <cstdint>
 #include <string>
+#include <filesystem>
 #include <string_view>
 #include <vector>
 
@@ -19,9 +20,9 @@ namespace render
 {
     enum Font : uint8_t
     {
-        kFontBody,     // Segoe UI Variable Text / Segoe UI
-        kFontSemibold,
-        kFontDisplay,  // Bahnschrift: the wordmark, large numbers
+        kFontBody,     // Inter (third_party/fonts), else Segoe UI Variable Text / Segoe UI
+        kFontSemibold, // Inter SemiBold
+        kFontDisplay,  // Oswald SemiBold, as the game's menus: headings, tabs, buttons, upper case
         kFontIcons,    // Segoe Fluent Icons / Segoe MDL2 Assets
         kFontMono,     // Cascadia Mono / Consolas: the log
         kFontBrand,    // Pricedown (GTA's), when the player has it installed; else the display font. Sparingly.
@@ -50,6 +51,8 @@ namespace render
         float ascent, descent, lineHeight, capHeight; // pixels, rounded up
     };
 
+    // the fonts that ship with the port (third_party/fonts: Inter, Oswald, OFL), looked for before installed ones
+    void setFontDirectory(const std::filesystem::path &dir);
     bool fontsInit(std::string &error);
     const char *fontRasterizer(); // "DirectWrite", "FreeType"
     void fontsShutdown();

@@ -205,24 +205,46 @@ namespace render
         return cp;
     }
 
+    namespace
+    {
+        std::filesystem::path g_fontDir;
+
+        // a face from the port's own fonts, -1 when the file is not there
+        int shippedFace(const char *file)
+        {
+            std::error_code ec;
+            const std::filesystem::path p = g_fontDir / file;
+            if (g_fontDir.empty() || !std::filesystem::is_regular_file(p, ec))
+                return -1;
+            const std::u8string u8 = p.u8string();
+            return raster::loadFaceFile(std::string(u8.begin(), u8.end()));
+        }
+    }
+
+    void setFontDirectory(const std::filesystem::path &dir) { g_fontDir = dir; }
+
     bool fontsInit(std::string &error)
     {
         if (!raster::init(error))
             return false;
         using R = raster::FaceRequest;
+        // the game's menus' type: Inter for text, Oswald for headings (shipped with the port; installed ones after)
+        const int shippedUi = shippedFace("Inter-Regular.ttf");
+        const int shippedSemi = shippedFace("Inter-SemiBold.ttf");
+        const int shippedDisplay = shippedFace("Oswald-SemiBold.ttf");
 #ifdef _WIN32
-        const int ui = raster::loadFace({R{"Segoe UI Variable Text", 400}, R{"Segoe UI", 400}, R{"Arial", 400}});
-        const int uiSemi = raster::loadFace({R{"Segoe UI Variable Text", 600}, R{"Segoe UI", 600}, R{"Arial", 700}});
-        const int display = raster::loadFace({R{"Bahnschrift", 600}, R{"Segoe UI Variable Display", 600}, R{"Segoe UI", 600}});
+        const int ui = shippedUi >= 0 ? shippedUi : raster::loadFace({R{"Inter", 400}, R{"Segoe UI Variable Text", 400}, R{"Segoe UI", 400}, R{"Arial", 400}});
+        const int uiSemi = shippedSemi >= 0 ? shippedSemi : raster::loadFace({R{"Inter", 600}, R{"Segoe UI Variable Text", 600}, R{"Segoe UI", 600}, R{"Arial", 700}});
+        const int display = shippedDisplay >= 0 ? shippedDisplay : raster::loadFace({R{"Oswald", 600}, R{"Bahnschrift", 600}, R{"Segoe UI Variable Display", 600}, R{"Segoe UI", 600}});
         const int mono = raster::loadFace({R{"Cascadia Mono", 400}, R{"Consolas", 400}, R{"Courier New", 400}});
         const int symbols = raster::loadFace({R{"Segoe UI Symbol", 400}});
 #else
         // what Linux desktops have: the first one installed (fontconfig falls back to the generic family last)
-        const int ui = raster::loadFace({R{"Inter", 400}, R{"Cantarell", 400}, R{"Noto Sans", 400}, R{"Ubuntu", 400},
+        const int ui = shippedUi >= 0 ? shippedUi : raster::loadFace({R{"Inter", 400}, R{"Cantarell", 400}, R{"Noto Sans", 400}, R{"Ubuntu", 400},
                                          R{"DejaVu Sans", 400}, R{"sans-serif", 400}});
-        const int uiSemi = raster::loadFace({R{"Inter", 600}, R{"Cantarell", 600}, R{"Noto Sans", 600}, R{"Ubuntu", 500},
+        const int uiSemi = shippedSemi >= 0 ? shippedSemi : raster::loadFace({R{"Inter", 600}, R{"Cantarell", 600}, R{"Noto Sans", 600}, R{"Ubuntu", 500},
                                              R{"DejaVu Sans", 700}, R{"sans-serif", 600}});
-        const int display = raster::loadFace({R{"Bahnschrift", 600}, R{"Barlow Semi Condensed", 600},
+        const int display = shippedDisplay >= 0 ? shippedDisplay : raster::loadFace({R{"Oswald", 600}, R{"Barlow Semi Condensed", 600},
                                               R{"Noto Sans Display", 600}, R{"Noto Sans", 600}, R{"Cantarell", 700}});
         const int mono = raster::loadFace({R{"Cascadia Mono", 400}, R{"JetBrains Mono", 400}, R{"Noto Sans Mono", 400},
                                            R{"DejaVu Sans Mono", 400}, R{"monospace", 400}});
@@ -230,10 +252,10 @@ namespace render
 #endif
         const int icons = symbols; // the icons themselves are drawn by render/icons.cpp, not a font
         // Pricedown's licence (Typodermic's desktop EULA) lets each person install it on their own PC, not ship it in
-        // software: it is used when installed, never bundled (DECISIONS.md 2026-11-01). VCS_BRAND_FONT: a font file of
-        // the player's own instead of an installed one (tests).
+        // software: it is used when installed, never bundled. LCS_BRAND_FONT: a font file of the player's own instead
+        // of an installed one (tests).
         int brand = raster::loadFace({R{"Pricedown", 900}, R{"Pricedown Black", 400}, R{"Pricedown Bl", 400}});
-        if (const char *file = std::getenv("VCS_BRAND_FONT"); brand < 0 && file && *file)
+        if (const char *file = std::getenv("LCS_BRAND_FONT"); brand < 0 && file && *file)
             brand = raster::loadFaceFile(file);
         g_brandFound = brand >= 0;
         if (ui < 0)

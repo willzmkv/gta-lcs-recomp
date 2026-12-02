@@ -71,9 +71,23 @@ namespace ui
     bool vcActionRow(std::string_view idLabel, Rect r, int rowIndex, std::string_view title,
                      std::string_view rightText = {}, Color rightColor = 0, bool *hoveredOut = nullptr,
                      bool enabled = true);
+    // the game menu's on / off row: the title, the crimson switch on the right; a click (or Left / Right) flips it
+    bool vcToggleRow(std::string_view idLabel, Rect r, int rowIndex, std::string_view title, int &value,
+                     bool *hoveredOut = nullptr, bool enabled = true);
+    // a key binding: the title and the key's name on the right (crimson "press a key" while waiting); true when
+    // clicked (the caller starts listening)
+    bool vcKeyRow(std::string_view idLabel, Rect r, int rowIndex, std::string_view title, std::string_view keyName,
+                  bool waiting, bool *hoveredOut = nullptr);
+    // a section's heading inside a page's list (the game menu's): Oswald capitals over a crimson rule
+    void vcSectionRow(Rect r, std::string_view title);
 
-    // the Vice City rows' controls as drawings, shared with the game menu (screens/gamemenu.cpp): the pink track and its
+    // the rows' controls as drawings: the crimson track and its
     // double-ring knob (t 0..1, pressed 0..1), the pill switch with its square knob (t 0 off .. 1 on); s scales them
+    // upper case for the display face (ASCII and the Latin-1 accents)
+    std::string upper(std::string_view text);
+    // an icon: the game menu's own glyph for it (the iPad menu's menu_<name>.png: play, folder, floppy...) when the
+    // player's copy has it, else the icon font's; size is the icon font's em
+    void icon(char32_t glyph, float size, float cx, float cy, Color color);
     void vcSliderTrack(Rect track, float t, float pressed, float s = 1.0f);
     void vcToggleSwitch(Rect togR, float t, float hover, float s = 1.0f);
 
@@ -92,7 +106,7 @@ namespace ui
     void perfBadge(Rect r, PerfImpact impact, std::string_view text);
 
     // ---- surfaces and marks ---------------------------------------------------------------------------------------
-    void card(Rect r, Color fill = 0, Color edge = 0); // 0: the theme's surface; edge: a coloured left edge
+    void card(Rect r, Color fill = 0, Color edge = 0); // the menus' flat panel; edge: its top rule's colour (crimson)
     float pillWidth(std::string_view text);
     void pill(Rect r, std::string_view text, Color color);
     void spinner(float cx, float cy, float radius, Color color, float thickness);

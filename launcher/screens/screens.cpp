@@ -2,6 +2,8 @@
 // share, and the actions several screens start.
 #include "shell.h"
 
+#include "model/sound.h"
+
 #include "model/os.h"
 #include "model/system.h"
 #include "platform/platform.h"
@@ -89,14 +91,14 @@ namespace screens
                 st.endTime = now;
                 st.log = {
                     "[SCSKiller] ================================================================",
-                    "[SCSKiller] VCS.rec Shader Compilation Stutter Killer (Pipeline Precompiler)",
+                    "[SCSKiller] LCS Shader Compilation Stutter Killer (Pipeline Precompiler)",
                     "[SCSKiller] Based on BlueHeisenberg/SCSKiller PSO & Driver Cache architecture",
                     "[SCSKiller] ================================================================",
                     "[SCSKiller] GPU Adapter : AMD Radeon RX 7700 XT",
                     "[SCSKiller] Hardware ID : Vendor 0x1002 | Device 0x747E | VRAM 12080 MB",
                     "[SCSKiller] [D3D12] Root Signature reconstructed (4 CBVs, 8 SRVs, 8 Samplers)",
                     "[SCSKiller] [D3D12] Queued 1134 Pipeline State Objects across 16 worker threads...",
-                    "[SCSKiller] [D3D12] Pre-compiled  350 / 1134 PSOs  (Native VCS World)",
+                    "[SCSKiller] [D3D12] Pre-compiled  350 / 1134 PSOs  (Native LCS World)",
                     "[SCSKiller] [D3D12] Pre-compiled  770 / 1134 PSOs  (Native Distant Instanced)",
                     "[SCSKiller] [D3D12] Pre-compiled 1134 / 1134 PSOs  (GS ShaderDepth Fallback)",
                     "[SCSKiller] [D3D11] Pre-compiled 40 / 40 DXBC Shaders into GPU driver cache",
@@ -119,10 +121,10 @@ namespace screens
             t.kind = "build";
             t.title = "Building the game";
             const double now = ui::state.wall;
-            t.stages = {{"disc", "Extracting the executable from your disc", now - 900, now - 899},
-                        {"recompiler", "Building the recompiler", now - 899, now - 860},
-                        {"translate", "Translating MIPS to C++", now - 860, now - 770},
-                        {"vu1", "Compiling VU1 microcode", now - 770, now - 766},
+            t.stages = {{"files", "Checking your Android and iPad files", now - 900, now - 880},
+                        {"configure", "Configuring the build", now - 880, now - 860},
+                        {"jit", "Building the ARM64 JIT", now - 860, now - 770},
+                        {"render", "Compiling the renderers", now - 770, now - 766},
                         {"compile", "Compiling the game", now - 766, 0}};
             t.startTime = now - 900;
             t.done = 1180;
@@ -293,13 +295,14 @@ namespace screens
     std::string folderLine(const App &app)
     {
         if (!app.doctorDone || app.doctorCached)
-            return "Checking";
+            return tr("Verificando", "Checking");
         if (app.doctorFailed())
-            return "Couldn't check";
+            return tr("Não foi possível verificar", "Couldn't check");
         const size_t n = app.doctor["folder"]["warnings"].size();
         if (n)
-            return n == 1 ? "1 thing to look at" : std::to_string(n) + " things to look at";
-        return gigabytes(app.doctor["folder"]["free_bytes"].num()) + " free";
+            return n == 1 ? std::string(tr("1 ponto a conferir", "1 thing to look at"))
+                          : std::to_string(n) + tr(" pontos a conferir", " things to look at");
+        return gigabytes(app.doctor["folder"]["free_bytes"].num()) + tr(" livres", " free");
     }
 
     std::string discLine(const App &app)
@@ -316,32 +319,32 @@ namespace screens
     std::string toolsLine(const App &app)
     {
         if (app.busy() && app.task->kind == "tools")
-            return "Installing";
+            return tr("Instalando", "Installing");
         if (!app.doctorDone || app.doctorCached)
-            return "Checking";
+            return tr("Verificando", "Checking");
         if (app.doctorFailed())
-            return "Couldn't check";
+            return tr("Não foi possível verificar", "Couldn't check");
         if (cpuUnsupported(app))
-            return "Processor too old";
+            return tr("Processador antigo demais", "Processor too old");
         if (!app.doctor["compiler"]["ok"].boolean())
-            return "Needs installing";
+            return tr("Falta instalar", "Needs installing");
         if (!app.doctor["downloads"]["ok"].boolean())
-            return "Git missing";
-        return "Ready";
+            return tr("Falta o Git", "Git missing");
+        return tr("Pronto", "Ready");
     }
 
     std::string gameLine(const App &app)
     {
         if (app.busy() && app.task->kind == "build")
-            return "Building";
+            return tr("Compilando", "Building");
         if (!app.doctorDone || app.doctorCached)
-            return "Checking";
+            return tr("Verificando", "Checking");
         if (app.doctorFailed())
-            return "Couldn't check";
+            return tr("Não foi possível verificar", "Couldn't check");
         const launcher::Json &b = app.doctor["build"];
         if (b["current"].boolean())
-            return "Built, up to date";
-        return b["built"].boolean() ? "Needs an update" : "Not built yet";
+            return tr("Compilado e em dia", "Built, up to date");
+        return b["built"].boolean() ? tr("Precisa atualizar", "Needs an update") : tr("Ainda não compilado", "Not built yet");
     }
 
     std::string stepLine(const App &app, int step)
@@ -357,8 +360,13 @@ namespace screens
 
     const char *stepName(int step)
     {
-        static const char *names[] = {"Folder", "Disc", "Build tools", "Game"};
-        return names[std::clamp(step, 0, 3)];
+        switch (std::clamp(step, 0, 3))
+        {
+        case 0: return tr("Pasta", "Folder");
+        case 1: return tr("Arquivos", "Game files");
+        case 2: return tr("Ferramentas", "Build tools");
+        default: return tr("Jogo", "Game");
+        }
     }
 
     bool takesOver(const launcher::Task &t)
@@ -396,16 +404,21 @@ namespace screens
         const launcher::Json &info = app.doctor["build"]["info"];
         std::string opt = info["opt"].str();
         opt = opt.substr(0, opt.find(" - "));
-        const std::string kind = opt == "lto" || opt.rfind("ThinLTO", 0) == 0 ? "Standard" : opt == "none" ? "Quick build"
-                                 : opt == "pgo" || opt.find("PGO") != std::string::npos ? "Fastest" : opt;
+        const std::string kind = opt == "lto" || opt == "Standard" || opt.rfind("ThinLTO", 0) == 0 ? tr("Padrão", "Standard")
+                                 : opt == "none" || opt == "Quick build"                         ? tr("Compila rápido", "Quick build")
+                                 : opt == "pgo" || opt.find("PGO") != std::string::npos ? tr("Jogo mais rápido", "Fastest") : opt;
         std::string out;
         if (const double t = info["time"].num(); t > 0)
         {
             const double ago = double(std::time(nullptr)) - t;
             const int days = int(ago / 86400);
-            out = ago < 120 ? "Built just now" : ago < 3600 ? "Built " + std::to_string(int(ago / 60)) + " minutes ago"
-                  : ago < 86400 ? "Built " + std::to_string(int(ago / 3600)) + (ago < 7200 ? " hour ago" : " hours ago")
-                  : days == 1 ? "Built yesterday" : "Built " + std::to_string(days) + " days ago";
+            const int hours = int(ago / 3600), minutes = int(ago / 60);
+            out = ago < 120     ? std::string(tr("compilado agora há pouco", "built just now"))
+                  : ago < 3600  ? tr("compilado há ", "built ") + std::to_string(minutes) + tr(" minutos", " minutes ago")
+                  : ago < 86400 ? tr("compilado há ", "built ") + std::to_string(hours) +
+                                      (hours == 1 ? tr(" hora", " hour ago") : tr(" horas", " hours ago"))
+                  : days == 1   ? std::string(tr("compilado ontem", "built yesterday"))
+                                : tr("compilado há ", "built ") + std::to_string(days) + tr(" dias", " days ago");
         }
         if (!kind.empty())
             out += (out.empty() ? "" : "  \xC2\xB7  ") + kind;
@@ -596,16 +609,16 @@ namespace screens
 
     float header(Rect r, std::string_view eyebrowText, Color eyebrowColor, std::string_view title, std::string_view description)
     {
+        (void)eyebrowText; // the rail above already says which step this is
+        (void)eyebrowColor;
         float y = r.y;
-        if (!eyebrowText.empty())
-        {
-            ui::eyebrow(r.x, y, eyebrowColor, eyebrowText);
-            y += px(22);
-        }
-        const float ts = px(theme::kTitle);
-        const render::FontMetrics m = render::metrics(render::kFontSemibold, ts);
-        render::drawText(render::kFontSemibold, ts, r.x - px(1), y + m.ascent, theme::kText, title);
-        y += m.ascent + m.descent + px(8);
+        const float ts = px(theme::kTitle + 2);
+        const render::FontMetrics m = render::metrics(render::kFontDisplay, ts);
+        render::drawText(render::kFontDisplay, ts, r.x - px(1), y + m.ascent, theme::kText, ui::upper(title));
+        y += m.ascent + m.descent + px(4);
+        render::gradient({r.x, y, std::min(r.w, px(320)), px(2)}, theme::kPink, core::withAlpha(theme::kPink, 0), {},
+                         render::Gradient::Horizontal);
+        y += px(14);
         if (!description.empty())
             y += ui::paragraph(render::kFontBody, px(theme::kBody), {r.x, y, std::min(r.w, px(620)), 0}, theme::kDim, description) + px(4);
         return y + px(18);
@@ -618,7 +631,8 @@ namespace screens
         const float h = std::max(px(24), ui::paragraphHeight(render::kFontBody, px(theme::kBody), r.w - nameW, value, 1.4f));
         ui::paragraph(render::kFontBody, px(theme::kBody), {r.x + nameW, r.y + px(1), r.w - nameW, 0},
                       valueColor ? valueColor : theme::kText, value, 1.4f);
-        return h + px(6);
+        render::rect({r.x, r.y + h + px(4), r.w, 1}, theme::ink(0.07f));
+        return h + px(10);
     }
 
     float windowScale() { return ui::state.scale; }
@@ -718,16 +732,6 @@ namespace screens
         }
         else if (kind == "gallery")
             g_forcedMode = 100;
-        else if (kind == "gamemenu")
-        {
-            g_forcedMode = 200; // the in-game menu's screens (gamemenu.cpp), full window
-            if (!which.empty() && which[0] >= '0' && which[0] <= '6')
-                shell.gameMenuTab = which[0] - '0';
-            if (which.size() > 1 && which[1] >= '0' && which[1] <= '5')
-                shell.configSubTab = which[1] - '0'; // the Options page's tab
-            shell.gameMenuControllerLayout = which.size() > 2 && which[2] == 'L'; // and Adjust Control Layout open
-
-        }
     }
 
     void requestQuit(App &app)
@@ -837,12 +841,6 @@ namespace screens
             ui::wakeAt((steps + 1) * 0.8);
         }
 
-        if (g_forcedMode == 200)
-        {
-            drawGameMenu(window);
-            drawToasts(window);
-            return;
-        }
         if (g_forcedMode == 100)
         {
             drawBackdrop(window, 0);
@@ -871,28 +869,9 @@ namespace screens
         const Rect sidebar{window.x, window.y, px(kSidebarWidth), window.h};
         const Rect mainArea{window.x + px(kSidebarWidth), window.y, std::max(0.0f, window.w - px(kSidebarWidth)), window.h};
 
-        if (render::imageInfo(render::ImageId::Background).valid)
-        {
-            render::imageCover(mainArea, render::ImageId::Background);
-            const float scrimAlpha = 1.0f - core::clamp01((g_hero - 0.15f) / 0.85f);
-            if (scrimAlpha > 0.01f)
-            {
-                // LCS Dark Noir obsidian-to-crimson vignette wash
-                render::gradient(mainArea,
-                                 core::withAlpha(core::rgb(0x0A0A0C), 0.90f * scrimAlpha),
-                                 core::withAlpha(core::rgb(0x1F0909), 0.92f * scrimAlpha));
-            }
-            else
-            {
-                // Subtle bottom dark noir vignette for the bottom info bar on JOGO
-                render::gradient({mainArea.x, mainArea.bottom() - px(110), mainArea.w, px(110)},
-                                 core::rgb(0x070708, 0), core::rgb(0x070708, 195));
-            }
-        }
-        else
-        {
-            drawBackdrop(mainArea, g_hero, !app.gameRunning);
-        }
+        // the player's copy set up since the last look: its logo and Toni come in (checked every 2 s at most)
+        render::imagesRefresh();
+        drawBackdrop(mainArea, g_hero, !app.gameRunning);
 
         drawSidebar(sidebar);
         const float topH = drawTitleBar(window);
@@ -925,35 +904,38 @@ namespace screens
             const float boxH = px(250);
             const Rect box{window.cx() - boxW * 0.5f, window.cy() - boxH * 0.5f, boxW, boxH};
 
-            render::shadow(box.offset(0, px(10)), core::rgb(0x000000, 185), px(28), px(8));
-            render::rect(box, core::rgb(0xFBFDFE), px(6));
-            // Top Flamingo Pink header bar matching the Vice City menu
-            const Rect headR{box.x, box.y, box.w, px(52)};
-            render::rect(headR, core::rgb(0xFE7FB4), {px(6), px(6), 0, 0});
-            ui::label(render::kFontSemibold, px(16.0f), headR, core::rgb(0xFFFFFF),
-                      "SELECIONE O IDIOMA  /  SELECT LANGUAGE", ui::Align::Centre);
-
-            ui::label(render::kFontSemibold, px(14.0f), {box.x + px(24), headR.bottom() + px(22), box.w - px(48), px(22)},
-                      core::rgb(0x007A96), "Escolha o idioma da interface do VCS.rec Launcher:", ui::Align::Centre);
-            ui::label(render::kFontBody, px(13.0f), {box.x + px(24), headR.bottom() + px(44), box.w - px(48), px(20)},
-                      core::rgb(0x007A96, 190), "Choose your preferred language for the VCS.rec Launcher:", ui::Align::Centre);
+            render::shadow(box.offset(0, px(10)), theme::shade(0.8f), px(28), px(4));
+            render::rect(box, theme::kBase, px(4));
+            render::rect({box.x, box.y, box.w, px(3)}, theme::kPink, {px(4), px(4), 0, 0});
+            const Rect headR{box.x + px(28), box.y + px(22), box.w - px(56), px(34)};
+            ui::label(render::kFontDisplay, px(24.0f), headR, theme::kText, "IDIOMA  /  LANGUAGE", ui::Align::Left);
+            render::gradient({headR.x, headR.bottom() + px(6), headR.w, px(2)}, theme::kPink, core::withAlpha(theme::kPink, 0),
+                             {}, render::Gradient::Horizontal);
+            ui::label(render::kFontBody, px(14.0f), {headR.x, headR.bottom() + px(18), headR.w, px(20)}, theme::kDim,
+                      "Escolha o idioma do launcher.", ui::Align::Left);
+            ui::label(render::kFontBody, px(14.0f), {headR.x, headR.bottom() + px(38), headR.w, px(20)}, theme::kFaint,
+                      "Choose the launcher's language.", ui::Align::Left);
 
             const float btnW = px(196);
-            const float btnH = px(52);
-            const float btnY = box.bottom() - btnH - px(28);
-            const Rect ptR{box.cx() - btnW - px(10), btnY, btnW, btnH};
-            const Rect enR{box.cx() + px(10), btnY, btnW, btnH};
+            const float btnH = px(56);
+            const float btnY = box.bottom() - btnH - px(26);
+            const Rect ptR{box.cx() - btnW - px(8), btnY, btnW, btnH};
+            const Rect enR{box.cx() + px(8), btnY, btnW, btnH};
 
+            // each choice a row of the game's menus: white selection with dark ink when hovered
             auto langChoiceBtn = [&](std::string_view idStr, std::string_view titleStr, std::string_view subStr, Rect rBtn) {
                 const ui::Interaction lin = ui::interact(ui::id(idStr), rBtn, true);
                 const float h = lin.w->hover;
-                const Rect b = rBtn.scaled(1.0f - 0.04f * lin.w->press);
-                const Color bg = core::mix(core::rgb(0xE8F7FA), core::rgb(0xFE7FB4), h);
-                const Color border = core::mix(core::rgb(0x0084A1, 90), core::rgb(0xFE7FB4), h);
-                render::rectEx(b, bg, bg, px(6), border, px(1.5f));
-                const Color txtCol = core::mix(core::rgb(0x007A96), core::rgb(0xFFFFFF), h);
-                ui::label(render::kFontSemibold, px(14.5f), {b.x, b.y + px(8), b.w, px(20)}, txtCol, titleStr, ui::Align::Centre);
-                ui::label(render::kFontBody, px(11.5f), {b.x, b.y + px(27), b.w, px(16)}, txtCol, subStr, ui::Align::Centre);
+                const Rect b = rBtn.scaled(1.0f - 0.03f * lin.w->press);
+                render::rect(b, theme::kSurfaceHi);
+                if (h > 0.01f)
+                    render::gradient(b, theme::ink(0.97f * h), theme::ink(0.34f * h), {}, render::Gradient::Horizontal);
+                const Color txt = core::mix(theme::kText, theme::selectionText(), h);
+                const Color sub = core::mix(theme::kFaint, theme::selectionText(), h);
+                ui::label(render::kFontDisplay, px(17.0f), {b.x + px(16), b.y + px(8), b.w - px(32), px(22)}, txt, titleStr, ui::Align::Left);
+                ui::label(render::kFontBody, px(12.0f), {b.x + px(16), b.y + px(31), b.w - px(32), px(16)}, sub, subStr, ui::Align::Left);
+                if (lin.clicked)
+                    sound::play(sound::Sfx::Play);
                 return lin.clicked;
             };
 

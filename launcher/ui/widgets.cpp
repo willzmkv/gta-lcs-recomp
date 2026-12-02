@@ -111,48 +111,65 @@ namespace ui
         void drawBadge(float x, float cy, std::string_view badge)
         {
             const Rect r{x, std::round(cy - px(9)), badgeWidth(badge), px(18)};
-            shadow(r.offset(0, px(2)), withAlpha(theme::kPink, 0.35f), px(4), r.h * 0.5f);
-            gradient(r, theme::kPinkHi, theme::kPink, r.h * 0.5f);
+            rect(r, theme::kPink, r.h * 0.5f);
             drawText(kFontSemibold, px(kBadgeText), r.x + px(7), centredBaseline(kFontSemibold, px(kBadgeText), r), theme::kOnPink, badge);
+        }
+    }
+
+    namespace
+    {
+        // a button's words: the default face is the game menus' (Oswald capitals, a touch larger); an explicit face as asked
+        struct ButtonFace
+        {
+            Font font;
+            float size;
+            std::string text;
+        };
+        ButtonFace buttonFace(std::string_view label, float size, Font font)
+        {
+            const std::string_view text = shownText(label);
+            const float s = size > 0 ? size : px(theme::kBody);
+            if (font == kFontSemibold)
+                return {kFontDisplay, s * 1.12f, upper(text)};
+            return {font, s, std::string(text)};
         }
     }
 
     float buttonWidth(std::string_view label, char32_t icon, float size, Font font, std::string_view badge)
     {
-        const std::string_view text = shownText(label);
+        const ButtonFace f = buttonFace(label, size, font);
         const float s = size > 0 ? size : px(theme::kBody);
-        return std::ceil(measure(font, s, text) + px(36) + (icon ? s + px(10) : 0) + (badge.empty() ? 0 : badgeWidth(badge) + px(10)));
+        return std::ceil(measure(f.font, f.size, f.text) + px(36) + (icon ? s + px(10) : 0) +
+                         (badge.empty() ? 0 : badgeWidth(badge) + px(10)));
     }
 
     bool button(std::string_view label, Rect r, ButtonStyle style, char32_t icon, bool enabled, float size, Font font,
                 std::string_view badge)
     {
         const Interaction in = interact(id(label), r, true, enabled);
-        const std::string_view text = shownText(label);
+        const ButtonFace face = buttonFace(label, size, font);
         Widget &w = *in.w;
         const float s = size > 0 ? size : px(theme::kBody);
-        const float radius = std::min(px(theme::kRadiusSmall + 2), r.h * 0.5f);
-        // hovering lifts it a little; pressing sinks it back and shrinks it slightly
-        const float lift = (w.hover - w.press) * px(1);
-        Rect box = r.scaled(1.0f - 0.025f * w.press).offset(0, -lift);
+        const float radius = std::min(px(theme::kRadiusSmall), r.h * 0.5f);
+        Rect box = r.scaled(1.0f - 0.025f * w.press);
         render::pushOpacity(enabled ? 1.0f : 0.45f);
         Color textColor = theme::kText;
         switch (style)
         {
         case ButtonStyle::Primary:
-            shadow(box.offset(0, px(6)), withAlpha(theme::kPink, 0.22f + 0.30f * w.hover), px(14 + 6 * w.hover), radius);
-            gradient(box, mix(theme::kPink, rgb(0xFFFFFF), 0.10f * w.hover), mix(theme::kPinkHi, rgb(0xFFFFFF), 0.10f * w.hover),
-                     radius, Gradient::Horizontal);
-            // a highlight along the top edge: light from above
-            gradient({box.x, box.y, box.w, box.h * 0.5f}, rgb(0xFFFFFF, 40), rgb(0xFFFFFF, 0), {radius, radius, 0, 0});
+            shadow(box.offset(0, px(3)), theme::shade(0.45f + 0.15f * w.hover), px(10), radius);
+            rect(box, mix(theme::kPink, theme::kPinkHi, w.hover), radius);
             textColor = theme::kOnPink;
             break;
         case ButtonStyle::Secondary:
-            rectEx(box, mix(theme::kSurfaceHi, theme::kSurfaceTop, w.hover), mix(theme::kSurfaceHi, theme::kSurfaceTop, w.hover * 0.6f),
-                   radius, theme::ink(0.07f + 0.06f * w.hover), hairline());
+            // the game menus' row: dark, the white selection when hovered
+            rect(box, theme::ink(0.07f), radius);
+            if (w.hover > 0.01f)
+                gradient(box, theme::ink(0.97f * w.hover), theme::ink(0.34f * w.hover), radius, Gradient::Horizontal);
+            textColor = mix(theme::kText, theme::selectionText(), w.hover);
             break;
         case ButtonStyle::Ghost:
-            rect(box, theme::ink(0.07f * w.hover + 0.04f * w.press), radius);
+            rect(box, theme::ink(0.06f * w.hover + 0.04f * w.press), radius);
             textColor = mix(theme::kDim, theme::kText, w.hover);
             break;
         case ButtonStyle::Danger:
@@ -161,16 +178,16 @@ namespace ui
             textColor = mix(theme::kDangerText, theme::kText, 0.6f * w.hover);
             break;
         }
-        const float textW = measure(font, s, text);
+        const float textW = measure(face.font, face.size, face.text);
         const float iconW = icon ? s + px(10) : 0;
         const float badgeW = badge.empty() ? 0 : badgeWidth(badge) + px(10);
         float x = std::floor(box.cx() - (textW + iconW + badgeW) * 0.5f);
         if (icon)
         {
-            drawIcon(kFontIcons, s * 0.95f, x + s * 0.5f, box.cy(), textColor, icon);
+            ui::icon(icon, s * 0.95f, x + s * 0.5f, box.cy(), textColor);
             x += iconW;
         }
-        drawText(font, s, x, centredBaseline(font, s, box), textColor, text);
+        drawText(face.font, face.size, x, centredBaseline(face.font, face.size, box), textColor, face.text);
         if (!badge.empty())
             drawBadge(x + textW + px(10), box.cy(), badge);
         render::popOpacity();
@@ -257,7 +274,7 @@ namespace ui
             w.spring.snap(selected ? 1.0f : 0.0f);
         spring(w.spring, selected ? 1.0f : 0.0f, 520, 0.6f);
         rect(r, theme::ink(0.035f * w.hover + 0.03f * core::clamp01(w.spring.value)), px(10));
-        const float cx = r.x + px(22), cy = r.y + px(detail.empty() ? 0 : 0) + r.h * 0.5f;
+        const float cx = r.x + px(22), cy = r.y + r.h * 0.5f;
         const float ring = px(9);
         outline({cx - ring, cy - ring, ring * 2, ring * 2}, mix(theme::kFaint, theme::kPink, core::clamp01(w.spring.value)),
                 px(1.6f), ring);
@@ -278,50 +295,87 @@ namespace ui
         return in.clicked && enabled;
     }
 
+    // Upper case for the display face (Oswald): ASCII and Latin-1 letters (the PT-BR accents), the rest as is
+    std::string upper(std::string_view text)
+    {
+        std::string out;
+        out.reserve(text.size());
+        for (size_t i = 0; i < text.size(); ++i)
+        {
+            const unsigned char c = static_cast<unsigned char>(text[i]);
+            if (c >= 'a' && c <= 'z')
+                out.push_back(char(c - 32));
+            else if (c == 0xC3 && i + 1 < text.size())
+            {
+                unsigned char n = static_cast<unsigned char>(text[i + 1]);
+                if (n >= 0xA0 && n <= 0xBE && n != 0xB7) // à..þ except ÷
+                    n = static_cast<unsigned char>(n - 0x20);
+                out.push_back(char(c));
+                out.push_back(char(n));
+                ++i;
+            }
+            else
+                out.push_back(char(c));
+        }
+        return out;
+    }
+
+    // JOGAR: the one crimson block on the page, its label in the game menus' Oswald
+    void icon(char32_t glyph, float size, float cx, float cy, Color color)
+    {
+        using namespace theme::icon;
+        ImageId id = ImageId::Count;
+        switch (glyph)
+        {
+        case kPlayFilled: id = ImageId::GlyphStart; break;
+        case kFolder:
+        case kOpenFile:
+        case kOpen: id = ImageId::GlyphLoad; break;
+        case kCrossedTools:
+        case kRepair: id = ImageId::GlyphSave; break;
+        case kSync:
+        case kRefresh: id = ImageId::GlyphResume; break;
+        case kChip: id = ImageId::GlyphDisplay; break;
+        case kSettings: id = ImageId::GlyphSettings; break;
+        case kInfo: id = ImageId::GlyphHelp; break;
+        default: break;
+        }
+        if (id != ImageId::Count && imageInfo(id).valid)
+        {
+            const float s = size * 1.18f; // the glyphs sit inside their square with a margin
+            image({std::round(cx - s * 0.5f), std::round(cy - s * 0.5f), s, s}, id, {}, color);
+            return;
+        }
+        drawIcon(kFontIcons, size, cx, cy, color, glyph);
+    }
+
     bool playGameButton(std::string_view label, Rect r, char32_t icon, bool enabled)
     {
         const Interaction in = interact(id(label), r, true, enabled);
-        const std::string_view text = shownText(label);
+        const std::string text = upper(shownText(label));
         Widget &w = *in.w;
 
-        const float radius = px(4.0f);
+        const float radius = px(3.0f);
         const float lift = (w.hover - w.press) * px(1.5f);
         const Rect box = r.scaled(1.0f - 0.03f * w.press).offset(0, -lift);
 
         render::pushOpacity(enabled ? 1.0f : 0.50f);
+        shadow(box.offset(0, px(6)), theme::shade(0.70f), px(14), radius);
+        rect(box, mix(theme::kPink, theme::kPinkHi, w.hover), radius);
+        gradient({box.x, box.y, box.w, box.h * 0.55f}, rgb(0xFFFFFF, 26), rgb(0xFFFFFF, 0), {radius, radius, 0, 0});
 
-        // Soft drop shadow + outer LCS Crimson glow
-        shadow(box.offset(0, px(5)), rgb(0x000000, 170), px(16), radius);
-        shadow(box.offset(0, px(2)),
-               withAlpha(mix(rgb(0xD91E18), rgb(0xFF2E24), w.hover), 0.48f + 0.35f * w.hover),
-               px(18 + 8 * w.hover), radius);
-
-        // Crimson gradient (#E5251E -> #A8120D), brightening on hover, with translucent white border rgba(255,255,255,0.50)
-        const Color topFill = mix(rgb(0xE5251E), rgb(0xFF2E24), w.hover);
-        const Color botFill = mix(rgb(0xA8120D), rgb(0xC91812), w.hover);
-        const Color borderCol = mix(rgb(0xFFFFFF, 128), rgb(0xFFFFFF, 215), w.hover);
-        rectEx(box, topFill, botFill, radius, borderCol, px(1.5f));
-
-        // Left pure-white accent stripe
-        rect({box.x + px(1), box.y + px(1), px(4.5f), box.h - px(2)}, mix(rgb(0xFFFFFF, 190), rgb(0xFFFFFF, 255), w.hover));
-
-        const float fontSize = px(18.5f);
-        const float iconSize = px(20.0f);
+        const float fontSize = px(23.0f);
+        const float iconSize = px(19.0f);
         const float gap = px(12.0f);
-        const float textW = measure(kFontSemibold, fontSize, text);
+        const float textW = measure(kFontDisplay, fontSize, text);
         const float totalW = (icon ? iconSize + gap : 0.0f) + textW;
         float x = std::floor(box.cx() - totalW * 0.5f);
-        const Color shadowCol = rgb(0x3A0404, 190);
         if (icon)
         {
-            const float iconCx = x + iconSize * 0.5f + px(1.5f);
-            drawIcon(kFontIcons, iconSize, iconCx, box.cy() + px(1.5f), shadowCol, icon);
-            drawIcon(kFontIcons, iconSize, iconCx, box.cy(), rgb(0xFFFFFF), icon);
+            ui::icon(icon, iconSize, x + iconSize * 0.5f, box.cy(), theme::kOnPink);
             x += iconSize + gap;
         }
-        const float baseY = centredBaseline(kFontSemibold, fontSize, box);
-        drawText(kFontSemibold, fontSize, x, baseY + px(1.5f), shadowCol, text);
-        drawText(kFontSemibold, fontSize, x, baseY, rgb(0xFFFFFF), text);
+        drawText(kFontDisplay, fontSize, x, centredBaseline(kFontDisplay, fontSize, box), theme::kOnPink, text);
         render::popOpacity();
         focusRing(r, w.focus, radius);
 
@@ -333,61 +387,40 @@ namespace ui
         return false;
     }
 
+    // The Home's action stack, as the game's pause hub: a dark row; hovered, the menus' white selection with dark ink
     bool rockstarButton(std::string_view idLabel, Rect r, char32_t icon, std::string_view line1,
                         std::string_view line2, bool enabled)
     {
         const Interaction in = interact(id(idLabel), r, true, enabled);
         Widget &w = *in.w;
-        const float radius = px(3);
-        const float lift = (w.hover - w.press) * px(1.2f);
-        const Rect box = r.scaled(1.0f - 0.025f * w.press).offset(0, -lift);
+        const float lift = (w.hover - w.press) * px(1.0f);
+        const Rect box = r.scaled(1.0f - 0.02f * w.press).offset(0, -lift);
 
         render::pushOpacity(enabled ? 1.0f : 0.48f);
-        shadow(box.offset(0, px(4)), rgb(0x000000, 165), px(12), radius);
+        shadow(box.offset(0, px(4)), theme::shade(0.55f), px(10), 0);
+        rect(box, withAlpha(theme::kBase, 0.86f));
         if (w.hover > 0.01f)
-            shadow(box.offset(0, px(2)), withAlpha(rgb(0xD91E18), 0.42f * w.hover), px(12), radius);
+            gradient(box, theme::ink(0.97f * w.hover), theme::ink(0.34f * w.hover), {}, Gradient::Horizontal);
+        rect({box.x, box.bottom() - 1, box.w, 1}, theme::ink(0.10f * (1.0f - w.hover)));
 
-        // Dark Noir translucent surface (#141418 -> #0D0D10) shifting to Crimson (#D91E18 -> #9E110C) on hover
-        const Color topFill = mix(rgb(0x16161C, 228), rgb(0xD91E18, 248), w.hover);
-        const Color botFill = mix(rgb(0x0D0D10, 224), rgb(0x9E110C, 248), w.hover);
-        const Color borderCol = mix(rgb(0xFFFFFF, 52), rgb(0xFFFFFF, 210), w.hover);
-        rectEx(box, topFill, botFill, radius, borderCol, px(1.3f));
-
-        // Left signature LCS Crimson stripe (brightening to white on hover)
-        const Color stripeCol = mix(rgb(0xD91E18), rgb(0xFFFFFF), w.hover);
-        rect({box.x, box.y, px(5.0f), box.h}, stripeCol);
-
-        const Color fgCol = mix(rgb(0xEBEBF0), rgb(0xFFFFFF), w.hover);
-
-        // Left icon: if Steam, use the official circular Steam vector logo from steam.png; otherwise MDL2 font glyph
-        const float iconCx = box.x + px(32);
+        const Color fgCol = mix(theme::kDim, theme::selectionText(), w.hover);
+        const float iconCx = box.x + px(30);
         if (icon == theme::icon::kSteam)
         {
-            const float steamSz = px(22.0f);
+            const float steamSz = px(21.0f);
             image({iconCx - steamSz * 0.5f, box.cy() - steamSz * 0.5f, steamSz, steamSz}, ImageId::SteamLogo, {}, fgCol);
         }
         else
-        {
-            drawIcon(kFontIcons, px(23), iconCx, box.cy(), fgCol, icon);
-        }
+            ui::icon(icon, px(20), iconCx, box.cy(), fgCol);
 
-        // Right uppercase text (1 or 2 lines)
-        const float textX = box.x + px(58);
-        const float textW = box.right() - textX - px(10);
-        const float fontSize = px(12.5f);
-        if (line2.empty())
-        {
-            label(kFontSemibold, fontSize, {textX, box.y, textW, box.h}, fgCol, line1, Align::Left);
-        }
-        else
-        {
-            const float lineH = px(15.0f);
-            const float topY = box.cy() - lineH;
-            label(kFontSemibold, fontSize, {textX, topY, textW, lineH}, fgCol, line1, Align::Left);
-            label(kFontSemibold, fontSize, {textX, box.cy(), textW, lineH}, fgCol, line2, Align::Left);
-        }
+        // one line, upper case: "SELECIONAR JOGO"
+        std::string text = upper(line1);
+        if (!line2.empty())
+            text += " " + upper(line2);
+        const float textX = box.x + px(54);
+        label(kFontDisplay, px(15.5f), {textX, box.y, box.right() - textX - px(10), box.h}, fgCol, text, Align::Left);
         render::popOpacity();
-        focusRing(r, w.focus, radius);
+        focusRing(r, w.focus, 0);
 
         if (in.clicked && enabled)
         {
@@ -462,86 +495,87 @@ namespace ui
         switch (impact)
         {
         case PerfImpact::Zero:
-        case PerfImpact::Low: col = rgb(0x2EE59D); break;
-        case PerfImpact::Medium: col = rgb(0xFFB020); break;
-        case PerfImpact::High: col = rgb(0xFF5C77); break;
-        case PerfImpact::Extreme: col = rgb(0xFF2A55); break;
+        case PerfImpact::Low: col = theme::kTeal; break;
+        case PerfImpact::Medium: col = theme::kAmber; break;
+        case PerfImpact::High: col = theme::kRed; break;
+        case PerfImpact::Extreme: col = theme::kPinkHi; break;
         }
         rectEx(r, withAlpha(col, 0.14f), withAlpha(col, 0.10f), r.h * 0.5f, withAlpha(col, 0.38f), hairline());
         circle(r.x + px(10), r.cy(), px(3.2f), col);
         label(kFontSemibold, px(10.5f), {r.x + px(18), r.y, r.w - px(24), r.h}, col, text, Align::Left);
     }
 
-    // ---- Classic 1980s GTA: Vice City Menu Components & C64 Terminal ----------------------------------------------
+    // ---- the game menus' rows, sub-tabs, slider and switch; the build log --------------------------------------
+    // (the "vc" names are historical)
 
     namespace
     {
         void drawVcChevron(float cx, float cy, bool rightDir, Color col, float scale = 1.0f)
         {
-            const float dx = px(4.5f) * scale * (rightDir ? 1.0f : -1.0f);
-            const float dy = px(7.5f) * scale;
-            const float thick = px(2.5f);
+            const float dx = px(4.0f) * scale * (rightDir ? 1.0f : -1.0f);
+            const float dy = px(6.5f) * scale;
+            const float thick = px(2.0f);
             line(cx - dx, cy - dy, cx + dx, cy, thick, col);
             line(cx + dx, cy, cx - dx, cy + dy, thick, col);
         }
 
+        // a row as the game's settings draw them: a hairline under it; hovered or held, the white selection fading to
+        // translucent (dark ink on it, rowInk)
         void drawVcRowStripe(Rect r, int rowIndex, float hover, float press)
         {
-            const Color baseBg = (rowIndex % 2 == 0) ? rgb(0x16161B, 240) : rgb(0x1C1C22, 240);
-            const Color hoverBg = rgb(0x2E1111, 248);
-            const Color fill = mix(baseBg, hoverBg, hover * 0.85f + press * 0.15f);
-            rect(r, fill);
-            if (hover > 0.01f)
-            {
-                rect({r.x, r.y, px(4.5f) * hover, r.h}, rgb(0xE5251E));
-            }
+            (void)rowIndex;
+            const float sel = core::clamp01(hover * 0.9f + press * 0.1f);
+            rect({r.x, r.bottom() - 1, r.w, 1}, theme::ink(0.10f * (1.0f - sel)));
+            if (sel > 0.01f)
+                gradient(r, theme::ink(0.97f * sel), theme::ink(0.34f * sel), {}, Gradient::Horizontal);
+        }
+
+        // the ink on a row: white, dark on the selection
+        Color rowInk(float hover) { return mix(theme::kText, theme::selectionText(), core::clamp01(hover)); }
+        Color rowInkDim(float hover) { return mix(theme::kDim, theme::selectionText(), core::clamp01(hover)); }
+
+        // a chip slanted as the game's tab chips: a parallelogram leaning right
+        void slantQuad(Rect r, float lean, Color c)
+        {
+            const float q[8] = {r.x + lean, r.y, r.right(), r.y, r.right() - lean, r.bottom(), r.x, r.bottom()};
+            quad(q, c);
+        }
+        void slantOutline(Rect r, float lean, Color c, float t)
+        {
+            line(r.x + lean, r.y, r.right(), r.y, t, c);
+            line(r.right(), r.y, r.right() - lean, r.bottom(), t, c);
+            line(r.right() - lean, r.bottom(), r.x, r.bottom(), t, c);
+            line(r.x, r.bottom(), r.x + lean, r.y, t, c);
         }
     }
 
+    // the game's slider: a thin track, crimson filled up to a white marker
     void vcSliderTrack(Rect track, float t, float pressed, float s)
     {
-        const float trackH = track.h;
-        rectEx(track, rgb(0x2C2C35), rgb(0x2C2C35), trackH * 0.5f, rgb(0x555562, 160), 1.0f);
-        const float fillW = std::max(trackH, track.w * core::clamp01(t));
-        if (t > 0.002f)
-        {
-            gradient({track.x, track.y, fillW, track.h}, rgb(0xD91E18), rgb(0xFF2E24), trackH * 0.5f, Gradient::Horizontal);
-        }
-
-        // LCS Crimson & White double-ring target knob (◎)
-        const float knobX = track.x + track.w * core::clamp01(t);
-        const float knobCy = track.cy();
-        const float outerR = px(10.5f) * s * (1.0f + 0.08f * pressed);
-        shadow({knobX - outerR, knobCy - outerR + px(1) * s, outerR * 2, outerR * 2}, rgb(0x000000, 140), px(4) * s, outerR);
-        circle(knobX, knobCy, outerR, rgb(0xFFFFFF));
-        outline({knobX - outerR, knobCy - outerR, outerR * 2, outerR * 2}, rgb(0xD91E18), px(2.2f) * s, outerR);
-        circle(knobX, knobCy, outerR * 0.50f, pressed > 0.5f ? rgb(0xFF2E24) : rgb(0xD91E18));
+        const Rect thin{track.x, track.cy() - px(2.5f) * s, track.w, px(5) * s};
+        rect(thin, theme::ink(0.16f));
+        const float fillW = thin.w * core::clamp01(t);
+        if (fillW > 0.5f)
+            rect({thin.x, thin.y, fillW, thin.h}, mix(theme::kPink, theme::kPinkHi, pressed));
+        const float kx = thin.x + fillW;
+        const float kh = px(16) * s * (1.0f + 0.1f * pressed);
+        shadow({kx - px(1.5f) * s, track.cy() - kh * 0.5f + px(1), px(3) * s, kh}, theme::shade(0.5f), px(2), 0);
+        rect({kx - px(1.5f) * s, track.cy() - kh * 0.5f, px(3) * s, kh}, rgb(0xFFFFFF));
     }
 
+    // the game's switch: a crimson pill when on, a white knob
     void vcToggleSwitch(Rect togR, float t, float hover, float s)
     {
-        const float trackRadius = px(7.0f) * s;
-        // OFF track: Dark Graphite (#32323C) | ON track: LCS Crimson (#D91E18 -> #FF2E24)
-        const Color trackOffCol = mix(rgb(0x32323C), rgb(0x42424F), hover);
-        const Color trackOnCol = mix(rgb(0xD91E18), rgb(0xFF2E24), hover);
-        const Color trackCol = mix(trackOffCol, trackOnCol, t);
-        const Color trackBorder = mix(rgb(0x555562, 200), rgb(0x9E110C, 230), t);
-
-        shadow(togR.offset(0, px(1) * s), rgb(0x000000, 120), px(4) * s, trackRadius);
-        rectEx(togR, trackCol, trackCol, trackRadius, trackBorder, 1.2f * s);
-
-        const float knobPad = px(2.5f) * s;
-        const float knobSize = togR.h - knobPad * 2;
-        const float knobX = togR.x + knobPad + t * (togR.w - knobPad * 2 - knobSize);
-        const float knobY = togR.y + knobPad;
-        const Rect knobR{knobX, knobY, knobSize, knobSize};
-        const float knobCorner = px(3.5f) * s;
-
-        shadow(knobR.offset(0, px(1.5f) * s), rgb(0x000000, 130), px(4) * s, knobCorner);
-        rectEx(knobR, rgb(0xFFFFFF), rgb(0xE8E8EC), knobCorner, rgb(0xCFCFD6), 1.0f * s);
-        rectEx(knobR.inset(px(1.5f) * s), rgb(0xFFFFFF, 240), rgb(0xE2E2E8, 240), px(2.5f) * s, rgb(0xFFFFFF, 180), 0.8f * s);
+        const float radius = togR.h * 0.5f;
+        rect(togR, mix(mix(theme::ink(0.22f), theme::ink(0.30f), hover), mix(theme::kPink, theme::kPinkHi, hover), t), radius);
+        const float pad = px(3) * s;
+        const float knob = togR.h - pad * 2;
+        const float kx = togR.x + pad + t * (togR.w - pad * 2 - knob);
+        shadow({kx, togR.y + pad + px(1) * s, knob, knob}, theme::shade(0.5f), px(2) * s, knob * 0.5f);
+        circle(kx + knob * 0.5f, togR.cy(), knob * 0.5f, rgb(0xFFFFFF));
     }
 
+    // a sub-tab: one of the game's slanted chips - white with dark ink when chosen, outlined otherwise
     bool vcSubTab(std::string_view idLabel, Rect r, std::string_view text, bool active)
     {
         const Interaction in = interact(id(idLabel), r, true);
@@ -550,18 +584,23 @@ namespace ui
             w.t = active ? 1.0f : 0.0f;
         animate(w.t, active ? 1.0f : 0.0f, 18.0f);
 
-        const Color inactiveBg = mix(rgb(0x18181E, 235), rgb(0x281414, 242), w.hover);
-        const Color activeBg = rgb(0xC41914);
-        const Color bg = mix(inactiveBg, activeBg, w.t);
-        rect(r.scaled(1.0f - 0.03f * w.press), bg);
+        const float lean = std::min(px(10.0f), r.h * 0.28f);
+        const Rect chip = r.inset(px(3), px(5)).scaled(1.0f - 0.03f * w.press);
+        if (w.t < 0.99f)
+        {
+            slantQuad(chip, lean, theme::ink(0.10f * w.hover));
+            slantOutline(chip, lean, theme::ink(0.28f + 0.2f * w.hover), hairline());
+        }
+        if (w.t > 0.01f)
+            slantQuad(chip, lean, withAlpha(theme::current.ink, w.t * core::alphaOf(theme::current.ink)));
 
-        if (w.t < 0.9f)
-            rect({r.right() - 1, r.y + px(6), 1, r.h - px(12)}, rgb(0xD91E18, 65));
-
-        const Color textCol = mix(rgb(0xDCDCE2), rgb(0xFFFFFF), std::max(w.hover * 0.5f, w.t));
-        const float fontSize = (r.w < px(135.0f)) ? px(11.0f) : px(13.0f);
-        const float padX = (r.w < px(135.0f)) ? px(3.0f) : px(6.0f);
-        label(kFontSemibold, fontSize, r.inset(padX, 0), textCol, text, Align::Centre);
+        const Color textCol = mix(mix(theme::kDim, theme::kText, w.hover), theme::selectionText(), w.t);
+        const std::string caps = upper(text);
+        const Rect textR = chip.inset(lean * 0.5f + px(6), 0);
+        float fontSize = (r.w < px(135.0f)) ? px(12.5f) : px(14.0f);
+        while (fontSize > px(10.5f) && measure(kFontDisplay, fontSize, caps) > textR.w)
+            fontSize -= px(0.5f);
+        label(kFontDisplay, fontSize, textR, textCol, caps, Align::Centre);
         focusRing(r, w.focus, px(2));
 
         if (in.clicked)
@@ -595,8 +634,8 @@ namespace ui
         render::pushOpacity(enabled ? 1.0f : 0.48f);
         drawVcRowStripe(r, rowIndex, hover, press);
 
-        const Color tealText = mix(rgb(0xDCDCE2), rgb(0xFFFFFF), hover);
-        label(kFontSemibold, px(14.5f), {r.x + px(22), r.y, ctrlR.x - r.x - px(30), r.h}, tealText, title, Align::Left);
+        const Color tealText = rowInk(hover);
+        label(kFontBody, px(15.0f), {r.x + px(20), r.y, ctrlR.x - r.x - px(28), r.h}, tealText, title, Align::Left);
 
         const int n = std::max(1, int(options.size()));
         selected = std::clamp(selected, 0, n - 1);
@@ -616,18 +655,78 @@ namespace ui
         if (changed)
             sound::play(sound::Sfx::Nav);
 
-        const Color prevCol = mix(rgb(0xDCDCE2), rgb(0xFF3B30), prevIn.w->hover);
-        const Color nextCol = mix(rgb(0xDCDCE2), rgb(0xFF3B30), nextIn.w->hover);
+        const Color prevCol = mix(rowInkDim(hover), theme::kPink, prevIn.w->hover);
+        const Color nextCol = mix(rowInkDim(hover), theme::kPink, nextIn.w->hover);
         drawVcChevron(prevHit.cx(), prevHit.cy(), false, prevCol, 1.0f - 0.08f * prevIn.w->press);
         drawVcChevron(nextHit.cx(), nextHit.cy(), true, nextCol, 1.0f - 0.08f * nextIn.w->press);
 
         const std::string_view shownVal = options.empty() ? std::string_view("-") : std::string_view(options[size_t(selected)]);
-        label(kFontSemibold, px(14.5f), valHit.inset(px(4), 0), tealText, shownVal, Align::Centre);
+        label(kFontBody, px(15.0f), valHit.inset(px(4), 0), tealText, shownVal, Align::Centre);
 
         render::popOpacity();
         focusRing(ctrlR.inset(px(2)), prevIn.w->focus, px(4));
         popId();
         return changed;
+    }
+
+    bool vcToggleRow(std::string_view idLabel, Rect r, int rowIndex, std::string_view title, int &value,
+                     bool *hoveredOut, bool enabled)
+    {
+        pushId(idLabel);
+        const Interaction in = interact(id("#row"), r, true, enabled);
+        Widget &w = *in.w;
+        if (hoveredOut && w.hover > 0.1f)
+            *hoveredOut = true;
+        bool changed = false;
+        if (enabled && (in.clicked || (w.focus > 0.5f && (platform::input.key(platform::kKeyLeft) ||
+                                                          platform::input.key(platform::kKeyRight)))))
+        {
+            value = value ? 0 : 1;
+            changed = true;
+            sound::play(sound::Sfx::Nav);
+        }
+        if (w.fresh)
+            w.spring.snap(value ? 1.0f : 0.0f);
+        spring(w.spring, value ? 1.0f : 0.0f, 520, 0.72f);
+
+        render::pushOpacity(enabled ? 1.0f : 0.48f);
+        drawVcRowStripe(r, rowIndex, w.hover, w.press);
+        const float togW = px(52), togH = px(26);
+        const Rect togR{r.right() - px(20) - togW, std::floor(r.cy() - togH * 0.5f), togW, togH};
+        label(kFontBody, px(15.0f), {r.x + px(20), r.y, togR.x - r.x - px(28), r.h}, rowInk(w.hover), title, Align::Left);
+        vcToggleSwitch(togR, core::clamp01(w.spring.value), w.hover);
+        render::popOpacity();
+        focusRing(r.inset(px(2)), w.focus, px(4));
+        popId();
+        return changed;
+    }
+
+    bool vcKeyRow(std::string_view idLabel, Rect r, int rowIndex, std::string_view title, std::string_view keyName,
+                  bool waiting, bool *hoveredOut)
+    {
+        pushId(idLabel);
+        const Interaction in = interact(id("#row"), r, true, true);
+        Widget &w = *in.w;
+        if (hoveredOut && w.hover > 0.1f)
+            *hoveredOut = true;
+        const bool clicked = in.clicked || (w.focus > 0.5f && platform::input.key(platform::kKeyEnter));
+        drawVcRowStripe(r, rowIndex, w.hover, w.press);
+        const float keyW = std::min(px(260), r.w * 0.42f);
+        label(kFontBody, px(15.0f), {r.x + px(20), r.y, r.w - keyW - px(48), r.h}, rowInk(w.hover), title, Align::Left);
+        label(kFontSemibold, px(14.5f), {r.right() - px(20) - keyW, r.y, keyW, r.h},
+              waiting ? theme::kPink : rowInk(w.hover), keyName, Align::Right);
+        focusRing(r.inset(px(2)), w.focus, px(4));
+        popId();
+        return clicked;
+    }
+
+    void vcSectionRow(Rect r, std::string_view title)
+    {
+        const float textH = px(24);
+        const Rect textR{r.x + px(4), r.bottom() - textH - px(12), r.w - px(8), textH};
+        label(kFontDisplay, px(17.0f), textR, theme::kText, upper(title), Align::Left);
+        gradient({textR.x, r.bottom() - px(6), r.w * 0.6f, px(2)}, theme::kPink, withAlpha(theme::kPink, 0), {},
+                 Gradient::Horizontal);
     }
 
     bool vcSliderRow(std::string_view idLabel, Rect r, int rowIndex, std::string_view title, int &value, int minVal,
@@ -704,21 +803,21 @@ namespace ui
         render::pushOpacity(enabled ? 1.0f : 0.48f);
         drawVcRowStripe(r, rowIndex, hover, float(w.value));
 
-        const Color tealText = mix(rgb(0xDCDCE2), rgb(0xFFFFFF), hover);
-        label(kFontSemibold, px(14.5f), {r.x + px(22), r.y, ctrlR.x - r.x - px(30), r.h}, tealText, title, Align::Left);
+        const Color tealText = rowInk(hover);
+        label(kFontBody, px(15.0f), {r.x + px(20), r.y, ctrlR.x - r.x - px(28), r.h}, tealText, title, Align::Left);
 
-        drawVcChevron(decHit.cx(), decHit.cy(), false, mix(rgb(0xDCDCE2), rgb(0xFF3B30), decIn.w->hover), 0.85f);
-        drawVcChevron(incHit.cx(), incHit.cy(), true, mix(rgb(0xDCDCE2), rgb(0xFF3B30), incIn.w->hover), 0.85f);
+        drawVcChevron(decHit.cx(), decHit.cy(), false, mix(rowInkDim(hover), theme::kPink, decIn.w->hover), 0.85f);
+        drawVcChevron(incHit.cx(), incHit.cy(), true, mix(rowInkDim(hover), theme::kPink, incIn.w->hover), 0.85f);
 
         const float trackH = px(8);
         const Rect track{trackHit.x + px(10), trackHit.cy() - trackH * 0.5f, trackHit.w - px(20), trackH};
-        vcSliderTrack(track, w.t, w.value);
+        vcSliderTrack(track, w.t, float(w.value));
 
         std::string valText = std::to_string(value);
         if (!suffix.empty())
             valText += std::string(suffix);
-        label(kFontMono, px(13.0f), {incHit.right() + px(2), r.y, valW - px(6), r.h},
-              mix(tealText, rgb(0xFF3B30), float(w.value)), valText, Align::Right);
+        label(kFontBody, px(14.0f), {incHit.right() + px(2), r.y, valW - px(6), r.h},
+              mix(tealText, theme::kPink, float(w.value)), valText, Align::Right);
 
         render::popOpacity();
         focusRing(trackHit, w.focus, px(4));
@@ -828,37 +927,27 @@ namespace ui
         // --- DRAW GRAPHICAL TOGGLE SWITCH (Reference: uploaded_media_1794748945526.png) ---
         vcToggleSwitch(togR, togT, togIn.w->hover);
 
-        const Color tealText = mix(rgb(0xDCDCE2), rgb(0xFFFFFF), hover);
+        const Color tealText = rowInk(hover);
         const float titleX = togR.right() + px(18);
-        label(kFontSemibold, px(14.0f), {titleX, r.y, ctrlR.x - titleX - px(14), r.h}, tealText, title, Align::Left);
+        label(kFontBody, px(15.0f), {titleX, r.y, ctrlR.x - titleX - px(14), r.h}, tealText, title, Align::Left);
 
         render::pushOpacity(modEnabled ? 1.0f : 0.42f);
-        drawVcChevron(decHit.cx(), decHit.cy(), false, mix(rgb(0xDCDCE2), rgb(0xFF3B30), decIn.w->hover), 0.80f);
-        drawVcChevron(incHit.cx(), incHit.cy(), true, mix(rgb(0xDCDCE2), rgb(0xFF3B30), incIn.w->hover), 0.80f);
+        drawVcChevron(decHit.cx(), decHit.cy(), false, mix(rowInkDim(hover), theme::kPink, decIn.w->hover), 0.80f);
+        drawVcChevron(incHit.cx(), incHit.cy(), true, mix(rowInkDim(hover), theme::kPink, incIn.w->hover), 0.80f);
 
         const float trackH = px(8);
         const Rect track{trackHit.x + px(13), trackHit.cy() - trackH * 0.5f, trackHit.w - px(26), trackH};
-        rectEx(track, rgb(0x2C2C35), rgb(0x2C2C35), trackH * 0.5f, rgb(0x555562, 150), 1.0f);
-        const float fillW = std::max(trackH, track.w * core::clamp01(sw.t));
-        if (sw.t > 0.002f)
-            gradient({track.x, track.y, fillW, track.h}, rgb(0xD91E18), rgb(0xFF2E24), trackH * 0.5f, Gradient::Horizontal);
-
-        const float kX = track.x + track.w * core::clamp01(sw.t);
-        const float kCy = track.cy();
-        const float outerR = px(9.2f) * (1.0f + 0.08f * float(sw.value));
-        circle(kX, kCy, outerR, rgb(0xFFFFFF));
-        outline({kX - outerR, kCy - outerR, outerR * 2, outerR * 2}, rgb(0xD91E18), px(2.2f), outerR);
-        circle(kX, kCy, outerR * 0.50f, sw.value ? rgb(0xFF2E24) : rgb(0xD91E18));
+        vcSliderTrack(track, sw.t, float(sw.value));
 
         std::string valText = std::to_string(sliderValue);
         if (!suffix.empty())
             valText += std::string(suffix);
-        label(kFontMono, px(12.5f), {incHit.right() + px(2), r.y, valW - px(6), r.h},
-              mix(tealText, rgb(0xFF3B30), float(sw.value)), valText, Align::Right);
+        label(kFontBody, px(14.0f), {incHit.right() + px(2), r.y, valW - px(6), r.h},
+              mix(tealText, theme::kPink, float(sw.value)), valText, Align::Right);
         render::popOpacity();
 
         render::popOpacity();
-        focusRing(togR, tw.focus, px(7.0f)); // the switch's track radius (vcToggleSwitch)
+        focusRing(togR, tw.focus, togR.h * 0.5f); // the switch's pill
         focusRing(trackHit, sw.focus, px(2));
         popId();
         return changed;
@@ -875,13 +964,13 @@ namespace ui
         render::pushOpacity(enabled ? 1.0f : 0.48f);
         drawVcRowStripe(r, rowIndex, w.hover, w.press);
 
-        const Color tealText = mix(rgb(0xDCDCE2), rgb(0xFFFFFF), w.hover);
-        label(kFontSemibold, px(14.5f), {r.x + px(22), r.y, r.w * 0.58f, r.h}, tealText, title, Align::Left);
+        const Color tealText = rowInk(w.hover);
+        label(kFontBody, px(15.0f), {r.x + px(20), r.y, r.w * 0.58f, r.h}, tealText, title, Align::Left);
 
         if (!rightText.empty())
         {
-            const Color rc = rightColor ? rightColor : mix(rgb(0xB5B5BC), rgb(0xFF3B30), w.hover);
-            label(kFontSemibold, px(13.5f), {r.x + r.w * 0.52f, r.y, r.w * 0.48f - px(22), r.h}, rc, rightText, Align::Right);
+            const Color rc = rightColor ? mix(rightColor, theme::selectionText(), w.hover) : rowInkDim(w.hover);
+            label(kFontBody, px(14.0f), {r.x + r.w * 0.52f, r.y, r.w * 0.48f - px(20), r.h}, rc, rightText, Align::Right);
         }
         render::popOpacity();
         focusRing(r.inset(px(2)), w.focus, px(4));
@@ -894,101 +983,56 @@ namespace ui
         return false;
     }
 
+    // The build's log on Home: a dark panel under a crimson rule, the status in Oswald, the tools' own lines in mono
+    // (the name is historical)
     void c64TerminalView(Id wid, Rect r, const std::deque<std::string> &lines, std::string_view statusRight,
                          float progress01, bool finished, bool *closeClicked)
     {
-        // LCS Noir Terminal: deep obsidian #0A0A0C, double crimson border #D91E18, crimson header bar with white text
-        constexpr Color kNoirBorder = rgb(0xD91E18);
-        constexpr Color kNoirInnerBorder = rgb(0x9E110C);
-        constexpr Color kNoirScreen = rgb(0x0A0A0C);
-        constexpr Color kNoirText = rgb(0xDCDCE2);
-        constexpr Color kNoirBright = rgb(0xFFFFFF);
-        constexpr Color kNoirDim = rgb(0x9A9AA6);
-        constexpr Color kNoirRed = rgb(0xFF3B30);
+        shadow(r.offset(0, px(6)), theme::shade(0.75f), px(16), px(3));
+        rectEx(r, withAlpha(theme::kLogFill, 0.96f), withAlpha(theme::kLogFill, 0.96f), px(3), theme::ink(0.10f), hairline());
 
-        shadow(r.offset(0, px(6)), rgb(0x000000, 210), px(18), px(4));
-        rectEx(r, kNoirScreen, kNoirScreen, px(3), kNoirBorder, px(2.0f));
-
-        const Rect inner = r.inset(px(4), px(4));
-        rectEx(inner, kNoirScreen, kNoirScreen, px(2), kNoirInnerBorder, px(1.0f));
-
-        const Rect screen = inner.inset(px(2), px(2));
-        const float fontSize = px(12.0f);
-        const float lineStep = std::ceil(px(16.0f));
-
-        // Top Crimson Header Bar
-        const Rect hdrBar{screen.x, screen.y, screen.w, px(22)};
-        gradient(hdrBar, rgb(0xD91E18), rgb(0x9E110C), px(1), Gradient::Horizontal);
-        label(kFontMono, px(11.5f), {hdrBar.x + px(12), hdrBar.y, hdrBar.w - px(24), hdrBar.h}, kNoirBright,
-              "GTA: LIBERTY CITY STORIES  //  LCS NOIR TERMINAL", Align::Centre);
-
-        if (!statusRight.empty())
-        {
-            label(kFontMono, px(11.0f), {hdrBar.x + px(10), hdrBar.y, hdrBar.w - px(44), hdrBar.h}, kNoirBright,
-                  statusRight, Align::Left);
-        }
-
+        const Rect screen = r.inset(px(16), px(10));
+        const Rect hdr{screen.x, screen.y, screen.w, px(26)};
+        label(kFontDisplay, px(15.0f), {hdr.x, hdr.y, hdr.w - px(40), hdr.h}, theme::kText, upper(statusRight), Align::Left);
         if (closeClicked)
         {
-            const Rect closeR{hdrBar.right() - px(32), hdrBar.y + px(1), px(28), px(20)};
+            const Rect closeR{hdr.right() - px(28), hdr.y, px(28), hdr.h};
             const Interaction closeIn = interact(wid ^ 0xC64C64ull, closeR, true);
-            if (closeIn.w->hover > 0.01f)
-                rect(closeR, withAlpha(rgb(0xFFFFFF), 0.25f * closeIn.w->hover), px(2));
-            label(kFontMono, px(11.5f), closeR, rgb(0xFFFFFF), "[X]", Align::Centre);
+            rect(closeR, theme::ink(0.10f * closeIn.w->hover), px(3));
+            drawIcon(kFontIcons, px(11), closeR.cx(), closeR.cy(), mix(theme::kDim, theme::kText, closeIn.w->hover), theme::icon::kClose);
             if (closeIn.clicked)
             {
                 *closeClicked = true;
                 sound::play(sound::Sfx::Back);
             }
         }
+        // the rule under the header: crimson as the game's, filling with the progress
+        const float ruleY = hdr.bottom() + px(4);
+        rect({screen.x, ruleY, screen.w, px(2)}, theme::ink(0.12f));
+        const float shown = finished ? 1.0f : core::clamp01(progress01);
+        if (shown > 0.002f)
+            rect({screen.x, ruleY, screen.w * shown, px(2)}, theme::kPink);
 
-        const float bootY = hdrBar.bottom() + px(4);
-        drawText(kFontMono, fontSize, screen.x + px(12), bootY + px(11), kNoirDim, "LCS://PIPELINE  READY.");
-        drawText(kFontMono, fontSize, screen.x + px(12), bootY + px(26), kNoirBright,
-                 finished ? "STATUS: COMPLETE" : "STATUS: EXECUTING NATIVE PC BUILD PIPELINE...");
-
-        const float sepY = bootY + px(34);
-        rect({screen.x + px(12), sepY, screen.w - px(24), 1}, withAlpha(kNoirBorder, 0.55f));
-        if (progress01 > 0.005f)
-        {
-            const float pw = (screen.w - px(24)) * core::clamp01(progress01);
-            rect({screen.x + px(12), sepY - px(1), pw, px(3)}, kNoirRed);
-        }
-
-        const float rawViewH = std::max(lineStep * 2.0f, screen.bottom() - sepY - px(8));
+        const float lineStep = std::ceil(px(16.0f));
+        const float rawViewH = std::max(lineStep * 2.0f, screen.bottom() - ruleY - px(10));
         const float snappedViewH = std::floor(rawViewH / lineStep) * lineStep;
-        const Rect view{screen.x + px(12), sepY + px(6), screen.w - px(24), snappedViewH};
+        const Rect view{screen.x, ruleY + px(8), screen.w, snappedViewH};
         const float pos = beginScroll(wid, view, true);
         const FontMetrics m = metrics(kFontMono, px(11.5f));
-        const size_t totalRows = lines.size() + 1;
+        const size_t totalRows = lines.size();
         const size_t first = size_t(std::max(0.0f, std::floor(pos / lineStep)));
         const size_t last = std::min(totalRows, first + size_t(view.h / lineStep) + 2);
         const size_t fits = size_t(view.w / std::max(1.0f, measure(kFontMono, px(11.5f), "M"))) + 2;
-
         for (size_t i = first; i < last; ++i)
         {
             const float y = view.y + float(i) * lineStep;
             const float base = y + std::floor((lineStep + m.ascent - m.descent) * 0.5f);
-            if (i < lines.size())
-            {
-                const std::string &line = lines[i];
-                const bool isErr = line.find("error") != std::string::npos || line.find("ERROR") != std::string::npos ||
-                                   line.find("FAILED") != std::string::npos;
-                const bool isTag = line.rfind("[", 0) == 0;
-                const Color c = isErr ? kNoirRed : isTag ? kNoirBright : kNoirText;
-                drawText(kFontMono, px(11.5f), view.x, base, c,
-                         std::string_view(line).substr(0, std::min(line.size(), fits * 2)));
-            }
-            else
-            {
-                const bool blinkOn = std::fmod(state.time * 2.0, 1.0) < 0.55;
-                if (!finished)
-                    keepAnimating();
-                if (blinkOn || finished)
-                {
-                    rect({view.x, y + px(2), px(8), lineStep - px(4)}, kNoirBorder);
-                }
-            }
+            const std::string &line = lines[i];
+            const bool isErr = line.find("error") != std::string::npos || line.find("ERROR") != std::string::npos ||
+                               line.find("FAILED") != std::string::npos;
+            const bool isTag = line.rfind("[", 0) == 0;
+            const Color c = isErr ? theme::kRed : isTag ? theme::kText : theme::kDim;
+            drawText(kFontMono, px(11.5f), view.x, base, c, std::string_view(line).substr(0, std::min(line.size(), fits * 2)));
         }
         endScroll(wid, view.y + float(totalRows) * lineStep);
     }
@@ -997,25 +1041,21 @@ namespace ui
 
     void card(Rect r, Color fill, Color edge)
     {
-        const float radius = px(theme::kRadius);
         if (!fill)
-            fill = theme::kSurface;
-        shadow(r.offset(0, px(8)), theme::shade(0.55f), px(18), radius);
-        rectEx(r, mix(fill, rgb(0xFFFFFF), 0.025f), fill, radius, theme::ink(0.06f), hairline());
-        if (edge)
-        {
-            pushClip(r);
-            rect({r.x, r.y, px(3), r.h}, edge, {radius, 0, 0, radius});
-            popClip();
-        }
+            fill = withAlpha(theme::kBase, 0.95f);
+        shadow(r.offset(0, px(6)), theme::shade(0.45f), px(16), 0);
+        rect(r, fill);
+        rect({r.x, r.y, r.w, px(2)}, edge ? edge : theme::kPink);
     }
 
-    float pillWidth(std::string_view text) { return std::ceil(measure(kFontSemibold, px(11.5f), text) + px(18)); }
+    float pillWidth(std::string_view text) { return std::ceil(measure(kFontDisplay, px(13.0f), upper(text)) + px(26)); }
 
     void pill(Rect r, std::string_view text, Color color)
     {
-        rect(r, withAlpha(color, 0.16f), r.h * 0.5f);
-        label(kFontSemibold, px(11.5f), r, color, text, Align::Centre);
+        const float lean = r.h * 0.30f;
+        const float q[8] = {r.x + lean, r.y, r.right(), r.y, r.right() - lean, r.bottom(), r.x, r.bottom()};
+        quad(q, withAlpha(color, 0.18f));
+        label(kFontDisplay, px(13.0f), r, color, upper(text), Align::Centre);
     }
 
     void spinner(float cx, float cy, float radius, Color color, float thickness)

@@ -143,6 +143,14 @@ namespace launcher
         bool play(std::string &error);
         std::string gameExitText() const;
 
+        // "Measure performance": the game unseen (LCS_HIDDEN_WINDOW, LCS_BENCHMARK) tours a few streets with the
+        // player's settings and writes perf_bench.ini (src/core/perf_log.cpp); about a minute and a half
+        std::unique_ptr<Process> bench;
+        double benchStart = 0;
+        bool benchRunning() const { return bench != nullptr; }
+        bool startBenchmark(std::string &error);
+        void cancelBenchmark();
+
         Settings settings;
         bool isPt() const { return settings.language != "en"; }
         void saveSettings();

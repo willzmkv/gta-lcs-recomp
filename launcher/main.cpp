@@ -1,13 +1,13 @@
-// VCSLauncher: from "downloaded the release" to playing, without a terminal (docs/LAUNCHER.md).
+// LCSLauncher: from "downloaded the release" to playing, without a terminal (docs/LAUNCHER.md).
 //
-//   VCSLauncher.exe                     the window
-//   VCSLauncher.exe --check             tools/doctor.py's report in the terminal
-//   VCSLauncher.exe --build [--iso X]   tools/build.py --recompile-if-needed, output in the terminal
-//   VCSLauncher.exe --play [--iso X]    start the game and wait for it; its exit code
-//   VCSLauncher.exe --self-test [--iso X]   the launcher's own checks (CI): repository, Python, doctor, disc check
-//   VCSLauncher.exe --hardware          what the PC has and the graphics preset a first install gets (hardware.h)
+//   LCSLauncher.exe                     the window
+//   LCSLauncher.exe --check             tools/doctor.py's report in the terminal
+//   LCSLauncher.exe --build [--iso X]   tools/build.py --recompile-if-needed, output in the terminal
+//   LCSLauncher.exe --play [--iso X]    start the game and wait for it; its exit code
+//   LCSLauncher.exe --self-test [--iso X]   the launcher's own checks (CI): repository, Python, doctor, disc check
+//   LCSLauncher.exe --hardware          what the PC has and the graphics preset a first install gets (hardware.h)
 //   ... --out FILE                      the output to a file instead (scripts, CI)
-//   VCSLauncher.exe --screenshot F.png  the window rendered offscreen and saved (tests, docs; never a window):
+//   LCSLauncher.exe --screenshot F.png  the window rendered offscreen and saved (tests, docs; never a window):
 //       [--screen S] [--demo D]         what is shown (screens/screens.h: setup:disc, home, task, sheet:saves,
 //                                       dialog:quit, gallery...; demo: running, count (1% every 0.8 s), link, firstlink, error, done,
 //                                       playing, update, updated (Restart after an update), stale (the build out of date))
@@ -18,10 +18,10 @@
 //       [--clock S]                     Home's moving scene S seconds in (its jets, clouds, windows...), plus the run's time
 //       [--step N]                      the old page numbers: 0-3 the setup steps, 4 Saves, 5 Settings, 6 Help
 //       [--action build --every S] [--iso X] [--wait S] [--pick-build-dir PATH]
-//   VCSLauncher.exe --stats             the window with a frame-time overlay (also Ctrl+Shift+F11)
-//   VCSLauncher.exe --after-update PID  (the Restart button after an update) wait for the old launcher to end, then
+//   LCSLauncher.exe --stats             the window with a frame-time overlay (also Ctrl+Shift+F11)
+//   LCSLauncher.exe --after-update PID  (the Restart button after an update) wait for the old launcher to end, then
 //                                       the window
-//   VCSLauncher.exe --hidden --quit-after S [--out F]   the real window and frame loop, never shown, for S seconds;
+//   LCSLauncher.exe --hidden --quit-after S [--out F]   the real window and frame loop, never shown, for S seconds;
 //                                       then the frames drawn and the CPU time used (the idle cost; tests)
 //
 // The command-line forms print into the terminal that started them (a GUI exe: in PowerShell use
@@ -33,6 +33,7 @@
 #include "core/png.h"
 #include "model/game_files_check.h"
 #include "model/hardware.h"
+#include "model/perf.h"
 #include "model/scskiller.h"
 #include "model/sound.h"
 #include "model/system.h"
@@ -190,7 +191,7 @@ namespace
                     {"2 GB card, 8 threads, 16 GB", {"card", 2048, false, 8, true, 16384}, GraphicsPreset::Low},
                     {"integrated, 8 threads, 16 GB", {"igpu", 128, true, 8, true, 16384}, GraphicsPreset::Low},
                     {"8 GB card, 4 threads, 16 GB", {"card", 8192, false, 4, false, 16384}, GraphicsPreset::Low},
-                    {"integrated, 2 threads, 4 GB", {"igpu", 0, true, 2, false, 4096}, GraphicsPreset::OriginalPS2},
+                    {"integrated, 2 threads, 4 GB", {"igpu", 0, true, 2, false, 4096}, GraphicsPreset::Original},
                     {"no card read (Linux), 16 threads, 32 GB", {"", 0, false, 16, true, 32768}, GraphicsPreset::Medium},
                 };
                 for (const Case &c : cases)
@@ -221,49 +222,50 @@ namespace
                   "Drag & drop classifier routes .ipa -> iPad and .apk/.obb -> Android");
             // the renderer and the fonts, offscreen (a GPU, or WARP without one)
             std::string renderError;
+            render::setFontDirectory(app.root / "third_party" / "fonts");
             const bool rendered = render::rendererInit(nullptr, 64, 64, renderError) && render::fontsInit(renderError);
             check(rendered, rendered ? "renderer: " + render::rendererStats.api + " (" + render::rendererStats.adapter +
                                            "), " + render::fontRasterizer()
                                      : "renderer: " + renderError);
             const bool imgsLoaded = render::imagesInit(app.assetsFolder());
-            check(imgsLoaded && render::imageInfo(render::ImageId::Background).valid &&
+            check(imgsLoaded && render::imageInfo(render::ImageId::Character).valid &&
                       render::imageInfo(render::ImageId::GameLogo).valid &&
                       render::imageInfo(render::ImageId::BrandLogo).valid &&
                       render::imageInfo(render::ImageId::GameIcon).valid &&
                       render::imageInfo(render::ImageId::SteamLogo).valid,
-                  "image atlas: loaded fundo.png, logo.png, minha_logo.png, icone.png, steam.png");
+                  "image atlas: loaded toni.png, logo.png, minha_logo.png, launcher.png, steam.png");
 
-            // GameConfig vcs.ini roundtrip, mod classifier, and Steam VDF generator tests
+            // GameConfig: lcs.ini through the game's own reader and writer, mod classifier, and Steam VDF tests
             {
                 const fs::path tmpDir = app.build / "self_test_tmp";
                 std::error_code ec;
                 fs::create_directories(tmpDir, ec);
-                const fs::path tmpIni = tmpDir / "test_vcs.ini";
+                const fs::path tmpIni = tmpDir / "test_lcs.ini";
                 {
                     std::ofstream out(tmpIni, std::ios::binary);
-                    out << "iso=D:\\Games\\VCS.iso\n"
-                        << "display.scale=2\n"
+                    out << "ipa=D:\\Games\\GTALcs.ipa\n"
+                        << "world.hd_radius=1\n"
                         << "custom.keep_me=42\n";
                 }
                 GameConfig cfg;
                 const bool loaded = cfg.loadIni(tmpIni);
-                cfg.displayScale = 4;
-                cfg.worldHdRadius = 2;
+                cfg.s.world_hd_radius = 3;
+                cfg.s.ps2_timecycle = 2;
                 const bool saved = cfg.saveIni(tmpIni);
                 GameConfig cfg2;
                 cfg2.loadIni(tmpIni);
                 std::ifstream checkIn(tmpIni);
                 const std::string iniContent((std::istreambuf_iterator<char>(checkIn)), {});
-                check(loaded && saved && cfg2.displayScale == 4 && cfg2.worldHdRadius == 2 &&
-                          iniContent.find("iso=D:\\Games\\VCS.iso") != std::string::npos &&
+                check(loaded && saved && cfg2.s.world_hd_radius == 3 && cfg2.s.ps2_timecycle == 2 &&
+                          iniContent.find("ipa=D:\\Games\\GTALcs.ipa") != std::string::npos &&
                           iniContent.find("custom.keep_me=42") != std::string::npos,
-                      "GameConfig: vcs.ini load/save roundtrip preserves unknown keys");
+                      "GameConfig: lcs.ini load/save roundtrip preserves unknown keys");
 
-                // the launcher's old key names (before 2026-11-17) come in, the game's go out
+                // the old spellings come in as the game's keys; the Vice City Stories launcher's keys go
                 {
                     std::ofstream out(tmpIni, std::ios::binary | std::ios::trunc);
-                    out << "dualsense.triggers=0\ndualsense.lightbar=1\ndualsense.police_flash=0\ndualsense.speaker=1\n"
-                        << "enhance.button_prompts=4\npad.deadzone=20\n";
+                    out << "world.vehicle_density=70\naudio.movie_volume=40\nmemory.streaming=30\npad.ds_lightbar=2\n"
+                        << "display.timing=1\nmods.some_mod=0\n";
                 }
                 GameConfig old;
                 old.loadIni(tmpIni);
@@ -271,26 +273,10 @@ namespace
                 std::ifstream migratedIn(tmpIni);
                 const std::string migrated((std::istreambuf_iterator<char>(migratedIn)), {});
                 auto has = [&](const char *line) { return migrated.find(line) != std::string::npos; };
-                check(has("pad.ds_triggers=0") && has("pad.ds_lightbar=1") && has("pad.ds_police=0") && has("pad.ds_speaker=1") &&
-                          has("enhance.prompts=5") && has("pad.deadzone_left=20") && has("pad.deadzone_right=20"),
-                      "GameConfig: the DualSense, prompt and deadzone settings under the game's own keys");
-
-                // the subtitle and prompt style rows: the game's keys, read and written back as they are, defaults as the game's
-                {
-                    std::ofstream out(tmpIni, std::ios::binary | std::ios::trunc);
-                    out << "enhance.prompt_style=1\nenhance.subtitle_font=1\nenhance.subtitle_outline=40\nenhance.subtitle_size=130\n"
-                        << "enhance.subtitle_shadow=0\nenhance.subtitle_background=50\n";
-                }
-                GameConfig subs;
-                subs.loadIni(tmpIni);
-                subs.saveIni(tmpIni);
-                std::ifstream subsIn(tmpIni);
-                const std::string subsText((std::istreambuf_iterator<char>(subsIn)), {});
-                auto hasSub = [&](const char *line) { return subsText.find(line) != std::string::npos; };
-                check(hasSub("enhance.prompt_style=1") && hasSub("enhance.subtitle_font=1") && hasSub("enhance.subtitle_outline=40") &&
-                          hasSub("enhance.subtitle_size=130") && hasSub("enhance.subtitle_shadow=0") &&
-                          hasSub("enhance.subtitle_background=50") && hasSub("enhance.subtitle_colour=0"),
-                      "GameConfig: the subtitle options and the prompt icon style round trip, the colour at the game's default");
+                check(has("world.traffic_density=70") && has("audio.music_volume=40") && has("mods.some_mod=0") &&
+                          !has("world.vehicle_density") && !has("memory.streaming") && !has("pad.ds_lightbar") &&
+                          !has("display.timing") && has("world.streaming_memory=128"),
+                      "GameConfig: old spellings under the game's keys, the Vice City Stories launcher's keys dropped");
 
                 const fs::path modGood = tmpDir / "mod_good";
                 const fs::path modBad = tmpDir / "mod_bad";
@@ -505,6 +491,7 @@ namespace
 #else
         void *target = shots || hidden ? nullptr : platform::nativeHandle();
 #endif
+        render::setFontDirectory(app.root / "third_party" / "fonts");
         if (!render::rendererInit(target, platform::window.width,
                                   platform::window.height, error) ||
             !render::fontsInit(error))
@@ -713,6 +700,8 @@ int launcherMain(const std::vector<std::string> &argsIn)
                 shots.screen = pages[n];
         }
         shots.demo = argValue(args, "--demo");
+        launcher::perf::live(); // the performance panel's first real sample, ready before the first frame
+        platform::sleepFor(0.6);
         shots.theme = argValue(args, "--theme");
         shots.then = argValue(args, "--then");
         shots.action = argValue(args, "--action");
