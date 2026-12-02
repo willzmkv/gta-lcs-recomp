@@ -2690,10 +2690,11 @@ namespace ui
             case 4: // GRÁFICOS & MUNDO
             {
                 section("RENDERIZADOR & QUALIDADE");
-                static const char *kRenO[] = {"Direct3D 12", "Vulkan 1.4"};
-                static const int kRenV[] = {0, 1};
-                cycleRow("##ren", "API Gráfica (Reiniciar)", cfg.display_renderer, kRenO, kRenV, 2,
-                         "API GRÁFICA", "Seleciona Direct3D 12 ou Vulkan 1.4 para a próxima inicialização.");
+                // Direct3D 12 only: the Vulkan backend (src/graphics/r_vulkan) is an empty stub so far
+                static const char *kRenO[] = {"Direct3D 12"};
+                static const int kRenV[] = {0};
+                cycleRow("##ren", "API gráfica", cfg.display_renderer, kRenO, kRenV, 1,
+                         "API GRÁFICA", "O port renderiza em Direct3D 12. Um renderizador Vulkan ainda não existe neste port.");
                 static const char *kMsaaO[] = {"Desligado", "2x MSAA", "4x MSAA", "8x MSAA"};
                 static const int kMsaaV[] = {1, 2, 4, 8};
                 cycleRow("##msaa", "Antisserrilhamento (MSAA)", cfg.display_msaa, kMsaaO, kMsaaV, 4,

@@ -1,0 +1,202 @@
+#include "settings/settings_io.h"
+
+#include <algorithm>
+#include <cctype>
+#include <climits>
+#include <cstdlib>
+#include <fstream>
+#include <map>
+#include <set>
+#include <string>
+#include <vector>
+
+namespace lcs::settings {
+
+namespace {
+
+// Every setting: its key in lcs.ini, its field, and the range a value read is clamped to.
+struct Key {
+    const char* name;
+    int RuntimeSettings::*field;
+    int min, max;
+};
+
+constexpr Key kKeys[] = {
+    {"display.window", &RuntimeSettings::display_window, 0, 1},
+    {"display.aspect", &RuntimeSettings::display_aspect, INT_MIN, INT_MAX},
+    {"display.hud", &RuntimeSettings::display_hud, 0, 2},
+    {"display.fps", &RuntimeSettings::display_fps, 0, 500},
+    {"display.vsync", &RuntimeSettings::display_vsync, 0, 1},
+    {"display.fps_counter", &RuntimeSettings::display_fps_counter, 0, 2},
+    {"game.language", &RuntimeSettings::game_language, 0, 7},
+    {"enhance.subtitle_font", &RuntimeSettings::subtitle_font, 0, 1},
+    {"enhance.subtitle_outline", &RuntimeSettings::subtitle_outline, 0, 100},
+    {"enhance.subtitle_size", &RuntimeSettings::subtitle_size, 80, 150},
+    {"enhance.subtitle_shadow", &RuntimeSettings::subtitle_shadow, 0, 1},
+    {"enhance.subtitle_background", &RuntimeSettings::subtitle_background, 0, 100},
+    {"enhance.subtitle_colour", &RuntimeSettings::subtitle_colour, 0, 1},
+    {"display.renderer", &RuntimeSettings::display_renderer, 0, 0}, // Direct3D 12 only (no Vulkan backend yet)
+    {"display.scale", &RuntimeSettings::display_scale, 0, 8},
+    {"display.msaa", &RuntimeSettings::display_msaa, 1, 8},
+    {"display.aniso", &RuntimeSettings::display_aniso, 0, 16},
+    {"graphics.ipad_shadows", &RuntimeSettings::ipad_shadows, 0, 1},
+    {"graphics.stochastic_textures", &RuntimeSettings::stochastic_textures, 0, 2},
+    {"graphics.color_grading", &RuntimeSettings::color_grading, 0, 1},
+    {"graphics.brightness", &RuntimeSettings::brightness, 0, 100},
+    {"graphics.contrast", &RuntimeSettings::contrast, 0, 100},
+    {"graphics.saturation", &RuntimeSettings::saturation, 0, 100},
+    {"world.view_distance", &RuntimeSettings::view_distance, 0, 100},
+    {"fog.distance", &RuntimeSettings::fog_distance, 10, 100},
+    {"fog.start", &RuntimeSettings::fog_start, 0, 300},
+    {"world.hd_radius", &RuntimeSettings::world_hd_radius, 0, 3},
+    {"world.detail_distance", &RuntimeSettings::detail_distance, 0, 100},
+    {"world.population_distance", &RuntimeSettings::population_distance, 0, 100},
+    {"world.traffic_density", &RuntimeSettings::traffic_density, 0, 100},
+    {"world.ped_density", &RuntimeSettings::ped_density, 0, 100},
+    {"world.streaming_memory", &RuntimeSettings::streaming_memory, 64, 512},
+    {"ps2.pipeline", &RuntimeSettings::ps2_pipeline, 0, 1},
+    {"ps2.timecycle", &RuntimeSettings::ps2_timecycle, 0, 2},
+    {"ps2.radiosity", &RuntimeSettings::ps2_radiosity, 0, 1},
+    {"ps2.radiosity_intensity", &RuntimeSettings::ps2_radiosity_intensity, 0, 200},
+    {"ps2.color_filter", &RuntimeSettings::ps2_color_filter, 0, 1},
+    {"ps2.color_filter_intensity", &RuntimeSettings::ps2_color_filter_intensity, 0, 200},
+    {"ps2.trails", &RuntimeSettings::ps2_trails, 0, 1},
+    {"ps2.trails_intensity", &RuntimeSettings::ps2_trails_intensity, 0, 200},
+    {"ps2.speed_blur", &RuntimeSettings::ps2_speed_blur, 0, 1},
+    {"camera.speed_fx", &RuntimeSettings::camera_speed_fx, 0, 1},
+    {"camera.vehicle_recenter", &RuntimeSettings::camera_vehicle_recenter, 0, 1},
+    {"audio.volume", &RuntimeSettings::audio_volume, 0, 100},
+    {"audio.music_volume", &RuntimeSettings::audio_music, 0, 100},
+    {"audio.sfx_volume", &RuntimeSettings::audio_sfx, 0, 100},
+    {"mouse.free_aim", &RuntimeSettings::mouse_free_aim, 0, 1},
+    {"mouse.sensitivity", &RuntimeSettings::mouse_sensitivity, 10, 400},
+    {"mouse.invert_y", &RuntimeSettings::mouse_invert_y, 0, 1},
+    {"ui.font_scale", &RuntimeSettings::ui_font_scale, 90, 140},
+    {"pad.vibration", &RuntimeSettings::pad_vibration, 0, 200},
+    {"enhance.prompts", &RuntimeSettings::button_prompts, 1, 4},
+    {"display.skip_intro", &RuntimeSettings::skip_intro, 0, 1},
+    {"enhance.free_cam_speed", &RuntimeSettings::free_cam_speed, 25, 400},
+    {"mods.enabled", &RuntimeSettings::mods_enabled, 0, 1},
+    {"graphics.texture_replacements", &RuntimeSettings::texture_replacements, 0, 1},
+};
+
+// Older spellings, read as the setting they meant and dropped on the next write.
+const std::map<std::string, std::string>& aliases() {
+    static const std::map<std::string, std::string> k = {
+        {"graphics.post_process", "graphics.color_grading"},
+        {"world.vehicle_density", "world.traffic_density"},
+        {"world.pedestrian_density", "world.ped_density"},
+        {"audio.movie_volume", "audio.music_volume"},
+        {"graphics.ps2_pipeline", "ps2.pipeline"},
+        {"graphics.ps2_timecycle", "ps2.timecycle"},
+        {"graphics.ps2_radiosity", "ps2.radiosity"},
+        {"graphics.ps2_radiosity_intensity", "ps2.radiosity_intensity"},
+        {"graphics.ps2_color_filter", "ps2.color_filter"},
+        {"graphics.ps2_color_filter_intensity", "ps2.color_filter_intensity"},
+        {"graphics.ps2_trails", "ps2.trails"},
+        {"graphics.ps2_trails_intensity", "ps2.trails_intensity"},
+        {"graphics.ps2_speed_blur", "ps2.speed_blur"},
+    };
+    return k;
+}
+
+// The Vice City Stories launcher's settings (this launcher began as its copy): nothing in this game reads them.
+const std::set<std::string>& obsolete() {
+    static const std::set<std::string> k = {
+        "display.cutscene_bars", "display.timing", "graphics.exposure", "memory.streaming", "world.crowd_bands",
+        "world.fps_target", "world.distant_traffic", "world.distant_crowds", "audio.output", "game.background",
+        "enhance.prompt_style", "enhance.driveby_rate", "pad.preset", "pad.trigger_drive", "pad.trigger_shoot",
+        "pad.free_aim", "pad.aim_assist", "pad.deadzone_left", "pad.deadzone_right", "pad.camera_speed",
+        "pad.invert_y", "pad.ds_triggers", "pad.ds_lightbar", "pad.ds_police", "pad.ds_speaker", "mouse.camera",
+        "mouse.wheel",
+    };
+    return k;
+}
+
+const Key* find_key(const std::string& name) {
+    for (const Key& k : kKeys)
+        if (name == k.name) return &k;
+    return nullptr;
+}
+
+std::string trim(std::string s) {
+    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.front()))) s.erase(s.begin());
+    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back()))) s.pop_back();
+    return s;
+}
+
+bool parse_int(const std::string& s, int& out) {
+    if (s.empty()) return false;
+    char* end = nullptr;
+    const long v = std::strtol(s.c_str(), &end, 10);
+    if (!end || end == s.c_str()) return false;
+    out = static_cast<int>(v);
+    return true;
+}
+
+} // namespace
+
+bool set_key(RuntimeSettings& s, const std::string& key, const std::string& value) {
+    std::string name = trim(key);
+    if (auto a = aliases().find(name); a != aliases().end()) name = a->second;
+    const Key* k = find_key(name);
+    int v = 0;
+    if (!k || !parse_int(trim(value), v)) return false;
+    s.*(k->field) = std::clamp(v, k->min, k->max);
+    return true;
+}
+
+bool read_ini(const std::filesystem::path& path, RuntimeSettings& s, int* keys_read) {
+    std::ifstream in(path);
+    if (!in.is_open()) return false;
+    int count = 0;
+    std::string line;
+    while (std::getline(in, line)) {
+        line = trim(line);
+        if (line.empty() || line[0] == '#' || line[0] == ';') continue;
+        const size_t eq = line.find('=');
+        if (eq == std::string::npos) continue;
+        std::string name = trim(line.substr(0, eq));
+        if (auto a = aliases().find(name); a != aliases().end()) name = a->second;
+        const Key* k = find_key(name);
+        int v = 0;
+        if (!k || !parse_int(trim(line.substr(eq + 1)), v)) continue;
+        s.*(k->field) = std::clamp(v, k->min, k->max);
+        ++count;
+    }
+    if (keys_read) *keys_read = count;
+    return true;
+}
+
+bool write_ini(const std::filesystem::path& path, const RuntimeSettings& s) {
+    std::vector<std::string> lines;
+    std::set<std::string> written;
+    {
+        std::ifstream in(path);
+        std::string raw;
+        while (std::getline(in, raw)) {
+            if (!raw.empty() && raw.back() == '\r') raw.pop_back();
+            const std::string t = trim(raw);
+            const size_t eq = t.find('=');
+            if (!t.empty() && t[0] != '#' && t[0] != ';' && eq != std::string::npos) {
+                const std::string name = trim(t.substr(0, eq));
+                if (aliases().count(name) || obsolete().count(name) || written.count(name)) continue;
+                if (const Key* k = find_key(name)) {
+                    lines.push_back(name + "=" + std::to_string(s.*(k->field)));
+                    written.insert(name);
+                    continue;
+                }
+            }
+            lines.push_back(raw);
+        }
+    }
+    for (const Key& k : kKeys)
+        if (!written.count(k.name)) lines.push_back(std::string(k.name) + "=" + std::to_string(s.*(k.field)));
+
+    std::ofstream out(path, std::ios::trunc | std::ios::binary);
+    if (!out.is_open()) return false;
+    for (const std::string& l : lines) out << l << "\n";
+    return out.good();
+}
+
+} // namespace lcs::settings

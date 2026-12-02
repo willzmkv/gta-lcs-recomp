@@ -1,5 +1,5 @@
-// Shared runtime settings for GTA: Liberty City Stories (PC), synced with lcs.ini
-// (read and written by both LCSLauncher.exe and the in-game F2 Settings menu).
+// Shared runtime settings for GTA: Liberty City Stories (PC), synced with lcs.ini (settings_io.cpp: read and
+// written by both LCSLauncher.exe, which compiles this header and settings_io.cpp, and the in-game menu).
 #pragma once
 
 #include <string>
@@ -23,7 +23,7 @@ struct RuntimeSettings {
     int subtitle_colour = 0;      // 0=Game's, 1=White
 
     // Graphics
-    int display_renderer = 0;     // 0 = Direct3D 12, 1 = Vulkan 1.4
+    int display_renderer = 0;     // 0 = Direct3D 12 (the only renderer: src/graphics/r_vulkan is an empty stub)
     int display_scale = 0;        // 0 = Match Window, 1..4
     int display_msaa = 4;         // 1, 2, 4, 8
     int display_aniso = 16;       // 0, 2, 4, 8, 16

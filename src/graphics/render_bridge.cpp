@@ -6,6 +6,7 @@
 #include "r_d3d12/d3d12_backend.h"
 #endif
 
+#include "core/perf_log.h"
 #include "cpu/dynarmic_core.h"
 #include "game/lcs_distance.h"
 
@@ -674,6 +675,7 @@ static std::atomic<uint64_t> g_tmp_pvr_calls{0}, g_tmp_pvr_px{0}, g_tmp_pvr_dec_
 static std::atomic<uint64_t> g_tmp_gltex_calls{0}, g_tmp_gltex_d3d_ns{0}, g_tmp_gltex_tot_ns{0};
 
 void RenderBridge::end_frame_and_present() {
+    lcs::perf::frame_presented(m_backend == RenderBackend::Vulkan ? "Vulkan 1.4" : "Direct3D 12", m_width, m_height);
     static const bool s_tex_audit = (std::getenv("LCS_DIAG_AUDIT") != nullptr);
     if (s_tex_audit) {
         const uint64_t pc = g_tmp_pvr_calls.exchange(0, std::memory_order_relaxed);

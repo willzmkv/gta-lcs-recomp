@@ -52,6 +52,7 @@ set(SOURCES
     src/core/config.cpp
     src/core/memory.cpp
     src/core/logging.cpp
+    src/core/perf_log.cpp
 
     # CPU & Dynarmic
     src/cpu/dynarmic_core.cpp
@@ -107,6 +108,7 @@ set(SOURCES
 
     # Settings & Unified GTA 6-style Global In-Game Menu
     src/settings/settings.cpp
+    src/settings/settings_io.cpp
     src/ui/ui_theme.cpp
     src/ui/global_menu.cpp
     src/ui/imgui_overlay.cpp

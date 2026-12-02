@@ -58,6 +58,8 @@ logs/
 userdata/
 saves/
 /lcs.ini
+/perf_last.ini
+/perf_last.ini.tmp
 /launcher.ini
 /testwrite
 
@@ -106,3 +108,5 @@ Thumbs.db
 
 # Save pictures written by lcs.exe (lcs_save_thumbs.cpp)
 /thumbs/
+/perf_bench.ini
+/perf_bench.ini.tmp

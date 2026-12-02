@@ -247,9 +247,10 @@ namespace ui
             case 1: // Graphics
             {
                 sectionHeader("RENDERER & IPAD HD ENHANCEMENTS");
-                static const char *kRenOpts[] = {"Direct3D 12", "Vulkan 1.4"};
-                static const int kRenVals[] = {0, 1};
-                cycleRow("##ren", "Graphics Backend (Restart)", s.display_renderer, kRenOpts, kRenVals, 2, "Selects Direct3D 12 or Vulkan 1.4 backend on next launch.");
+                // Direct3D 12 only: the Vulkan backend (src/graphics/r_vulkan) is an empty stub so far
+                static const char *kRenOpts[] = {"Direct3D 12"};
+                static const int kRenVals[] = {0};
+                cycleRow("##ren", "Graphics Backend", s.display_renderer, kRenOpts, kRenVals, 1, "The port renders with Direct3D 12. A Vulkan renderer does not exist in this port yet.");
 
                 static const char *kMsaaOpts[] = {"Off", "2x MSAA", "4x MSAA", "8x MSAA"};
                 static const int kMsaaVals[] = {1, 2, 4, 8};

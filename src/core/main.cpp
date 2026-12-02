@@ -31,7 +31,10 @@
 #include "graphics/r_d3d12/d3d12_backend.h"
 #endif
 #include "input/input_system.h"
+#include "core/perf_log.h"
+#include "game/lcs_batched_fast.h"
 #include "input/pc_controls.h"
+#include "settings/settings_io.h"
 #include "input/mouse_aim.h"
 #include "input/gamepad.h"
 #include "game/lcs_free_aim.h"
@@ -1436,6 +1439,24 @@ static void setup_pc_logical_fs_hooks(const lcs::cpu::ElfImage& image_game,
               << vfs.ipad_asset_count() << ").\n";
 }
 
+// LCS_BENCH_SET="display.msaa=1,world.hd_radius=0": settings for this run only (the launcher's calibration of its
+// performance estimate; never saved: nothing in a benchmark opens the menu that saves). Applied after each read of
+// lcs.ini / lcs.conf so they stick.
+static void apply_bench_set() {
+    const char* bs = std::getenv("LCS_BENCH_SET");
+    if (!bs || !*bs) return;
+    const std::string spec = bs;
+    for (size_t p = 0; p < spec.size();) {
+        size_t e = spec.find(',', p);
+        if (e == std::string::npos) e = spec.size();
+        const std::string pair = spec.substr(p, e - p);
+        if (const size_t eq = pair.find('='); eq != std::string::npos)
+            lcs::settings::set_key(lcs::settings::get(), pair.substr(0, eq), pair.substr(eq + 1));
+        p = e + 1;
+    }
+    lcs::settings::apply_live();
+}
+
 int main(int argc, char* argv[]) {
     // Automatically detect project root directory (handles launching from build/bin/Release, Desktop shortcut, etc.)
     auto resolve_project_root = []() {
@@ -1807,6 +1828,7 @@ int main(int argc, char* argv[]) {
     setup_pc_logical_fs_hooks(image_game, cpu);
 
     lcs::settings::load("lcs.ini");
+    apply_bench_set();
     if (const char* diag_sub = std::getenv("LCS_DIAG_SUB_LANG"); diag_sub && *diag_sub) {
         lcs::settings::get().game_language = std::clamp(std::atoi(diag_sub), 0, 7);
     }
@@ -2258,6 +2280,7 @@ int main(int argc, char* argv[]) {
             }
         }
         lcs::settings::apply_live();
+        apply_bench_set();
         if (sym_prefs_invert_look) {
             *reinterpret_cast<uint8_t*>(sym_prefs_invert_look) =
                 lcs::input::MouseAim::instance().config().invert_y ? 1 : 0;
@@ -2816,6 +2839,73 @@ int main(int argc, char* argv[]) {
                             s_wd_low = 0;
                         }
                         if (s_wd_recover < 0) s_wd_avg = (s_wd_avg == 0.0f) ? fd : s_wd_avg * 0.97f + fd * 0.03f;
+                    }
+                }
+                // LCS_BENCHMARK=1 (the launcher's "Measure performance"): the player's latest save, read only (a new
+                // game when there is none), then a tour of fixed streets at 20:00 in clear weather with the player's
+                // own settings; at each spot the first 3 s (streaming) are left out and the next 7 s are measured
+                // (perf_log: perf_bench.ini), then the game quits. Nothing is saved.
+                if (lcs::perf::benchmark()) {
+                    using BClock = std::chrono::steady_clock;
+                    auto& tr = lcs::game::LCSTrainer::instance();
+                    static int s_bstage = 0;
+                    static int s_spot = 0;
+                    static BClock::time_point s_bstart = BClock::now(), s_bmark = BClock::now();
+                    const double since_mark = std::chrono::duration<double>(BClock::now() - s_bmark).count();
+                    const double since_start = std::chrono::duration<double>(BClock::now() - s_bstart).count();
+                    struct BSpot { float x, y, z; };
+                    static const BSpot kSpots[] = {
+                        {1195.8f, -348.8f, 24.8f}, // Portland: Saint Mark's
+                        {900.8f, -740.0f, 14.8f},  // Portland: Chinatown
+                        {785.0f, -645.0f, 15.2f},  // Portland: the waterfront, the skyline across the water
+                        {260.0f, -680.0f, 26.2f},  // Staunton Island: downtown
+                        {45.0f, -725.0f, 23.0f},   // Staunton Island: Belleville Park
+                        {-580.0f, -100.0f, 26.2f}, // Shoreside Vale
+                    };
+                    constexpr int kSpotCount = static_cast<int>(sizeof(kSpots) / sizeof(kSpots[0]));
+                    if (lcs::os::JNIBridge::instance().is_video_playing()) {
+                        lcs::os::JNIBridge::instance().update_video(true);
+                    } else if (s_bstage == 0 && tr.is_in_main_menu()) {
+                        if (since_mark > 2.0) {
+                            const int slot = tr.get_recent_save_slot();
+                            if (slot >= 0) tr.request_load_slot(slot);
+                            else tr.request_new_game();
+                            std::cout << "[Benchmark] " << (slot >= 0 ? "loading save slot " + std::to_string(slot) : std::string("new game"))
+                                      << "\n" << std::flush;
+                            s_bstage = 1;
+                            s_bmark = BClock::now();
+                        }
+                    } else if (s_bstage == 0) {
+                        s_bmark = BClock::now(); // the main menu: wait until it has been up a moment
+                    } else if (s_bstage == 1) {
+                        // in the game, out of any cutscene, for 3 s on end
+                        if (!tr.is_in_gameplay() || s_in_cutscene_ctx) s_bmark = BClock::now();
+                        else if (since_mark > 3.0) {
+                            s_bstage = 2;
+                            s_spot = -1;
+                            s_bmark = BClock::now() - std::chrono::seconds(100);
+                        }
+                    }
+                    if (s_bstage == 2) {
+                        if (s_spot < 0 || since_mark > 10.0) {
+                            lcs::perf::bench_measure(false);
+                            if (++s_spot >= kSpotCount) {
+                                std::cout << "[Benchmark] done\n" << std::flush;
+                                lcs::perf::bench_finish();
+                                break;
+                            }
+                            tr.set_time_of_day(20);
+                            tr.set_weather(0);
+                            tr.teleport_to(kSpots[s_spot].x, kSpots[s_spot].y, kSpots[s_spot].z, "Benchmark");
+                            s_bmark = BClock::now();
+                        } else if (since_mark > 3.0) {
+                            lcs::perf::bench_measure(true);
+                        }
+                    }
+                    if (since_start > 300.0) {
+                        std::cout << "[Benchmark] timed out (stage " << s_bstage << ")\n" << std::flush;
+                        lcs::perf::bench_finish(s_bstage < 2 ? "no_gameplay" : "timeout");
+                        break;
                     }
                 }
                 if (const char* dv_env = std::getenv("LCS_DIAG_VERIFY"); dv_env && *dv_env == '1') {
@@ -5177,12 +5267,61 @@ int main(int argc, char* argv[]) {
             }
 
             cpu.set_fp_float(0, dt);
+            const auto prof_t0 = std::chrono::steady_clock::now();
             cpu.call(fn_draw_frame, {env_addr, dummy_clazz});
+            const auto prof_t1 = std::chrono::steady_clock::now();
 
             bool guest_swapped = (bridge.get_frame_count() > pre_swaps);
             // Present if the guest did not explicitly invoke eglSwapBuffers during viewOnDrawFrame.
             if (!guest_swapped) {
                 bridge.end_frame_and_present();
+            }
+            // LCS_PROFILE=1: where the main thread's time goes, every 600 frames in gameplay: the game's frame
+            // (viewOnDrawFrame) split into the host's HLE calls (GLES translation, audio, files...) and the rest
+            // (the game's own code under the JIT), and the loop outside it
+            if (lcs::cpu::DynarmicCore::profiling()) {
+                static auto s_loop_t = std::chrono::steady_clock::now();
+                static double s_frame_ms = 0.0, s_loop_ms = 0.0;
+                static int s_prof_frames = 0;
+                const auto now_t = std::chrono::steady_clock::now();
+                const bool counting = lcs::game::LCSTrainer::instance().is_in_gameplay();
+                if (counting) {
+                    s_frame_ms += std::chrono::duration<double, std::milli>(prof_t1 - prof_t0).count();
+                    s_loop_ms += std::chrono::duration<double, std::milli>(now_t - s_loop_t).count();
+                    ++s_prof_frames;
+                }
+                s_loop_t = now_t;
+                std::vector<uint64_t> ns;
+                std::vector<uint32_t> calls;
+                if (!counting) {
+                    lcs::cpu::DynarmicCore::profile_take(ns, calls); // menus and loads: not counted
+                } else if (s_prof_frames >= 600) {
+                    lcs::cpu::DynarmicCore::profile_take(ns, calls);
+                    double hle_ms = 0.0;
+                    std::vector<std::pair<double, uint32_t>> top;
+                    for (uint32_t i = 0; i < ns.size(); ++i) {
+                        if (!ns[i]) continue;
+                        hle_ms += ns[i] / 1e6;
+                        top.push_back({ns[i] / 1e6, i});
+                    }
+                    std::sort(top.begin(), top.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+                    const double f = static_cast<double>(s_prof_frames);
+                    std::printf("[Profile] %d frames: loop %.2f ms/frame = game frame %.2f (HLE %.2f + JIT guest %.2f) + outside %.2f\n",
+                                s_prof_frames, s_loop_ms / f, s_frame_ms / f, hle_ms / f, (s_frame_ms - hle_ms) / f,
+                                (s_loop_ms - s_frame_ms) / f);
+                    auto& bf = lcs::game::g_bf_prof;
+                    std::printf("[Profile]   batches: world prep %.3f + emit %.3f, model prep %.3f + emit %.3f ms/frame\n",
+                                bf.world_prep_ns / 1e6 / f, bf.world_emit_ns / 1e6 / f, bf.model_prep_ns / 1e6 / f,
+                                bf.model_emit_ns / 1e6 / f);
+                    bf = {};
+                    for (size_t k = 0; k < top.size() && k < 18; ++k)
+                        std::printf("[Profile]   %7.3f ms/frame %7.1f calls/frame  %s\n", top[k].first / f,
+                                    calls[top[k].second] / f,
+                                    lcs::cpu::HLEManager::instance().get_symbol_name(top[k].second).c_str());
+                    std::fflush(stdout);
+                    s_frame_ms = s_loop_ms = 0.0;
+                    s_prof_frames = 0;
+                }
             }
             int active_cap_fps = lcs::core::g_config.max_fps;
             if (lcs::core::g_config.vsync && active_cap_fps > 0) {

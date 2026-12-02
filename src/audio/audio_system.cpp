@@ -62,6 +62,11 @@ static void SDLCALL audio_stream_callback(void* userdata, SDL_AudioStream* strea
         }
     }
 
+    static const bool s_silent = [] {
+        const char* e = std::getenv("LCS_BENCHMARK");
+        return e && e[0] == '1';
+    }();
+    if (s_silent) std::fill(mix_buffer.begin(), mix_buffer.end(), int16_t(0));
     SDL_PutAudioStreamData(stream, mix_buffer.data(), static_cast<int>(frame_count * 2 * sizeof(int16_t)));
 }
 #endif
