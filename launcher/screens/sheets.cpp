@@ -7,7 +7,7 @@
 #include "model/perf.h"
 
 #include "model/os.h"
-#include "model/scskiller.h"
+#include "model/shader_cache.h"
 #include "model/sound.h"
 #include "model/system.h"
 #include "platform/platform.h"
@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <ctime>
 #include <fstream>
 
@@ -1311,8 +1312,6 @@ namespace screens
         const Rect inspR{area.x, area.bottom() - inspH, area.w, inspH};
         const Rect tableR{area.x, tabBar.bottom() + px(6), area.w, inspR.y - tabBar.bottom() - px(12)};
 
-        const launcher::ScsKillerStatus scStatus = launcher::inspectShaderCache(app.build);
-
         VcOptionInspector inspector{
             "GRAND THEFT AUTO: LIBERTY CITY STORIES (PC)",
             tr("Port nativo para PC: o libGame.so ARM64 do Android rodando sob JIT, com os gráficos HD do iPad, renderizado em Direct3D 12.",
@@ -1358,21 +1357,23 @@ namespace screens
             }
             {
                 bool hov = false;
+                const launcher::ShaderCacheStatus cache = launcher::inspectShaderCache(app.build);
                 char cacheRight[128];
-                if (scStatus.exists)
+                if (cache.shaders > 0)
                 {
                     std::snprintf(cacheRight, sizeof(cacheRight),
-                                  app.isPt() ? "< Reconstruir (%u PSOs / %u DXBC) >" : "< Rebuild (%u PSOs / %u DXBC) >",
-                                  scStatus.psoCount, scStatus.shaderCount);
+                                  app.isPt() ? "< Aquecer (%u shaders, %.1f MB) >" : "< Warm up (%u shaders, %.1f MB) >",
+                                  cache.shaders, double(cache.bytes) / (1024.0 * 1024.0));
+                    if (app.isPt())
+                        std::replace(cacheRight, cacheRight + std::strlen(cacheRight), '.', ','); // 0,2 MB
                 }
                 else
                 {
-                    std::snprintf(cacheRight, sizeof(cacheRight), "%s",
-                                  tr("< Construir Cache SCSKiller >", "< Build SCSKiller Cache >"));
+                    std::snprintf(cacheRight, sizeof(cacheRight), "%s", tr("< Aquecer o cache >", "< Warm up the cache >"));
                 }
                 if (ui::vcActionRow("#abt-scskiller", {tableR.x, y, tableR.w, rowH}, rowIdx++,
-                                    tr("Cache de Shaders Pré-Compilado", "Pre-Compiled Shader Cache"),
-                                    cacheRight, 0, &hov, !app.busy()))
+                                    tr("Cache de shaders", "Shader cache"), cacheRight, 0, &hov,
+                                    !app.busy() && !app.gameRunning && !app.benchRunning()))
                 {
                     shell.tab = Tab::Game;
                     shell.buildConfirmOpen = false;
@@ -1381,10 +1382,16 @@ namespace screens
                 }
                 if (hov)
                 {
-                    inspector.title = tr("CACHE DE SHADERS PRÉ-COMPILADO", "PRE-COMPILED SHADER CACHE");
-                    inspector.desc = tr("Pré-compila todas as permutações de PSO D3D12 e Shaders D3D11 diretamente no DXCache do driver da GPU antes do jogo iniciar.",
-                                        "Pre-compiles all D3D12 PSO permutations and D3D11 shaders directly into your GPU driver DXCache before launching.");
-                    inspector.badge = scStatus.exists ? tr("CACHE PRONTO", "CACHE READY") : tr("NÃO COMPILADO", "NOT BUILT");
+                    inspector.title = tr("CACHE DE SHADERS", "SHADER CACHE");
+                    inspector.desc = tr("O jogo guarda cada shader que compila e, das próximas vezes, carrega do disco em vez de "
+                                        "compilar no meio do jogo (as engasgadas da primeira vez). Aquecer roda o tour do benchmark "
+                                        "sem janela e sem som, cerca de um minuto e meio, e compila os shaders mais comuns antes de "
+                                        "jogar; os outros entram no cache enquanto você joga.",
+                                        "The game keeps every shader it compiles and, from then on, loads it from disk instead of "
+                                        "compiling it mid-game (the first-time hitches). Warming up runs the benchmark tour with no "
+                                        "window and no sound, about a minute and a half, compiling the common shaders before you "
+                                        "play; the rest are added while you play.");
+                    inspector.badge = cache.shaders > 0 ? std::to_string(cache.shaders) + " SHADERS" : tr("VAZIO", "EMPTY");
                 }
                 y += rowH;
             }
@@ -1613,13 +1620,6 @@ namespace screens
 
         fillRemainingVcStripes(tableR, y, rowH, rowIdx);
         ui::endScroll(scrollId, y);
-
-        char cacheSummary[128];
-        if (scStatus.exists)
-            std::snprintf(cacheSummary, sizeof(cacheSummary), "Shader Cache: %u PSOs OK", scStatus.psoCount);
-        else
-            std::snprintf(cacheSummary, sizeof(cacheSummary), "%s",
-                          tr("Shader Cache: Não compilado", "Shader Cache: Not built"));
 
         drawVcInspectorPanel(inspR, inspector);
     }

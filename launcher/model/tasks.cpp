@@ -1,6 +1,7 @@
 #include "tasks.h"
 
 #include "hardware.h"
+#include "shader_cache.h"
 
 #include "os.h"
 #include "system.h"
@@ -128,6 +129,9 @@ namespace launcher
                                 "for Windows\"."}},
             {"reboot_needed", {"Restart Windows to finish", "The installer needs a restart before the tools work."}},
             {"python_failed", {"A tool could not run", "Python stopped with an error: open the log."}},
+            {"shader_cache_failed", {"The shader cache wasn't filled",
+                                     "The game stopped before the end of the tour: open the log. Shaders are still "
+                                     "added to the cache while playing."}},
             {"git_checkout", {"This is a git checkout", "Update it with git pull, then build again."}},
             {"build_dir_refused", {"That folder can't be used", "Choose another folder for the build."}},
             {"network", {"No connection", "Check the internet connection and try again."}},
@@ -519,7 +523,7 @@ namespace launcher
 
     bool App::startBenchmark(std::string &error)
     {
-        if (bench || gameRunning)
+        if (bench || gameRunning || (busy() && task->kind == "shader_cache"))
             return false;
         std::error_code ec;
         fs::path exe = root / os::kGameExe;
@@ -600,7 +604,9 @@ namespace launcher
         keepAwake(false);
         if (!t.cancelled && t.exitCode != 0 && t.errorCode.empty())
         {
-            t.errorCode = t.kind == "install" ? "install_failed" : "python_failed";
+            t.errorCode = t.kind == "install"        ? "install_failed"
+                          : t.kind == "shader_cache" ? "shader_cache_failed"
+                                                     : "python_failed";
             t.errorMessage = t.title + " stopped (exit code " + std::to_string(t.exitCode) + ")";
         }
         if (t.kind == "install" && t.ok())
@@ -628,6 +634,12 @@ namespace launcher
             task.reset();
             refresh();
             return;
+        }
+        if (t.kind == "shader_cache" && t.ok())
+        {
+            const ShaderCacheStatus st = inspectShaderCache(build);
+            say(isPt() ? "Cache de shaders pronto: " + std::to_string(st.shaders) + " shaders."
+                       : "Shader cache ready: " + std::to_string(st.shaders) + " shaders.");
         }
         if (t.kind == "build" && t.ok())
         {
@@ -770,38 +782,35 @@ namespace launcher
 
     void App::startShaderCacheBuild()
     {
-        if (busy())
+        if (busy() || bench || gameRunning)
             return;
         task = std::make_unique<Task>();
         task->kind = "shader_cache";
-        task->title = isPt() ? "Construindo Cache de Shaders (SCSKiller)" : "Building Shader Cache (SCSKiller)";
+        task->title = isPt() ? "Aquecendo o cache de shaders" : "Warming up the shader cache";
         task->startTime = m_now;
-        const fs::path selfExe = exePath();
-        std::vector<std::string> argv = {
-            pathText(selfExe),
-            "--scskiller",
-            pathText(build),
-            "--msaa",
-            std::to_string(std::max(1, gameConfig.s.display_msaa)),
-            "--lang",
-            isPt() ? "pt" : "en",
-        };
-        Process::Options options;
-        options.cwd = root;
-        options.env = {{"VCS_PROGRESS", "json"}};
-        task->process = std::make_unique<Process>();
+        std::error_code ec;
+        fs::path exe = root / os::kGameExe;
+        if (!fs::is_regular_file(exe, ec))
+            exe = build / "bin" / "Release" / os::kGameExe;
         std::string error;
-        if (!task->process->start(argv, options, error))
+        if (!fs::is_regular_file(exe, ec))
+            error = isPt() ? "Compile o jogo antes de aquecer o cache." : "Build the game first.";
+        if (error.empty())
         {
+            Process::Options options;
+            options.cwd = root;
+            options.env = {{"LCS_HIDDEN_WINDOW", "1"}, {"LCS_BENCHMARK", "1"}, {"LCS_SHADER_WARMUP", "1"}};
+            task->process = std::make_unique<Process>();
+            if (task->process->start({pathText(exe)}, options, error))
+            {
+                keepAwake(true);
+                return;
+            }
             task->process.reset();
-            task->errorCode = "shader_cache_failed";
-            task->errorMessage = error;
-            finishTask(*task);
         }
-        else
-        {
-            keepAwake(true);
-        }
+        task->errorCode = "shader_cache_failed";
+        task->errorMessage = error;
+        finishTask(*task);
     }
 
     void App::startBuildDirCheck(const fs::path &path)
@@ -961,6 +970,12 @@ namespace launcher
     {
         if (gameRunning)
             return true;
+        if (bench || (busy() && task->kind == "shader_cache"))
+        {
+            error = isPt() ? "O jogo está rodando em segundo plano (medição ou cache de shaders): espere terminar."
+                           : "The game is running in the background (measuring or the shader cache): wait for it to end.";
+            return false;
+        }
         std::error_code ec;
         fs::path exe = root / os::kGameExe;
         if (!fs::is_regular_file(exe, ec))

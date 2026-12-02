@@ -357,7 +357,8 @@ namespace launcher::perf
         // uncapped; 2026-12-02): the game runs on one core (the ARM64 JIT and the draw submission), ~1.07 cores busy
         // whatever the settings, so a frame is that core's time; the graphics card stays under 12 %. Fitted to five
         // runs (low 3.85 ms, defaults 5.01, everything up 9.46, that with HD radius 0 8.50), within their +-7 % noise:
-        // the crowd (population distance squared times the densities) weighs most, then the HD radius.
+        // the crowd (population distance squared times the densities) weighs most, then the HD radius. Memory
+        // re-measured after the fix of an 8 GB table the renderer had grown by mistake (9.5 GB -> 1.5 GB in use).
         struct Calib
         {
             float c0, aHd, bDist, kCrowd;                 // the main core, ms
@@ -371,7 +372,7 @@ namespace launcher::perf
             0.16f, 0.15f, 0.15f, 0.05f, 0.10f, 0.15f, 1280.0f * 720.0f,
             0.58f,
             1.07f,
-            9450.0f, 30.0f, 2330.0f, 115.0f, 8.0f,
+            1430.0f, 30.0f, 2330.0f, 115.0f, 8.0f,
         };
 
         // the reference PC's main-core time per frame with these settings

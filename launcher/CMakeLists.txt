@@ -33,7 +33,7 @@ set(LCS_LAUNCHER_COMMON
     model/hardware.cpp
     model/perf.cpp
     model/controls_ini.cpp
-    model/scskiller.cpp
+    model/shader_cache.cpp
     model/sound.cpp
     model/process.cpp
     model/game_files_check.cpp

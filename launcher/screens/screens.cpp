@@ -74,40 +74,6 @@ namespace screens
             {
                 shell.c64TerminalOpen = true;
             }
-            if (demo == "scskiller")
-            {
-                shell.c64TerminalOpen = true;
-                app.task = std::make_unique<launcher::Task>();
-                launcher::Task &st = *app.task;
-                st.kind = "shader_cache";
-                st.title = "Construindo Cache de Shaders (SCSKiller)";
-                const double now = ui::state.wall;
-                st.startTime = now - 1.25;
-                st.done = 1134;
-                st.total = 1134;
-                st.note = "PSOs";
-                st.finished = true;
-                st.exitCode = 0;
-                st.endTime = now;
-                st.log = {
-                    "[SCSKiller] ================================================================",
-                    "[SCSKiller] LCS Shader Compilation Stutter Killer (Pipeline Precompiler)",
-                    "[SCSKiller] Based on BlueHeisenberg/SCSKiller PSO & Driver Cache architecture",
-                    "[SCSKiller] ================================================================",
-                    "[SCSKiller] GPU Adapter : AMD Radeon RX 7700 XT",
-                    "[SCSKiller] Hardware ID : Vendor 0x1002 | Device 0x747E | VRAM 12080 MB",
-                    "[SCSKiller] [D3D12] Root Signature reconstructed (4 CBVs, 8 SRVs, 8 Samplers)",
-                    "[SCSKiller] [D3D12] Queued 1134 Pipeline State Objects across 16 worker threads...",
-                    "[SCSKiller] [D3D12] Pre-compiled  350 / 1134 PSOs  (Native LCS World)",
-                    "[SCSKiller] [D3D12] Pre-compiled  770 / 1134 PSOs  (Native Distant Instanced)",
-                    "[SCSKiller] [D3D12] Pre-compiled 1134 / 1134 PSOs  (GS ShaderDepth Fallback)",
-                    "[SCSKiller] [D3D11] Pre-compiled 40 / 40 DXBC Shaders into GPU driver cache",
-                    "[SCSKiller] Cache File  : build/shaders/scskiller_pso_cache.bin (17881 KB)",
-                    "[SCSKiller] Summary     : 1134 D3D12 PSOs + 40 D3D11 Shaders in 1249 ms",
-                    "[SCSKiller] Driver Cache: Populated (0ms runtime shader stutter ready!)",
-                };
-                return;
-            }
             if (demo == "en")
             {
                 app.settings.language = "en";
@@ -371,7 +337,7 @@ namespace screens
 
     bool takesOver(const launcher::Task &t)
     {
-        // Build, Auto-Update, and SCSKiller Shader Cache tasks run directly inside the Commodore 64 Terminal on Home
+        // Build, Auto-Update and the shader cache warm-up run inside the Commodore 64 Terminal on Home
         if (t.kind == "build" || t.kind == "auto_update" || t.kind == "shader_cache")
             return false;
         return t.kind == "tools" || t.kind == "update" || t.kind == "rip" || t.kind == "report" ||

@@ -109,6 +109,8 @@ namespace launcher
         void startBuild();
         void startBuildTo(const std::filesystem::path &targetDir);
         void startAutoUpdateBuild();
+        // fills the game's shader cache (shader_cache.h): lcs.exe unseen tours the benchmark's streets
+        // (LCS_BENCHMARK + LCS_SHADER_WARMUP, which leaves perf_bench.ini as it is)
         void startShaderCacheBuild();
         void startInstallTools();
         void startBackup();

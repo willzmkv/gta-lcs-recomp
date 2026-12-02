@@ -189,15 +189,16 @@ namespace screens
         {
             const Rect b4{btnX, btnY0 + (btnH + btnGap) * 3, btnW, btnH};
             if (ui::rockstarButton("#rockstar-shader-cache", b4, theme::icon::kChip,
-                                   tr("CACHE DE", "SHADER"), tr("SHADERS", "CACHE"), !app.busy()))
+                                   tr("CACHE DE", "SHADER"), tr("SHADERS", "CACHE"),
+                                   !app.busy() && !app.gameRunning && !app.benchRunning()))
             {
                 shell.buildConfirmOpen = false;
                 shell.c64TerminalOpen = true;
                 app.startShaderCacheBuild();
             }
             ui::tooltip(ui::id("#rockstar-shader-cache"), b4,
-                        tr("Pré-compilar os shaders GLSL do iPad (WorldVs/Ps, ModelXYZ, Sprite2D) para D3D12",
-                           "Pre-compile iPad GLSL shaders (WorldVs/Ps, ModelXYZ, Sprite2D) for D3D12"));
+                        tr("Compilar os shaders do jogo antes de jogar (o tour do benchmark, sem janela): menos engasgadas na primeira vez",
+                           "Compile the game's shaders before playing (the benchmark tour, unseen): fewer first-time hitches"));
         }
         popReveal();
 

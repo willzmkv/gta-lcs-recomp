@@ -34,7 +34,6 @@
 #include "model/game_files_check.h"
 #include "model/hardware.h"
 #include "model/perf.h"
-#include "model/scskiller.h"
 #include "model/sound.h"
 #include "model/system.h"
 #include "model/tasks.h"
@@ -665,15 +664,6 @@ namespace
 int launcherMain(const std::vector<std::string> &argsIn)
 {
     std::vector<std::string> args = argsIn;
-    if (hasArg(args, "--scskiller"))
-    {
-        const std::string dirStr = argValue(args, "--scskiller");
-        const std::string msaaStr = argValue(args, "--msaa");
-        const std::string langStr = argValue(args, "--lang");
-        const int msaa = msaaStr.empty() ? 4 : std::atoi(msaaStr.c_str());
-        const bool isPt = langStr != "en";
-        return runScsKillerCli(dirStr.empty() ? fs::current_path() : pathFrom(dirStr), msaa, isPt);
-    }
     // started by the Restart button after an update (App::restart): the old launcher first ends, so its renamed exe
     // (VCSLauncher.exe.old) can go and an AppImage's old mount is gone; then the window as usual
     for (size_t i = 0; i + 1 < args.size(); ++i)
