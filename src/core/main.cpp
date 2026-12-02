@@ -2853,14 +2853,19 @@ int main(int argc, char* argv[]) {
                     static BClock::time_point s_bstart = BClock::now(), s_bmark = BClock::now();
                     const double since_mark = std::chrono::duration<double>(BClock::now() - s_bmark).count();
                     const double since_start = std::chrono::duration<double>(BClock::now() - s_bstart).count();
-                    struct BSpot { float x, y, z; };
+                    struct BSpot { float x, y, z; const char* name; };
                     static const BSpot kSpots[] = {
-                        {1195.8f, -348.8f, 24.8f}, // Portland: Saint Mark's
-                        {900.8f, -740.0f, 14.8f},  // Portland: Chinatown
-                        {785.0f, -645.0f, 15.2f},  // Portland: the waterfront, the skyline across the water
-                        {260.0f, -680.0f, 26.2f},  // Staunton Island: downtown
-                        {45.0f, -725.0f, 23.0f},   // Staunton Island: Belleville Park
-                        {-580.0f, -100.0f, 26.2f}, // Shoreside Vale
+                        {1195.8f, -348.8f, 24.8f, "Saint Mark's"},
+                        {900.8f, -740.0f, 14.8f, "Chinatown"},
+                        {785.0f, -645.0f, 15.2f, "Portland waterfront"}, // the skyline across the water
+                        {260.0f, -680.0f, 26.2f, "Staunton Island"},     // downtown
+                        {45.0f, -725.0f, 23.0f, "Belleville Park"},
+                        {-580.0f, -100.0f, 26.2f, "Shoreside Vale"},
+                    };
+                    // the launcher's task view reads these (its "@lcs" progress events)
+                    auto bench_progress = [](int done, int total, const char* note) {
+                        std::cout << "@lcs {\"progress\":" << done << ",\"total\":" << total << ",\"note\":\"" << note
+                                  << "\"}\n" << std::flush;
                     };
                     constexpr int kSpotCount = static_cast<int>(sizeof(kSpots) / sizeof(kSpots[0]));
                     if (lcs::os::JNIBridge::instance().is_video_playing()) {
@@ -2872,6 +2877,7 @@ int main(int argc, char* argv[]) {
                             else tr.request_new_game();
                             std::cout << "[Benchmark] " << (slot >= 0 ? "loading save slot " + std::to_string(slot) : std::string("new game"))
                                       << "\n" << std::flush;
+                            bench_progress(0, kSpotCount, "loading");
                             s_bstage = 1;
                             s_bmark = BClock::now();
                         }
@@ -2890,10 +2896,12 @@ int main(int argc, char* argv[]) {
                         if (s_spot < 0 || since_mark > 10.0) {
                             lcs::perf::bench_measure(false);
                             if (++s_spot >= kSpotCount) {
+                                bench_progress(kSpotCount, kSpotCount, "done");
                                 std::cout << "[Benchmark] done\n" << std::flush;
                                 lcs::perf::bench_finish();
                                 break;
                             }
+                            bench_progress(s_spot, kSpotCount, kSpots[s_spot].name);
                             tr.set_time_of_day(20);
                             tr.set_weather(0);
                             tr.teleport_to(kSpots[s_spot].x, kSpots[s_spot].y, kSpots[s_spot].z, "Benchmark");

@@ -162,6 +162,9 @@ void write_locked() {
     const std::filesystem::path path = g_bench ? "perf_bench.ini" : "perf_last.ini";
     const std::filesystem::path tmp = path.string() + ".tmp";
     const bool enough = s.frames >= 120 && s.total_ms >= (g_bench ? 5000.0 : 10000.0);
+    // LCS_SHADER_WARMUP=1 (the launcher's shader cache): the tour only fills build/shaders/dxbc_cache.bin, the
+    // player's measured performance stays as it was
+    if (g_bench && std::getenv("LCS_SHADER_WARMUP")) return;
     if (!g_bench) {
         if (!enough) return; // under 10 s of play says nothing
         // a test run (hidden window, scripted input) is not the player's PC at play
