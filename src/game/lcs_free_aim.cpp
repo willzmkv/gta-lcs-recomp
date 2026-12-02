@@ -808,35 +808,27 @@ bool LCSFreeAim::install(const lcs::cpu::ElfImage& image_game, lcs::cpu::Dynarmi
                     return 0;
                 }
             } else {
-                // Settings "Recenter vehicle camera" off: once the mouse turned it, the camera keeps its
-                // angle to the car (turning with it) instead of swinging back behind it, until Toni
-                // looks back or leaves the car. On: the game's spring takes over 1.25 s after the mouse.
+                // Settings "Recenter vehicle camera" off: no spring at all - the camera keeps its own
+                // direction in the world (it never swings round with the car), only the mouse turns it.
+                // The hold starts with whatever the camera looks at and lasts until Toni looks back or
+                // leaves the car. On: the game's spring takes over 1.25 s after the mouse.
                 const bool recenter = lcs::settings::get().camera_vehicle_recenter != 0;
-                float car_beta = 0.0f;
-                bool have_car = false;
-                if (!recenter && ped) {
-                    if (const uint64_t veh = *reinterpret_cast<const uint64_t*>(ped + 0x610ULL)) {
-                        const auto* fwd = reinterpret_cast<const float*>(veh + 0x20ULL);  // matrix forward
-                        car_beta = std::atan2(-fwd[1], -fwd[0]);  // the yaw of the camera right behind it
-                        have_car = true;
-                    }
+                if (!recenter && m_car_cam_hold_timer <= 0.0f) {
+                    m_car_cam_beta = *reinterpret_cast<const float*>(cam + kCamBetaOffset);
+                    m_car_cam_vert = *reinterpret_cast<const float*>(cam + kCamVertAngleOffset);
+                    m_car_cam_hold_timer = 1.25f;
                 }
-                if (m_car_cam_hold_timer > 0.0f && (recenter || !have_car)) {
+                if (m_car_cam_hold_timer > 0.0f && recenter) {
                     m_car_cam_hold_timer = std::max(0.0f, m_car_cam_hold_timer - m_dt_sec);
                 }
                 if (turn != 0.0f || tilt != 0.0f) {
                     if (m_car_cam_hold_timer <= 0.0f) {
                         m_car_cam_beta = *reinterpret_cast<const float*>(cam + kCamBetaOffset);
                         m_car_cam_vert = *reinterpret_cast<const float*>(cam + kCamVertAngleOffset);
-                        m_car_cam_offset = wrap_pi(m_car_cam_beta - car_beta);
                     }
                     m_car_cam_beta = wrap_2pi(m_car_cam_beta + turn);
-                    m_car_cam_offset = wrap_pi(m_car_cam_offset + turn);
                     m_car_cam_vert = std::clamp(m_car_cam_vert + tilt, -0.35f, 0.45f);
                     m_car_cam_hold_timer = 1.25f;
-                }
-                if (have_car && m_car_cam_hold_timer > 0.0f) {
-                    m_car_cam_beta = wrap_2pi(car_beta + m_car_cam_offset);
                 }
                 if (m_car_cam_hold_timer > 0.0f) {
                     *reinterpret_cast<float*>(cam + kCamBetaOffset) = m_car_cam_beta;

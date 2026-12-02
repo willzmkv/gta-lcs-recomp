@@ -2842,7 +2842,7 @@ namespace ui
                 section("VEÍCULO");
                 toggleRow("##cam_recenter", "Recentralizar câmera do veículo", cfg.camera_vehicle_recenter,
                           "RECENTRALIZAR CÂMERA DO VEÍCULO",
-                          "Ligado: como no jogo, a câmera volta para trás do veículo pouco depois de você parar de mexer o mouse. Desligado: ela mantém o ângulo que você deu em relação ao veículo, acompanhando as curvas, até você sair dele ou olhar para trás.");
+                          "Ligado: como no jogo, a câmera volta para trás do veículo pouco depois de você parar de mexer o mouse. Desligado: sem mola, a câmera fica apontada para onde está e não gira junto com o veículo; só o mouse a move. Olhar para trás ou sair do veículo a solta.");
                 section("CÂMERA LIVRE (F6)");
                 sliderRow("##fcs", "Velocidade da câmera livre", cfg.free_cam_speed, 25, 400, 25, "%",
                           "VELOCIDADE DA CÂMERA LIVRE", "Multiplicador de velocidade de deslocamento quando a Câmera Livre (F6) está ativa.");

@@ -86,7 +86,6 @@ private:
     float m_handback_yaw = 0.0f;
     float m_car_cam_beta = 0.0f;
     float m_car_cam_vert = 0.0f;
-    float m_car_cam_offset = 0.0f;  // the held yaw relative to the car (vehicle recentering off)
     float m_car_cam_hold_timer = 0.0f;
     float m_ped_wall_tail_timer = 0.0f;
     uint32_t m_shot_rays = 0;
