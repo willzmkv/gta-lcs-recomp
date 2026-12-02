@@ -1431,6 +1431,52 @@ void LcsDistance::on_pools_initialise_post() {
         m_pools_expanded = true;
         std::cout << "  [Distance] Expanded " << expanded << " CPools cleanly for HD PC streaming.\n";
     }
+
+    // The pointer checks of the ped and vehicle pools compare a slot with the 70 compiled in, which the
+    // larger pools outgrew: every ped or car from slot 70 up was "invalid". CPed::BuildPedLists dropped
+    // such peds from the near peds (CWeapon::FireMelee tries only those: fists, bats and knives went
+    // through them), the scripts' char / car checks lost them (taxi fares, mission cars) and the
+    // garages ignored such cars. Same immediates over the new sizes (as gta-vcs-recomp did for melee).
+    // { rva, original word, new limit }: `cmp w8 / x8, #imm`, the immediate at bits 10-21
+    struct SlotCheck { uint64_t rva; uint32_t original; int32_t limit; };
+    auto pool_size = [&](uint64_t got_rva) {
+        auto** pp = deref_got<GuestPool*>(m_load_bias, got_rva);
+        return (pp && *pp) ? std::min((*pp)->m_nSize, 4000) : 0;
+    };
+    const int32_t peds = pool_size(kGotPedPoolRva), cars = pool_size(kGotVehiclePoolRva);
+    int patched = 0, wanted = 0;
+    auto apply = [&](std::initializer_list<SlotCheck> checks) {
+        for (const auto& c : checks) {
+            ++wanted;
+            const uint64_t va = m_load_bias + c.rva;
+            const uint32_t cur = *reinterpret_cast<const uint32_t*>(va);
+            const uint32_t want = (c.original & ~(0xfffu << 10)) | (static_cast<uint32_t>(c.limit) << 10);
+            if (cur == c.original) {
+                patch_mem(*cpu, va, &want, 4);
+                ++patched;
+            } else if (cur == want) {
+                ++patched;
+            }
+        }
+    };
+    if (peds > 70) {
+        apply({
+            {0x43304cULL, 0x7101191fu, peds},             // IsPedPointerValid: slot > 70 invalid
+            {0x4330d0ULL, 0x71011d1fu, peds + 1},         // IsPedPointerValid_NotInWorld: slot < 71
+            {0x41aca4ULL, 0x7100891fu, (peds - 1) >> 1},  // CPed::IsPointerValid: slot / 2 > 34 invalid
+            {0x41a9a4ULL, 0x7100891fu, (peds - 1) >> 1},  // CPed::BuildPedLists: the same, inlined
+        });
+    }
+    if (cars > 70) {
+        apply({
+            {0x4f9a64ULL, 0xf101191fu, cars},             // IsVehiclePointerValid: slot > 70 invalid
+            {0x4f9ac8ULL, 0xf1011d1fu, cars + 1},         // IsVehiclePointerValid_NotInWorld: slot < 71
+        });
+    }
+    if (wanted) {
+        std::cout << "  [Distance] Ped / vehicle pointer checks over " << peds << " / " << cars << " slots ("
+                  << patched << "/" << wanted << ").\n";
+    }
 }
 
 void LcsDistance::on_vis_init_post() {
