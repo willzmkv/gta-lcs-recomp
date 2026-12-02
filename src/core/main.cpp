@@ -3159,12 +3159,12 @@ int main(int argc, char* argv[]) {
                                               << " main=0x" << main_sz << " mission=0x" << miss_sz << std::dec << "\n" << std::flush;
                                 }
                             }
-                            // ... and the big messages (CMessages::AddBigMessage styles 0..6, 0.8 s each)
+                            // ... and the big messages (CMessages::AddBigMessage styles 0..8, 0.8 s each)
                             const char* hud_env = std::getenv("LCS_DIAG_HUDTIMER");
                             const int hud_mode = hud_env ? std::atoi(hud_env) : 0;
-                            if (shot == 0 && s_vframes >= 20 && s_vframes <= 200 && s_vframes % 30 == 20 && hud_mode == 1) {
-                                static uint16_t s_big[7][16];
-                                const int style = (s_vframes - 20) / 30;
+                            if (shot == 0 && s_vframes >= 20 && s_vframes <= 220 && s_vframes % 25 == 20 && hud_mode == 1) {
+                                static uint16_t s_big[9][16];
+                                const int style = (s_vframes - 20) / 25;
                                 const std::string txt = "TITLE STYLE " + std::to_string(style);
                                 for (size_t c = 0; c <= txt.size(); ++c) s_big[style][c] = c < txt.size() ? static_cast<uint8_t>(txt[c]) : 0;
                                 cpu.call_nested(image_game.get_load_bias() + 0x4bfc30ULL,  // CMessages::AddBigMessage
@@ -3199,6 +3199,7 @@ int main(int argc, char* argv[]) {
                                 static const char16_t s_side[] = u"Nível 2 concluído: $500";
                                 static const char16_t s_passed[] = u"MISSION PASSED!~n~$100";
                                 static const char16_t s_wasted[] = u"WASTED";
+                                static const char16_t s_odd_job[] = u"Miss£o de Taxista cancelada.";  // a-tilde is 0xA3 in the game's font
                                 const uint64_t add_big = image_game.get_load_bias() + 0x4bfc30ULL;  // CMessages::AddBigMessage
                                 if (shot == 0) {
                                     cpu.call_nested(add_big, {reinterpret_cast<uint64_t>(s_title), 4000, 1});
@@ -3206,6 +3207,7 @@ int main(int argc, char* argv[]) {
                                 } else {
                                     cpu.call_nested(add_big, {reinterpret_cast<uint64_t>(s_passed), 4000, 0});
                                     cpu.call_nested(add_big, {reinterpret_cast<uint64_t>(s_wasted), 4000, 2});
+                                    cpu.call_nested(add_big, {reinterpret_cast<uint64_t>(s_odd_job), 4000, 7});
                                 }
                             }
                             if (const char* area_env = std::getenv("LCS_DIAG_SHOT_AREA"); area_env && s_vframes <= 240) {
@@ -4062,7 +4064,67 @@ int main(int argc, char* argv[]) {
                                 beta = *reinterpret_cast<const float*>(cam + 0xccULL);
                                 mode = *reinterpret_cast<const int16_t*>(cam + 0x1cULL);
                             };
-                            if (s_vframes >= 20 && s_vframes < 40) {
+                            // LCS_DIAG_MOUSECAM=car: free aim off, Toni in a Kuruma, the mouse moved a little
+                            // every frame (f 100-180) - the follow-car camera's yaw logged each frame
+                            static const bool s_car = [] {
+                                const char* e = std::getenv("LCS_DIAG_MOUSECAM");
+                                return e && std::strcmp(e, "car") == 0;
+                            }();
+                            if (s_car) {
+                                if (s_vframes == 5) {
+                                    lcs::input::PCControls::instance().options_mut().free_aim = false;
+                                    if (const char* e = std::getenv("LCS_DIAG_RECENTER"); e && *e) {
+                                        lcs::settings::get().camera_vehicle_recenter = std::atoi(e);  // this run only
+                                    }
+                                    tr.spawn_vehicle("kuruma", 152);
+                                }
+                                if (s_vframes == 40) {
+                                    const uint64_t fn_ped = image_game.find_symbol("_Z13FindPlayerPedv");
+                                    const uint64_t fn_warp = image_game.find_symbol("_ZN4CPed14WarpPedIntoCarEP8CVehicle");
+                                    const uint64_t vp_addr = image_game.find_symbol("_ZN6CPools15ms_pVehiclePoolE");
+                                    const uint64_t ped = fn_ped ? cpu.call_nested(fn_ped, {}) : 0;
+                                    const uint64_t pool_va = vp_addr ? *reinterpret_cast<const uint64_t*>(vp_addr) : 0;
+                                    if (ped && pool_va && fn_warp) {
+                                        const uint64_t objs = *reinterpret_cast<const uint64_t*>(pool_va);
+                                        const uint64_t bmap = *reinterpret_cast<const uint64_t*>(pool_va + 0x08ULL);
+                                        const int32_t size = *reinterpret_cast<const int32_t*>(pool_va + 0x10ULL);
+                                        for (int32_t vi = 0; vi < size; ++vi) {
+                                            if (*reinterpret_cast<const int8_t*>(bmap + vi) < 0) continue;
+                                            const uint64_t v = objs + static_cast<uint64_t>(vi) * 0x7b0ULL;
+                                            if (*reinterpret_cast<const int16_t*>(v + 0x7cULL) != 152) continue;
+                                            *reinterpret_cast<uint32_t*>(ped + 0x270ULL) = 18;  // OBJECTIVE_ENTER_CAR_AS_DRIVER
+                                            cpu.call_nested(fn_warp, {ped, v});
+                                            break;
+                                        }
+                                    }
+                                }
+                                if (s_vframes >= 100 && s_vframes < 180) {
+                                    lcs::game::LCSPrompts::instance().notify_keyboard_mouse();
+                                    lcs::input::MouseAim::instance().add_delta(3, 0);
+                                }
+                                if (s_vframes == 200) { set_hold_vk('W', true); set_hold_vk('D', true); }
+                                if (s_vframes == 300) { set_hold_vk('W', false); set_hold_vk('D', false); }
+                                if (s_vframes >= 90 && s_vframes < 320) {
+                                    float a, b; int m;
+                                    cam_angles(a, b, m);
+                                    float car_beta = 0.0f;
+                                    if (const uint64_t fp = image_game.find_symbol("_Z13FindPlayerPedv")) {
+                                        const uint64_t pl = cpu.call_nested(fp, {});
+                                        const uint64_t veh = pl ? *reinterpret_cast<const uint64_t*>(pl + 0x610ULL) : 0;
+                                        if (veh) {
+                                            const auto* fwd = reinterpret_cast<const float*>(veh + 0x20ULL);
+                                            car_beta = std::atan2(-fwd[1], -fwd[0]);
+                                        }
+                                    }
+                                    std::cout << "  [MouseCamCar] f=" << s_vframes << " mode=" << m << " beta=" << b
+                                              << " car=" << car_beta << "\n" << std::flush;
+                                }
+                                if (s_vframes >= 330) {
+                                    std::cout << "  [VerifyDone] Mouse camera probe complete.\n" << std::flush;
+                                    break;
+                                }
+                            }
+                            if (!s_car && s_vframes >= 20 && s_vframes < 40) {
                                 lcs::game::LCSPrompts::instance().notify_keyboard_mouse();
                                 lcs::input::MouseAim::instance().add_delta(0, -10);
                             }

@@ -500,6 +500,25 @@ uint64_t DynarmicCore::call(uint64_t address, const std::vector<uint64_t>& args)
     return m_impl->jit->GetRegister(0);
 }
 
+uint64_t DynarmicCore::call_nested_f(uint64_t address, const std::vector<uint64_t>& args,
+                                     const std::vector<float>& fargs) {
+    if (!m_impl->jit) return 0;
+    if (fargs.empty()) return call_nested(address, args);
+    // The float arguments go into v0..v7 here; call_nested saves the vectors before its own setup
+    // (so these are part of the caller's state it restores) - set them on a copy and restore after.
+    const auto saved_vecs = m_impl->jit->GetVectors();
+    auto vecs = saved_vecs;
+    for (size_t i = 0; i < fargs.size() && i < 8; ++i) {
+        uint32_t bits = 0;
+        std::memcpy(&bits, &fargs[i], sizeof(bits));
+        vecs[i] = {static_cast<uint64_t>(bits), 0};
+    }
+    m_impl->jit->SetVectors(vecs);
+    const uint64_t result = call_nested(address, args);
+    m_impl->jit->SetVectors(saved_vecs);
+    return result;
+}
+
 uint64_t DynarmicCore::call_nested(uint64_t address, const std::vector<uint64_t>& args) {
     if (!m_impl->jit) return 0;
     CurrentCoreScope scope(this);

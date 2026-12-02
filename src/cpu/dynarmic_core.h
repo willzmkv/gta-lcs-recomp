@@ -65,6 +65,8 @@ public:
     // Call a function at guest address with arguments
     uint64_t call(uint64_t address, const std::vector<uint64_t>& args = {});
     uint64_t call_nested(uint64_t address, const std::vector<uint64_t>& args = {});
+    // call_nested with float arguments too (s0..s7, as the AArch64 ABI passes them)
+    uint64_t call_nested_f(uint64_t address, const std::vector<uint64_t>& args, const std::vector<float>& fargs);
 
     // SVC Handling
     void register_svc_handler(uint32_t swi, SVCHandler handler);

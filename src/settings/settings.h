@@ -54,6 +54,7 @@ struct RuntimeSettings {
     int ps2_trails_intensity = 100;     // 0..200 (%)
     int ps2_speed_blur = 1;             // 0 = Off, 1 = On (PS2 High-Speed Vehicle Motion Blur)
     int camera_speed_fx = 1;            // 0 = Off, 1 = On (high-speed camera shake and FOV, GTA SA / VCS style)
+    int camera_vehicle_recenter = 1;    // 0 = the vehicle camera stays where the mouse left it, 1 = swings back behind (game)
 
     // Audio
     int audio_volume = 100;       // 0..100

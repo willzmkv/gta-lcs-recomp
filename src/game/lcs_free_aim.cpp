@@ -4,6 +4,7 @@
 #include "cpu/dynarmic_core.h"
 #include "cpu/elf_loader.h"
 #include "input/input_system.h"
+#include "settings/settings.h"
 
 #include <algorithm>
 #include <cmath>
@@ -175,10 +176,57 @@ void LCSFreeAim::update_frame_input(bool enabled,
     }
 }
 
+// A ped with a gun pointed at it reacts (hands up, flees, attacks) as with the lock-on: every frame
+// CPed::ProcessControl (0x421594) of the aiming ped calls target->CanSeeEntity(aimer, 120 degrees)
+// and then target->ReactToPointGun(aimer) for its m_pPointGunAt (+0x7d0), which free aim keeps on its
+// dummy - so no ped ever reacted. The ped the reticle's line passes through (within 0.6 m of its
+// body, nearest first, up to 40 m) gets the same two calls.
+void LCSFreeAim::react_aimed_ped(uint64_t player) {
+    if (!m_cpu || !m_fn_can_see_entity || !m_fn_react_point_gun || !player) return;
+    const uint64_t pool = *reinterpret_cast<const uint64_t*>(*reinterpret_cast<const uint64_t*>(m_load_bias + 0x7f9a38ULL));
+    if (!pool) return;
+    const uint64_t objs = *reinterpret_cast<const uint64_t*>(pool);
+    const uint64_t flags = *reinterpret_cast<const uint64_t*>(pool + 0x08ULL);
+    const int32_t size = *reinterpret_cast<const int32_t*>(pool + 0x10ULL);
+    if (!objs || !flags) return;
+    const auto* pp = reinterpret_cast<const float*>(player + kPedPosOffset);
+    const float ox = pp[0], oy = pp[1], oz = pp[2] + kPivotHeight;
+    const float cp = std::cos(m_pitch);
+    const float dx = cp * std::cos(m_yaw), dy = cp * std::sin(m_yaw), dz = std::sin(m_pitch);
+    uint64_t best = 0;
+    float best_t = 40.0f;
+    for (int32_t i = 0; i < size; ++i) {
+        if (*reinterpret_cast<const int8_t*>(flags + i) < 0) continue;  // free slot
+        const uint64_t p = objs + static_cast<uint64_t>(i) * 0xdc0ULL;
+        if (p == player || *reinterpret_cast<const uint8_t*>(p + kPedInVehicleFlag) != 0) continue;
+        const auto* q = reinterpret_cast<const float*>(p + kPedPosOffset);
+        const float vx = q[0] - ox, vy = q[1] - oy, vz = q[2] + 0.2f - oz;
+        const float t = vx * dx + vy * dy + vz * dz;  // along the aim
+        if (t < 0.5f || t >= best_t) continue;
+        const float ex = vx - t * dx, ey = vy - t * dy, ez = vz - t * dz;
+        if (ex * ex + ey * ey + ez * ez * 0.25f > 0.36f) continue;  // a body: 0.6 m across, 1.2 m tall
+        best = p;
+        best_t = t;
+    }
+    if (!best) return;
+    const bool sees = (m_cpu->call_nested_f(m_fn_can_see_entity, {best, player}, {2.0943952f}) & 1) != 0;
+    if (sees) m_cpu->call_nested(m_fn_react_point_gun, {best, player});
+    // LCS_DIAG_AIMREACT=1: the ped under the reticle, whether it sees Toni, its state ([AimReact])
+    static const bool s_diag = std::getenv("LCS_DIAG_AIMREACT") != nullptr;
+    if (static int s_n = 0; s_diag && (s_n++ % 20) == 0) {
+        std::cout << "  [AimReact] ped=0x" << std::hex << best << std::dec << " dist=" << best_t << " sees=" << sees
+                  << " state=" << *reinterpret_cast<const uint32_t*>(best + kPedPedStateOffset)
+                  << " objective=" << *reinterpret_cast<const uint32_t*>(best + 0x270ULL) << "\n" << std::flush;
+    }
+}
+
 bool LCSFreeAim::install(const lcs::cpu::ElfImage& image_game, lcs::cpu::DynarmicCore& cpu) {
     if (m_installed) return true;
 
     m_load_bias = image_game.get_load_bias();
+    m_cpu = &cpu;
+    m_fn_can_see_entity = image_game.find_symbol("_ZN4CPed12CanSeeEntityEP7CEntityf");
+    m_fn_react_point_gun = image_game.find_symbol("_ZN4CPed15ReactToPointGunEP7CEntity");
     m_the_camera = image_game.find_symbol("TheCamera");
     m_femm_addr = image_game.find_symbol("FrontEndMenuManager");
     const uint64_t fn_find_ped = image_game.find_symbol("_Z13FindPlayerPedv");
@@ -416,6 +464,7 @@ bool LCSFreeAim::install(const lcs::cpu::ElfImage& image_game, lcs::cpu::Dynarmi
             *reinterpret_cast<float*>(cam + kCamVertAngleOffset) = m_pitch;
             *reinterpret_cast<float*>(cam + kCamBetaOffset) = wrap_2pi(m_yaw);
         }
+        react_aimed_ped(ped);
     };
 
     // 1. CPad::EnterFreeAim(): auto-enter LCS's free-aim dummy whenever Free Aim is enabled and aiming a gun.
@@ -759,17 +808,35 @@ bool LCSFreeAim::install(const lcs::cpu::ElfImage& image_game, lcs::cpu::Dynarmi
                     return 0;
                 }
             } else {
-                if (m_car_cam_hold_timer > 0.0f) {
+                // Settings "Recenter vehicle camera" off: once the mouse turned it, the camera keeps its
+                // angle to the car (turning with it) instead of swinging back behind it, until Toni
+                // looks back or leaves the car. On: the game's spring takes over 1.25 s after the mouse.
+                const bool recenter = lcs::settings::get().camera_vehicle_recenter != 0;
+                float car_beta = 0.0f;
+                bool have_car = false;
+                if (!recenter && ped) {
+                    if (const uint64_t veh = *reinterpret_cast<const uint64_t*>(ped + 0x610ULL)) {
+                        const auto* fwd = reinterpret_cast<const float*>(veh + 0x20ULL);  // matrix forward
+                        car_beta = std::atan2(-fwd[1], -fwd[0]);  // the yaw of the camera right behind it
+                        have_car = true;
+                    }
+                }
+                if (m_car_cam_hold_timer > 0.0f && (recenter || !have_car)) {
                     m_car_cam_hold_timer = std::max(0.0f, m_car_cam_hold_timer - m_dt_sec);
                 }
                 if (turn != 0.0f || tilt != 0.0f) {
                     if (m_car_cam_hold_timer <= 0.0f) {
                         m_car_cam_beta = *reinterpret_cast<const float*>(cam + kCamBetaOffset);
                         m_car_cam_vert = *reinterpret_cast<const float*>(cam + kCamVertAngleOffset);
+                        m_car_cam_offset = wrap_pi(m_car_cam_beta - car_beta);
                     }
                     m_car_cam_beta = wrap_2pi(m_car_cam_beta + turn);
+                    m_car_cam_offset = wrap_pi(m_car_cam_offset + turn);
                     m_car_cam_vert = std::clamp(m_car_cam_vert + tilt, -0.35f, 0.45f);
                     m_car_cam_hold_timer = 1.25f;
+                }
+                if (have_car && m_car_cam_hold_timer > 0.0f) {
+                    m_car_cam_beta = wrap_2pi(car_beta + m_car_cam_offset);
                 }
                 if (m_car_cam_hold_timer > 0.0f) {
                     *reinterpret_cast<float*>(cam + kCamBetaOffset) = m_car_cam_beta;
@@ -978,7 +1045,10 @@ bool LCSFreeAim::install(const lcs::cpu::ElfImage& image_game, lcs::cpu::Dynarmi
         if (std::memcmp(actual_insns, expected_insns, sizeof(expected_insns)) == 0) {
             const uint64_t cb_va = hle.register_function("__aim_car_cam_mid",
                 [this](const uint64_t* args) -> uint64_t {
-                    if (!m_enabled || m_in_menu || m_in_cutscene || m_car_cam_hold_timer <= 0.0f) {
+                    // Mouse look in a car, with or without free aim: __aim_cam_pre sets the hold for
+                    // both, and without this half FollowCar's spring pulled against it every frame
+                    // (the camera shook while the mouse moved with free aim off).
+                    if (m_in_menu || m_in_cutscene || m_car_cam_hold_timer <= 0.0f) {
                         return 0;
                     }
                     const uint64_t cam = args[0];

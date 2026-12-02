@@ -86,6 +86,7 @@ private:
     float m_handback_yaw = 0.0f;
     float m_car_cam_beta = 0.0f;
     float m_car_cam_vert = 0.0f;
+    float m_car_cam_offset = 0.0f;  // the held yaw relative to the car (vehicle recentering off)
     float m_car_cam_hold_timer = 0.0f;
     float m_ped_wall_tail_timer = 0.0f;
     uint32_t m_shot_rays = 0;
@@ -102,9 +103,14 @@ private:
     uint64_t m_car_scratch_va = 0;
     uint64_t m_ped_mouse_flag_va = 0;  // byte read by the Process_FollowPed_SA detours (mouse look this frame)
 
+    lcs::cpu::DynarmicCore* m_cpu = nullptr;
+    uint64_t m_fn_can_see_entity = 0;   // CPed::CanSeeEntity(CEntity*, float)
+    uint64_t m_fn_react_point_gun = 0;  // CPed::ReactToPointGun(CEntity*)
+
     uint64_t get_player_ped() const;
     uint64_t get_active_cam() const;
     bool is_player_on_foot_with_gun(uint64_t ped) const;
+    void react_aimed_ped(uint64_t player);
 };
 
 } // namespace lcs::game
