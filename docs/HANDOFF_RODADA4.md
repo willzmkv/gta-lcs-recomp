@@ -267,3 +267,22 @@ cores do LCS:
   por `tools/art/cut_characters.py` a partir de `Upscaled LCS Artworks/`, precisa de venv com rembg); Toni
   vem de `launcher/assets/mainmenu/toni_main.png`. A arte encosta na borda em que está cortada.
 - Rig: `LCS_DIAG_MENU_SHOTS=1` captura todas as telas em `scratch/menu_*.bmp`.
+
+## 10. Feedback jogando (2026-12-02)
+
+Commits `1990850` (pools), `0cdb9bf` (HUD), `e29ad36` (print do save, luz da loja, sombras).
+
+- **Soco / táxi / missão do JD / dois Kurumas**: 6 checagens de ponteiro (ped e veículo) comparavam o slot com
+  os 70 originais; com os pools em 140, peds e carros do slot 70 em diante eram "inválidos". `BuildPedLists`
+  tirava esses peds da lista de próximos (o soco só testa ela) e os comandos de script / garagens perdiam
+  personagens e carros. Corrigido em `lcs_distance.cpp` após a ampliação. Soco: mesma causa do VCS
+  (game-internals 12h de lá). Táxi, falha "JD lhe disse para repintar o carro" e Kuruma duplicado: causa
+  provável, **não reproduzidos no rig** - confirmar jogando.
+- **Prompts da caixa de ajuda**: chave GXT da ajuda atual (`current_help_gxt_key`) + tabela por frase em
+  `lcs_subtitles.cpp` (`kb_sentence_keys`); "[K] ou [K]" iguais viram "[K]". Rig: `LCS_DIAG_HUDTIMER=3`.
+- **Missão concluída / Wasted**: Pricedown medido contra a fonte bitmap (`LCS_DIAG_HUDTIMER=2`, `LCS_DIAG_FONT=0|1`).
+- **Print do save**: só cenas cinematográficas (cutscene ou barras de cinema em missão), sem fade, com alguém
+  no quadro (`RenderBridge::characters_in_view`). Rig: `LCS_DIAG_THUMBS=1` grava os candidatos.
+- **Ammu-Nation**: luz "de vitrine" atrás da câmera enquanto a ajuda `CNTR33`/`A_H1` está na tela
+  (`apply_display_light`). A sombra dinâmica não era a causa (testado com ela desligada).
+- **Sombras dinâmicas iPad**: a opção do menu agora controla `CMenuManager::m_PrefsDynamicShadows`.
