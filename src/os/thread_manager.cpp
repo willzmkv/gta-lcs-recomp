@@ -20,6 +20,7 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cstdlib>
 #include <cstring>
 #include <iostream>
 #include <memory>
@@ -97,6 +98,23 @@ struct GuestSemaphore {
 };
 
 AddressRegistry<GuestMutex>& mutexes() { return *immortal<AddressRegistry<GuestMutex>>(); }
+
+// The calling thread's recent mutexes by guest address: the registry's lock and hash lookup only on a miss.
+GuestMutex& mutex_at(uint64_t addr) {
+    struct Entry {
+        uint64_t addr = 0;
+        GuestMutex* m = nullptr;
+    };
+    static const bool s_off = std::getenv("LCS_NO_MUTEX_CACHE") != nullptr; // A/B measurements
+    if (s_off) return mutexes().get(addr);
+    thread_local Entry t_cache[256];
+    Entry& e = t_cache[(addr >> 3) & 255];
+    if (e.addr == addr && e.m) return *e.m;
+    GuestMutex& m = mutexes().get(addr);
+    e.addr = addr;
+    e.m = &m;
+    return m;
+}
 AddressRegistry<GuestMutex>& rwlocks() { return *immortal<AddressRegistry<GuestMutex>>(); }
 AddressRegistry<GuestCond>& conds() { return *immortal<AddressRegistry<GuestCond>>(); }
 AddressRegistry<GuestSemaphore>& semaphores() { return *immortal<AddressRegistry<GuestSemaphore>>(); }
@@ -507,20 +525,20 @@ void register_thread_hle(lcs::cpu::HLEManager& hle) {
     hle.register_function("pthread_mutex_destroy", [](const uint64_t*) -> uint64_t { return 0; });
     hle.register_function("pthread_mutex_lock", [](const uint64_t* args) -> uint64_t {
         if (!args[0]) return G_EINVAL;
-        return mutex_lock(mutexes().get(args[0]), nullptr);
+        return mutex_lock(mutex_at(args[0]), nullptr);
     });
     hle.register_function("pthread_mutex_timedlock", [](const uint64_t* args) -> uint64_t {
         if (!args[0]) return G_EINVAL;
         Clock::time_point deadline = to_deadline(args[1]);
-        return mutex_lock(mutexes().get(args[0]), &deadline);
+        return mutex_lock(mutex_at(args[0]), &deadline);
     });
     hle.register_function("pthread_mutex_trylock", [](const uint64_t* args) -> uint64_t {
         if (!args[0]) return G_EINVAL;
-        return mutex_trylock(mutexes().get(args[0]));
+        return mutex_trylock(mutex_at(args[0]));
     });
     hle.register_function("pthread_mutex_unlock", [](const uint64_t* args) -> uint64_t {
         if (!args[0]) return G_EINVAL;
-        return mutex_unlock(mutexes().get(args[0]));
+        return mutex_unlock(mutex_at(args[0]));
     });
 
     // --- Condition variables ---------------------------------------------------
@@ -549,12 +567,12 @@ void register_thread_hle(lcs::cpu::HLEManager& hle) {
     });
     hle.register_function("pthread_cond_wait", [](const uint64_t* args) -> uint64_t {
         if (!args[0] || !args[1]) return G_EINVAL;
-        return cond_wait(conds().get(args[0]), mutexes().get(args[1]), nullptr);
+        return cond_wait(conds().get(args[0]), mutex_at(args[1]), nullptr);
     });
     auto timedwait_abs = [](const uint64_t* args) -> uint64_t {
         if (!args[0] || !args[1]) return G_EINVAL;
         Clock::time_point deadline = to_deadline(args[2]);
-        return cond_wait(conds().get(args[0]), mutexes().get(args[1]), &deadline);
+        return cond_wait(conds().get(args[0]), mutex_at(args[1]), &deadline);
     };
     hle.register_function("pthread_cond_timedwait", timedwait_abs);
     hle.register_function("pthread_cond_timedwait_monotonic_np", timedwait_abs);
@@ -562,12 +580,12 @@ void register_thread_hle(lcs::cpu::HLEManager& hle) {
     hle.register_function("pthread_cond_clockwait", [](const uint64_t* args) -> uint64_t {
         if (!args[0] || !args[1]) return G_EINVAL;
         Clock::time_point deadline = to_deadline(args[3]);
-        return cond_wait(conds().get(args[0]), mutexes().get(args[1]), &deadline);
+        return cond_wait(conds().get(args[0]), mutex_at(args[1]), &deadline);
     });
     hle.register_function("pthread_cond_timedwait_relative_np", [](const uint64_t* args) -> uint64_t {
         if (!args[0] || !args[1]) return G_EINVAL;
         Clock::time_point deadline = to_relative_deadline(args[2]);
-        return cond_wait(conds().get(args[0]), mutexes().get(args[1]), &deadline);
+        return cond_wait(conds().get(args[0]), mutex_at(args[1]), &deadline);
     });
 
     // --- Read/write locks (exclusive, recursive) ------------------------------

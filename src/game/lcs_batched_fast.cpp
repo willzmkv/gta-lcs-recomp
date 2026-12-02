@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -24,7 +25,14 @@
 
 namespace lcs::game {
 
+BatchedProfile g_bf_prof;
+
 namespace {
+
+uint64_t bf_ns_since(std::chrono::steady_clock::time_point t0) {
+    return static_cast<uint64_t>(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
+}
 
 // Verified GOT RVAs & function addresses in libGame.so (arm64-v8a)
 constexpr uint64_t kGotBatchedWorldRenderRva    = 0x808BF8ULL; // BatchedWorld::C_WorldRenderManager::Render(uint)
@@ -1620,6 +1628,8 @@ struct LcsBatchedFast::Impl {
                           << ", model=" << arena_ctrl->model_count << "/" << arena_ctrl->model_cap << ").\n";
             }
             const uint32_t total = arena_ctrl->world_count;
+            const bool bf_prof = lcs::cpu::DynarmicCore::profiling();
+            const auto bf_start = std::chrono::steady_clock::now();
             if (total > 0) {
                 const int32_t sort_key = g_world_sort_key ? *reinterpret_cast<const int32_t*>(g_world_sort_key) : 2;
                 const bool sort_by_gl_prog = (sort_key == 1 || sort_key == 2);
@@ -1656,6 +1666,8 @@ struct LcsBatchedFast::Impl {
 
                 if (!sort_entries.empty()) {
                     sort_batch_entries(sort_entries);
+                    const auto bf_sorted = std::chrono::steady_clock::now();
+                    if (bf_prof) g_bf_prof.world_prep_ns += bf_ns_since(bf_start);
 
                     const float* amb_v = reinterpret_cast<const float*>(g_world_ambient);
                     const float* emi_v = reinterpret_cast<const float*>(g_world_emissive);
@@ -1720,6 +1732,7 @@ struct LcsBatchedFast::Impl {
                         ++draws_issued;
                     }
 
+                    if (bf_prof) g_bf_prof.world_emit_ns += bf_ns_since(bf_sorted);
                     if (cur_vao != 0) rb.gl_bind_vertex_array(0);
                     if (active_unit != 0u) rb.gl_active_texture(0x84C0u);
                     if (g_draw_call_count) *reinterpret_cast<uint32_t*>(g_draw_call_count) += draws_issued;
@@ -1888,6 +1901,8 @@ struct LcsBatchedFast::Impl {
 
         if (arena_enabled && arena_ctrl) {
             const uint32_t total = arena_ctrl->model_count;
+            const bool bf_prof = lcs::cpu::DynarmicCore::profiling();
+            const auto bf_start = std::chrono::steady_clock::now();
             if (total > 0) {
                 const int32_t sort_key = g_model_sort_key ? *reinterpret_cast<const int32_t*>(g_model_sort_key) : 2;
                 const bool sort_by_gl_prog = (sort_key == 1 || sort_key == 2);
@@ -1926,6 +1941,8 @@ struct LcsBatchedFast::Impl {
 
                 if (!sort_entries.empty()) {
                     sort_batch_entries(sort_entries);
+                    const auto bf_sorted = std::chrono::steady_clock::now();
+                    if (bf_prof) g_bf_prof.model_prep_ns += bf_ns_since(bf_start);
 
                     const float* wv_mat   = reinterpret_cast<const float*>(g_world_view_mat);
                     const float* pr_mat   = reinterpret_cast<const float*>(g_proj_mat);
@@ -1991,6 +2008,7 @@ struct LcsBatchedFast::Impl {
                         ++draws_issued;
                     }
 
+                    if (bf_prof) g_bf_prof.model_emit_ns += bf_ns_since(bf_sorted);
                     if (cur_vao != 0) rb.gl_bind_vertex_array(0);
                     if (active_unit != 0u) rb.gl_active_texture(0x84C0u);
                     if (g_draw_call_count) *reinterpret_cast<uint32_t*>(g_draw_call_count) += draws_issued;

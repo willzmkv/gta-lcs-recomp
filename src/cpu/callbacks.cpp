@@ -302,6 +302,17 @@ void HLEManager::wire_to_cpu(DynarmicCore& cpu) {
     }
 }
 
+
+// LCS_DIAG_BIGALLOC=1: every guest allocation of 64 MB or more, with the guest code that asked (its return address)
+static void diag_big_alloc(const char* fn, uint64_t size) {
+    static const bool s_on = std::getenv("LCS_DIAG_BIGALLOC") != nullptr;
+    if (!s_on || size < (64ULL << 20)) return;
+    const auto* cpu = DynarmicCore::current();
+    const uint64_t lr = cpu ? cpu->get_reg(30) : 0;
+    std::cout << "[BigAlloc] " << fn << "(" << (size >> 20) << " MB) from lr=0x" << std::hex << lr
+              << std::dec << "\n" << std::flush;
+}
+
 void HLEManager::register_default_stubs() {
     // C++ ABI
     register_function("__cxa_atexit", [](const uint64_t* args) -> uint64_t {
@@ -337,11 +348,13 @@ void HLEManager::register_default_stubs() {
 
     // C++ operator new and delete
     register_function("_Znwm", [](const uint64_t* args) -> uint64_t {
+        diag_big_alloc("new", args[0]);
         void* ptr = std::malloc(args[0]);
         std::cout << "[HLE] _Znwm(" << args[0] << ") -> " << ptr << "\n";
         return reinterpret_cast<uint64_t>(ptr);
     });
     register_function("_Znam", [](const uint64_t* args) -> uint64_t {
+        diag_big_alloc("new[]", args[0]);
         void* ptr = std::malloc(args[0]);
         std::cout << "[HLE] _Znam(" << args[0] << ") -> " << ptr << "\n";
         return reinterpret_cast<uint64_t>(ptr);
@@ -447,6 +460,7 @@ void HLEManager::register_default_stubs() {
 
     register_function("malloc", [record_alloc](const uint64_t* args) -> uint64_t {
         size_t size = static_cast<size_t>(args[0]);
+        diag_big_alloc("malloc", size);
         void* ptr = std::malloc(size ? size : 1);
         if (!ptr) {
             std::cerr << "[HLE] FATAL: malloc(" << size << ") returned NULL!\n" << std::flush;
@@ -467,6 +481,7 @@ void HLEManager::register_default_stubs() {
     register_function("calloc", [record_alloc](const uint64_t* args) -> uint64_t {
         size_t nmemb = static_cast<size_t>(args[0]);
         size_t size = static_cast<size_t>(args[1]);
+        diag_big_alloc("calloc", static_cast<uint64_t>(nmemb) * size);
         void* ptr = std::calloc(nmemb ? nmemb : 1, size ? size : 1);
         record_alloc(ptr, ptr);
         return reinterpret_cast<uint64_t>(ptr);
@@ -475,6 +490,7 @@ void HLEManager::register_default_stubs() {
     register_function("realloc", [record_alloc, remove_alloc](const uint64_t* args) -> uint64_t {
         void* ptr = reinterpret_cast<void*>(args[0]);
         size_t size = static_cast<size_t>(args[1]);
+        diag_big_alloc("realloc", size);
         void* old_raw = remove_alloc(ptr);
         void* new_ptr = std::realloc(old_raw ? old_raw : ptr, size ? size : 1);
         record_alloc(new_ptr, new_ptr);
@@ -485,6 +501,7 @@ void HLEManager::register_default_stubs() {
         void** memptr = reinterpret_cast<void**>(args[0]);
         size_t alignment = static_cast<size_t>(args[1]);
         size_t size = static_cast<size_t>(args[2]);
+        diag_big_alloc("posix_memalign", size);
         if (!memptr) return 22; // EINVAL
         if (alignment < sizeof(void*) || (alignment & (alignment - 1)) != 0) return 22;
 
@@ -510,6 +527,7 @@ void HLEManager::register_default_stubs() {
     register_function("memalign", [record_alloc](const uint64_t* args) -> uint64_t {
         size_t alignment = static_cast<size_t>(args[0]);
         size_t size = static_cast<size_t>(args[1]);
+        diag_big_alloc("memalign", size);
         if (alignment <= alignof(std::max_align_t)) {
             void* ptr = std::malloc(size ? size : 1);
             record_alloc(ptr, ptr);

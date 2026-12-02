@@ -1,4 +1,5 @@
 #include "dynarmic_core.h"
+#include <cstdlib>
 #include <iostream>
 #include <cstring>
 #include <chrono>
@@ -23,6 +24,20 @@
 #include <dynarmic/interface/exclusive_monitor.h>
 
 namespace lcs::cpu {
+
+namespace {
+thread_local std::vector<uint64_t> t_profile_ns;
+thread_local std::vector<uint32_t> t_profile_calls;
+void profile_add(uint32_t swi, uint64_t ns) {
+    if (swi >= t_profile_ns.size()) {
+        t_profile_ns.resize(swi + 64, 0);
+        t_profile_calls.resize(swi + 64, 0);
+    }
+    t_profile_ns[swi] += ns;
+    t_profile_calls[swi]++;
+}
+} // namespace
+
 
 static constexpr uint64_t MAGIC_RETURN_PC = 0x7f00100000ULL;
 static constexpr uint64_t GUEST_STACK_TOP = 0x7f601f0000ULL;
@@ -110,7 +125,7 @@ struct DynarmicCore::Impl {
     Dynarmic::ExclusiveMonitor monitor{1};
     Dynarmic::A64::UserConfig config;
     std::unique_ptr<Dynarmic::A64::Jit> jit;
-    std::unordered_map<uint32_t, SVCHandler> svc_handlers;
+    std::vector<SVCHandler> svc_handlers; // indexed by SVC id (the HLE trampolines' ids are dense)
 
     uint64_t tpidr_el0 = 0;
     uint64_t tpidrro_el0 = 0;
@@ -219,10 +234,9 @@ struct DynarmicCore::Impl {
             return;
         }
 
-        auto it = svc_handlers.find(swi);
         const SVCHandler* handler = nullptr;
-        if (it != svc_handlers.end()) {
-            handler = &it->second;
+        if (swi < svc_handlers.size() && svc_handlers[swi]) {
+            handler = &svc_handlers[swi];
         } else if (fallback_handler()) {
             handler = &fallback_handler();
         }
@@ -231,13 +245,37 @@ struct DynarmicCore::Impl {
             for (size_t i = 0; i < 8; i++) {
                 args[i] = jit->GetRegister(i);
             }
-            uint64_t ret = (*handler)(swi, args);
+            uint64_t ret;
+            if (DynarmicCore::profiling()) {
+                const auto t0 = std::chrono::steady_clock::now();
+                ret = (*handler)(swi, args);
+                const uint64_t ns = static_cast<uint64_t>(
+                    std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
+                profile_add(swi, ns);
+            } else {
+                ret = (*handler)(swi, args);
+            }
             jit->SetRegister(0, ret);
         } else {
             std::cerr << "[CPU] Unhandled SVC: 0x" << std::hex << swi << std::dec << "\n";
         }
     }
 };
+
+bool DynarmicCore::profiling() {
+    static const bool s_on = [] {
+        const char* e = std::getenv("LCS_PROFILE");
+        return e && e[0] == '1';
+    }();
+    return s_on;
+}
+
+void DynarmicCore::profile_take(std::vector<uint64_t>& ns, std::vector<uint32_t>& calls) {
+    ns.swap(t_profile_ns);
+    calls.swap(t_profile_calls);
+    t_profile_ns.assign(ns.size(), 0);
+    t_profile_calls.assign(calls.size(), 0);
+}
 
 void CoreCallbacks::CallSVC(std::uint32_t swi) {
     m_parent->handle_svc(swi);
@@ -566,6 +604,7 @@ uint64_t DynarmicCore::call_nested(uint64_t address, const std::vector<uint64_t>
 }
 
 void DynarmicCore::register_svc_handler(uint32_t swi, SVCHandler handler) {
+    if (swi >= m_impl->svc_handlers.size()) m_impl->svc_handlers.resize(static_cast<size_t>(swi) + 1);
     m_impl->svc_handlers[swi] = std::move(handler);
 }
 

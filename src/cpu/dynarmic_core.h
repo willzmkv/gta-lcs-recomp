@@ -32,6 +32,11 @@ public:
     // every guest thread core dispatch the shared HLE trampoline table.
     static void set_fallback_svc_handler(SVCHandler handler);
 
+    // LCS_PROFILE=1: the host time each HLE call (by SVC id) took on the calling thread, and how often it ran, since
+    // the last take (nested guest code run from a handler counts in its handler's time)
+    static bool profiling();
+    static void profile_take(std::vector<uint64_t>& ns, std::vector<uint32_t>& calls);
+
     // Terminate the active top-level call() (used by pthread_exit). The value returned
     // by the current SVC handler becomes the call result.
     void request_exit();
