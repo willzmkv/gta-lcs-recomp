@@ -740,6 +740,149 @@ struct ColorTexturePool {
 };
 ColorTexturePool g_tex_pool;
 
+// How the pool did (printed at shutdown): textures taken from it, created, and dropped past its budget
+struct TexturePoolCounters {
+    std::atomic<uint64_t> reused{0}, created{0}, create_ns{0}, dropped{0};
+};
+TexturePoolCounters g_tex_pool_counters;
+
+// Color textures live in 64 MB heaps (CreatePlacedResource) instead of an allocation each: a committed texture
+// took ~0.7 ms to create, the kernel allocation (creating it unzeroed changed nothing), 37% of a texture
+// pipeline job, and the benchmark tour creates ~8200. Each heap keeps a free list (offset -> size, merged on
+// free). Textures of 64 KB or less take 4 KB-aligned blocks where the driver allows it. A texture's block is
+// written in the texture itself (private data), so a texture released some other way only leaves its block
+// unused, never handed out twice. Thread-safe (texture pipeline workers). LCS_TEX_PLACED=0: committed (A/B).
+class TextureHeaps {
+public:
+    // A texture placed in one of the heaps, or nullptr (the caller then creates a committed one).
+    ComPtr<ID3D12Resource> create(ID3D12Device* device, D3D12_RESOURCE_DESC desc) {
+        if (!m_enabled || !device) return nullptr;
+        desc.Alignment = D3D12_SMALL_RESOURCE_PLACEMENT_ALIGNMENT;
+        D3D12_RESOURCE_ALLOCATION_INFO info = device->GetResourceAllocationInfo(0, 1, &desc);
+        if (info.Alignment != D3D12_SMALL_RESOURCE_PLACEMENT_ALIGNMENT) {
+            desc.Alignment = 0;
+            info = device->GetResourceAllocationInfo(0, 1, &desc);
+        }
+        if (info.SizeInBytes == 0 || info.SizeInBytes > kHeapBytes / 2 || info.Alignment == 0 ||
+            info.Alignment > D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT) {
+            return nullptr;
+        }
+        std::lock_guard<std::mutex> lk(m_mutex);
+        Placement p{0, m_generation, 0, info.SizeInBytes};
+        bool found = false;
+        for (size_t i = 0; i < m_heaps.size() && !found; ++i) {
+            if (allocate(m_heaps[i], info.SizeInBytes, info.Alignment, p.offset)) {
+                p.heap = static_cast<uint32_t>(i);
+                found = true;
+            }
+        }
+        if (!found) {
+            D3D12_HEAP_DESC hd{};
+            hd.SizeInBytes = kHeapBytes;
+            hd.Properties.Type = D3D12_HEAP_TYPE_DEFAULT;
+            hd.Alignment = D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT;
+            hd.Flags = D3D12_HEAP_FLAG_ALLOW_ONLY_NON_RT_DS_TEXTURES;
+            Heap heap;
+            if (FAILED(device->CreateHeap(&hd, IID_PPV_ARGS(&heap.heap)))) return nullptr;
+            heap.free[0] = kHeapBytes;
+            m_heaps.push_back(std::move(heap));
+            p.heap = static_cast<uint32_t>(m_heaps.size() - 1);
+            if (!allocate(m_heaps.back(), info.SizeInBytes, info.Alignment, p.offset)) return nullptr;
+        }
+        ComPtr<ID3D12Resource> res;
+        if (FAILED(device->CreatePlacedResource(m_heaps[p.heap].heap.Get(), p.offset, &desc,
+                                                D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&res))) ||
+            FAILED(res->SetPrivateData(kPlacementGuid, sizeof(p), &p))) {
+            res.Reset();
+            free_block(m_heaps[p.heap], p.offset, p.size);
+            return nullptr;
+        }
+        ++m_placed;
+        return res;
+    }
+
+    // Lets go of a texture the GPU no longer uses; its block goes back to its heap when it was the last reference.
+    void release(ComPtr<ID3D12Resource> res) {
+        if (!res) return;
+        Placement p{};
+        UINT size = sizeof(p);
+        const bool placed = SUCCEEDED(res->GetPrivateData(kPlacementGuid, &size, &p)) && size == sizeof(p);
+        std::lock_guard<std::mutex> lk(m_mutex);
+        if (res.Reset() != 0 || !placed || p.generation != m_generation || p.heap >= m_heaps.size()) return;
+        free_block(m_heaps[p.heap], p.offset, p.size);
+    }
+
+    // At shutdown, once every texture is gone
+    void clear() {
+        std::lock_guard<std::mutex> lk(m_mutex);
+        if (!m_heaps.empty()) {
+            std::cout << "[D3D12] Texture heaps: " << m_heaps.size() << " x " << (kHeapBytes >> 20) << " MB, "
+                      << m_placed << " textures placed\n" << std::flush;
+        }
+        m_heaps.clear();
+        m_placed = 0;
+        ++m_generation;
+    }
+
+private:
+    static constexpr uint64_t kHeapBytes = 64ull << 20;
+    // {6C1D7A52-3B9E-4C1F-9A51-2E7D40B3186F}: where a placed texture sits
+    static constexpr GUID kPlacementGuid = {0x6c1d7a52, 0x3b9e, 0x4c1f, {0x9a, 0x51, 0x2e, 0x7d, 0x40, 0xb3, 0x18, 0x6f}};
+    struct Placement {
+        uint32_t heap;
+        uint32_t generation;
+        uint64_t offset;
+        uint64_t size;
+    };
+    struct Heap {
+        ComPtr<ID3D12Heap> heap;
+        std::map<uint64_t, uint64_t> free;  // offset -> size
+    };
+
+    // First fit
+    static bool allocate(Heap& h, uint64_t size, uint64_t align, uint64_t& offset) {
+        for (auto it = h.free.begin(); it != h.free.end(); ++it) {
+            const uint64_t start = it->first;
+            const uint64_t end = start + it->second;
+            const uint64_t at = (start + align - 1) & ~(align - 1);
+            if (at + size > end) continue;
+            h.free.erase(it);
+            if (at > start) h.free[start] = at - start;
+            if (at + size < end) h.free[at + size] = end - (at + size);
+            offset = at;
+            return true;
+        }
+        return false;
+    }
+
+    static void free_block(Heap& h, uint64_t offset, uint64_t size) {
+        auto next = h.free.lower_bound(offset);
+        if (next != h.free.begin()) {
+            auto prev = std::prev(next);
+            if (prev->first + prev->second == offset) {
+                offset = prev->first;
+                size += prev->second;
+                h.free.erase(prev);
+            }
+        }
+        if (next != h.free.end() && offset + size == next->first) {
+            size += next->second;
+            h.free.erase(next);
+        }
+        h.free[offset] = size;
+    }
+
+    std::mutex m_mutex;
+    std::vector<Heap> m_heaps;
+    uint32_t m_generation = 1;
+    uint64_t m_placed = 0;
+    const bool m_enabled = [] {
+        const char* e = std::getenv("LCS_TEX_PLACED");
+        return !(e && *e == '0');
+    }();
+};
+TextureHeaps g_tex_heaps;
+
 inline uint64_t color_pool_key(uint32_t w, uint32_t h, uint32_t mips) {
     return (uint64_t(w) << 32) | (uint64_t(mips) << 24) | h;
 }
@@ -763,12 +906,14 @@ ComPtr<ID3D12Resource> acquire_color_texture(uint32_t w, uint32_t h, uint32_t mi
             it->second.pop_back();
             g_tex_pool.bytes -= lcs::graphics::mip_chain_bytes(w, h, mips);
             in_srv_state = entry.second;
+            g_tex_pool_counters.reused.fetch_add(1, std::memory_order_relaxed);
             return std::move(entry.first);
         }
     }
     ComPtr<ID3D12Resource> res;
     ID3D12Device* device = g_d3d.device.Get();
     if (!device) return res;
+    const auto tc0 = std::chrono::steady_clock::now();
     D3D12_HEAP_PROPERTIES heap_props{};
     heap_props.Type = D3D12_HEAP_TYPE_DEFAULT;
     D3D12_RESOURCE_DESC desc{};
@@ -779,10 +924,14 @@ ComPtr<ID3D12Resource> acquire_color_texture(uint32_t w, uint32_t h, uint32_t mi
     desc.MipLevels = static_cast<UINT16>(mips);
     desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
     desc.SampleDesc.Count = 1;
-    if (FAILED(device->CreateCommittedResource(&heap_props, D3D12_HEAP_FLAG_NONE, &desc,
-                                               D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&res)))) {
+    res = g_tex_heaps.create(device, desc);
+    if (!res && FAILED(device->CreateCommittedResource(&heap_props, D3D12_HEAP_FLAG_NONE, &desc,
+                                                       D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&res)))) {
         res.Reset();
     }
+    g_tex_pool_counters.created.fetch_add(1, std::memory_order_relaxed);
+    g_tex_pool_counters.create_ns.fetch_add(static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::steady_clock::now() - tc0).count()), std::memory_order_relaxed);
     in_srv_state = false;
     return res;
 }
@@ -793,10 +942,16 @@ void release_color_texture(ComPtr<ID3D12Resource> res, bool in_srv_state) {
     const D3D12_RESOURCE_DESC d = res->GetDesc();
     const uint32_t w = static_cast<uint32_t>(d.Width);
     const size_t sz = lcs::graphics::mip_chain_bytes(w, d.Height, d.MipLevels);
-    std::lock_guard<std::mutex> lk(g_tex_pool.mtx);
-    if (g_tex_pool.bytes + sz > g_tex_pool.budget) return;
-    g_tex_pool.bytes += sz;
-    g_tex_pool.free[color_pool_key(w, d.Height, d.MipLevels)].emplace_back(std::move(res), in_srv_state);
+    {
+        std::lock_guard<std::mutex> lk(g_tex_pool.mtx);
+        if (g_tex_pool.bytes + sz <= g_tex_pool.budget) {
+            g_tex_pool.bytes += sz;
+            g_tex_pool.free[color_pool_key(w, d.Height, d.MipLevels)].emplace_back(std::move(res), in_srv_state);
+            return;
+        }
+    }
+    g_tex_pool_counters.dropped.fetch_add(1, std::memory_order_relaxed);
+    g_tex_heaps.release(std::move(res));
 }
 
 void* pipeline_acquire_resource(uint32_t w, uint32_t h, uint32_t mips, bool& in_srv_state) {
@@ -5175,6 +5330,14 @@ void shutdown_d3d12() {
         g_tex_pool.bytes = 0;
     }
     shader_cache().print_stats();
+    {
+        const auto& pc = g_tex_pool_counters;
+        if (pc.created.load() > 0) {
+            std::cout << "[D3D12] Texture pool: " << pc.reused.load() << " reused, " << pc.created.load() << " created ("
+                      << (pc.create_ns.load() / 1000000ULL) << " ms), " << pc.dropped.load() << " dropped\n" << std::flush;
+        }
+    }
+    g_tex_heaps.clear();
     for (auto& v : g_d3d.retired_srv_slots) v.clear();
 
     if (g_d3d.upload_ring && g_d3d.upload_ring_mapped) {
