@@ -1,4 +1,5 @@
 #include "game/lcs_distance.h"
+#include "game/vehicle_despawn_policy.h"
 #include "game/lcs_world_hd.h"
 
 #include "cpu/callbacks.h"
@@ -1118,6 +1119,62 @@ void LcsDistance::install(const lcs::cpu::ElfImage& image_game, lcs::cpu::Dynarm
                 patch_mem(cpu, m_load_bias + kSiteRva, &detour, sizeof(detour));
                 std::cout << "  - GET_RANDOM_CHAR_IN_ZONE limited to peds within " << fare_radius << " m, +-"
                           << fare_height << " m high (taxi fares).\n";
+            }
+        }
+    }
+
+    // 14. CCarCtrl::PossiblyRemoveVehicle (0x3b4eb0): with the extended 3200 m frustum,
+    //     CEntity::GetIsOnScreen (0x3b5214) stays true for distant traffic, leaving ~30 random
+    //     vehicles stranded at 500..2100 m. For random vehicles (m_nCreatedBy == 1 at veh+0x2cc)
+    //     that already passed CanBeDeleted + crane + garage checks and are farther than
+    //     max_onscreen_dist (default 380 m), bypass the on-screen block and delete them.
+    //     LCS_FAR_VEH_DESPAWN=0 disables; numeric > 1 sets custom radius in meters.
+    if (const auto despawn_cfg = parse_vehicle_despawn_config(std::getenv("LCS_FAR_VEH_DESPAWN")); despawn_cfg.enabled) {
+        constexpr uint64_t kSiteRva = 0x3b521cULL, kDeleteRva = 0x3b522cULL, kRetRva = 0x3b5248ULL;
+        // ldr w8, [x22]; orr w8, w8, #0x80000; str w8, [x22]; b #0x3b5248
+        static constexpr uint32_t kExpected[4] = {0xb94002c8u, 0x320d0108u, 0xb90002c8u, 0x14000008u};
+        const auto* site = reinterpret_cast<const uint32_t*>(m_load_bias + kSiteRva);
+        if (std::memcmp(site, kExpected, sizeof(kExpected)) != 0) {
+            std::cerr << "  [Distance] PossiblyRemoveVehicle layout differs; far vehicle despawn left alone.\n";
+        } else {
+#if defined(LCS_PLATFORM_WINDOWS)
+            auto* page = static_cast<uint8_t*>(VirtualAlloc(nullptr, 0x1000, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE));
+#else
+            auto* page = static_cast<uint8_t*>(std::aligned_alloc(4096, 0x1000));
+#endif
+            if (page) {
+                std::memset(page, 0, 0x1000);
+                // x19 = CVehicle*, s8 = 2D distance to player (callee-saved, computed at 0x3b4fb8),
+                // x22 = veh + 0x2cd. w8, x16, s0 are dead after bl GetIsOnScreen at 0x3b5214.
+                static constexpr uint32_t kCmpRandom =
+                    0x7100011fu | (static_cast<uint32_t>(kVehicleCreatedRandom) << 10);
+                static constexpr uint32_t kCode[] = {
+                    0x394b3268u, // 0x00: ldrb  w8, [x19, #0x2cc]  m_nCreatedBy
+                    kCmpRandom,  // 0x04: cmp   w8, #1             RANDOM_VEHICLE
+                    0x540000c1u, // 0x08: b.ne  keep (0x20)
+                    0x1c000180u, // 0x0c: ldr   s0, max_dist (0x3c)
+                    0x1e202100u, // 0x10: fcmp  s8, s0
+                    0x5400006du, // 0x14: b.le  keep (0x20)
+                    0x58000150u, // 0x18: ldr   x16, delete_va (0x40)
+                    0xd61f0200u, // 0x1c: br    x16
+                    0xb94002c8u, // 0x20: keep: ldr w8, [x22]
+                    0x320d0108u, // 0x24: orr   w8, w8, #0x80000
+                    0xb90002c8u, // 0x28: str   w8, [x22]
+                    0x580000f0u, // 0x2c: ldr   x16, ret_va (0x48)
+                    0xd61f0200u, // 0x30: br    x16
+                };
+                std::memcpy(page, kCode, sizeof(kCode));
+                std::memcpy(page + 0x3c, &despawn_cfg.max_onscreen_dist, sizeof(float));
+                const uint64_t lits[2] = {m_load_bias + kDeleteRva, m_load_bias + kRetRva};
+                std::memcpy(page + 0x40, lits, sizeof(lits));
+                const uint64_t page_va = reinterpret_cast<uint64_t>(page);
+                cpu.invalidate_cache(page_va, 0x50);
+                struct { uint32_t ldr_x16, br_x16; uint64_t target; } detour{0x58000050u, 0xd61f0200u, page_va};
+                patch_mem(cpu, m_load_bias + kSiteRva, &detour, sizeof(detour));
+                std::cout << "  - PossiblyRemoveVehicle: force-despawn random vehicles > "
+                          << despawn_cfg.max_onscreen_dist << " m even on-screen.\n";
+            } else {
+                std::cerr << "  [Distance] Failed to allocate far-vehicle despawn stub page.\n";
             }
         }
     }
