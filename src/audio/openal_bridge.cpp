@@ -1,4 +1,6 @@
 #include "openal_bridge.h"
+#include "polyphase_sinc.h"
+#include <cstdlib>
 #include "cpu/callbacks.h"
 #include "cpu/dynarmic_core.h"
 
@@ -642,7 +644,7 @@ void OpenALBridge::mix_samples(int16_t* out_interleaved, size_t frame_count, uin
                 const float frac = static_cast<float>(sample_pos - idx0);
 
                 const ALBuffer* next_buf = nullptr;
-                if (idx1 >= total_frames) {
+                if (idx0 + static_cast<size_t>(PolyphaseSincTable::kHalf) >= total_frames) {
                     if (queue_idx + 1 < queue.size()) {
                         auto nbit = m_buffers.find(queue[queue_idx + 1]);
                         if (nbit != m_buffers.end() && nbit->second) next_buf = nbit->second.get();
@@ -652,44 +654,65 @@ void OpenALBridge::mix_samples(int16_t* out_interleaved, size_t frame_count, uin
                     }
                 }
 
-                auto cubic_hermite = [](float ym1, float y0, float y1, float y2, float t) -> float {
-                    float c0 = y0;
-                    float c1 = 0.5f * (y1 - ym1);
-                    float c2 = ym1 - 2.5f * y0 + 2.0f * y1 - 0.5f * y2;
-                    float c3 = 0.5f * (y2 - ym1) + 1.5f * (y0 - y1);
-                    return ((c3 * t + c2) * t + c1) * t + c0;
-                };
+                static const bool s_use_sinc = []() {
+                    const char* v = std::getenv("LCS_AUDIO_SINC");
+                    return !v || v[0] != '0';
+                }();
 
-                if (buf.channels == 1) {
-                    const float ym1 = (idx0 > 0) ? static_cast<float>(buf.samples[idx0 - 1]) : static_cast<float>(buf.samples[idx0]);
-                    const float y0  = static_cast<float>(buf.samples[idx0]);
-                    const float y1  = (idx1 < total_frames) ? static_cast<float>(buf.samples[idx1]) :
-                                      (next_buf && !next_buf->samples.empty() ? static_cast<float>(next_buf->samples[0]) : y0);
-                    const float y2  = (idx0 + 2 < total_frames) ? static_cast<float>(buf.samples[idx0 + 2]) :
-                                      (next_buf && next_buf->samples.size() > (idx0 + 2 - total_frames)
-                                           ? static_cast<float>(next_buf->samples[idx0 + 2 - total_frames]) : y1);
-                    const float s = cubic_hermite(ym1, y0, y1, y2, frac);
-                    out_l = s;
-                    out_r = s;
+                if (s_use_sinc) {
+                    const auto& sinc = default_polyphase_sinc();
+                    const std::span<const int16_t> cur_span(buf.samples.data(), buf.samples.size());
+                    const std::span<const int16_t> next_span =
+                        (next_buf && next_buf->channels == buf.channels && !next_buf->samples.empty())
+                            ? std::span<const int16_t>(next_buf->samples.data(), next_buf->samples.size())
+                            : std::span<const int16_t>{};
+                    if (buf.channels == 1) {
+                        const float s = sinc.sample_mono(cur_span, idx0, frac, next_span);
+                        out_l = s;
+                        out_r = s;
+                    } else {
+                        sinc.sample_stereo(cur_span, idx0, frac, out_l, out_r, next_span);
+                    }
                 } else {
-                    const size_t im1 = (idx0 > 0) ? (idx0 - 1) : idx0;
-                    const float ym1_l = static_cast<float>(buf.samples[im1 * 2]);
-                    const float ym1_r = static_cast<float>(buf.samples[im1 * 2 + 1]);
-                    const float y0_l  = static_cast<float>(buf.samples[idx0 * 2]);
-                    const float y0_r  = static_cast<float>(buf.samples[idx0 * 2 + 1]);
-                    const float y1_l  = (idx1 < total_frames) ? static_cast<float>(buf.samples[idx1 * 2]) :
-                                        (next_buf && next_buf->samples.size() >= 2 ? static_cast<float>(next_buf->samples[0]) : y0_l);
-                    const float y1_r  = (idx1 < total_frames) ? static_cast<float>(buf.samples[idx1 * 2 + 1]) :
-                                        (next_buf && next_buf->samples.size() >= 2 ? static_cast<float>(next_buf->samples[1]) : y0_r);
-                    const size_t i2 = idx0 + 2;
-                    const float y2_l  = (i2 < total_frames) ? static_cast<float>(buf.samples[i2 * 2]) :
-                                        (next_buf && next_buf->samples.size() >= (i2 - total_frames + 1) * 2
-                                             ? static_cast<float>(next_buf->samples[(i2 - total_frames) * 2]) : y1_l);
-                    const float y2_r  = (i2 < total_frames) ? static_cast<float>(buf.samples[i2 * 2 + 1]) :
-                                        (next_buf && next_buf->samples.size() >= (i2 - total_frames + 1) * 2
-                                             ? static_cast<float>(next_buf->samples[(i2 - total_frames) * 2 + 1]) : y1_r);
-                    out_l = cubic_hermite(ym1_l, y0_l, y1_l, y2_l, frac);
-                    out_r = cubic_hermite(ym1_r, y0_r, y1_r, y2_r, frac);
+                    auto cubic_hermite = [](float ym1, float y0, float y1, float y2, float t) -> float {
+                        float c0 = y0;
+                        float c1 = 0.5f * (y1 - ym1);
+                        float c2 = ym1 - 2.5f * y0 + 2.0f * y1 - 0.5f * y2;
+                        float c3 = 0.5f * (y2 - ym1) + 1.5f * (y0 - y1);
+                        return ((c3 * t + c2) * t + c1) * t + c0;
+                    };
+
+                    if (buf.channels == 1) {
+                        const float ym1 = (idx0 > 0) ? static_cast<float>(buf.samples[idx0 - 1]) : static_cast<float>(buf.samples[idx0]);
+                        const float y0  = static_cast<float>(buf.samples[idx0]);
+                        const float y1  = (idx1 < total_frames) ? static_cast<float>(buf.samples[idx1]) :
+                                          (next_buf && !next_buf->samples.empty() ? static_cast<float>(next_buf->samples[0]) : y0);
+                        const float y2  = (idx0 + 2 < total_frames) ? static_cast<float>(buf.samples[idx0 + 2]) :
+                                          (next_buf && next_buf->samples.size() > (idx0 + 2 - total_frames)
+                                               ? static_cast<float>(next_buf->samples[idx0 + 2 - total_frames]) : y1);
+                        const float s = cubic_hermite(ym1, y0, y1, y2, frac);
+                        out_l = s;
+                        out_r = s;
+                    } else {
+                        const size_t im1 = (idx0 > 0) ? (idx0 - 1) : idx0;
+                        const float ym1_l = static_cast<float>(buf.samples[im1 * 2]);
+                        const float ym1_r = static_cast<float>(buf.samples[im1 * 2 + 1]);
+                        const float y0_l  = static_cast<float>(buf.samples[idx0 * 2]);
+                        const float y0_r  = static_cast<float>(buf.samples[idx0 * 2 + 1]);
+                        const float y1_l  = (idx1 < total_frames) ? static_cast<float>(buf.samples[idx1 * 2]) :
+                                            (next_buf && next_buf->samples.size() >= 2 ? static_cast<float>(next_buf->samples[0]) : y0_l);
+                        const float y1_r  = (idx1 < total_frames) ? static_cast<float>(buf.samples[idx1 * 2 + 1]) :
+                                            (next_buf && next_buf->samples.size() >= 2 ? static_cast<float>(next_buf->samples[1]) : y0_r);
+                        const size_t i2 = idx0 + 2;
+                        const float y2_l  = (i2 < total_frames) ? static_cast<float>(buf.samples[i2 * 2]) :
+                                            (next_buf && next_buf->samples.size() >= (i2 - total_frames + 1) * 2
+                                                 ? static_cast<float>(next_buf->samples[(i2 - total_frames) * 2]) : y1_l);
+                        const float y2_r  = (i2 < total_frames) ? static_cast<float>(buf.samples[i2 * 2 + 1]) :
+                                            (next_buf && next_buf->samples.size() >= (i2 - total_frames + 1) * 2
+                                                 ? static_cast<float>(next_buf->samples[(i2 - total_frames) * 2 + 1]) : y1_r);
+                        out_l = cubic_hermite(ym1_l, y0_l, y1_l, y2_l, frac);
+                        out_r = cubic_hermite(ym1_r, y0_r, y1_r, y2_r, frac);
+                    }
                 }
 
                 const double advance = (pitch * buf.freq) / static_cast<double>(out_rate);
