@@ -1,4 +1,5 @@
 #include "game/lcs_physics_timing.h"
+#include "game/fixed_rate_30hz.h"
 
 #include "cpu/dynarmic_core.h"
 #include "cpu/elf_loader.h"
@@ -100,6 +101,34 @@ const float* g_wind = nullptr;
 const uint8_t* g_pads = nullptr;             // CPad Pads[]: horn history ring at +0xa6, index at +0xae
 const uint32_t* g_time_ms = nullptr;         // CTimer::m_snTimeInMilliseconds
 
+// Shared 30 Hz tick word read by per-site ARM64 stubs:
+// bit 31 = is_30hz_tick, bits 0..30 = 30 Hz counter T.
+alignas(8) uint32_t g_tick_word_30hz = 0;
+
+// Allocates a 4 KB RWX page within +-128 MB of near_va so single-instruction ARM64 `b` works.
+uint8_t* alloc_near_stub_page(uint64_t near_va) {
+#if defined(LCS_PLATFORM_WINDOWS)
+    auto try_alloc = [](uint64_t addr) -> uint8_t* {
+        void* p = VirtualAlloc(reinterpret_cast<void*>(addr), 0x1000,
+                               MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE);
+        if (p) std::memset(p, 0, 0x1000);
+        return static_cast<uint8_t*>(p);
+    };
+    const uint64_t base_aligned = (near_va + 0x1000000ULL) & ~0xffffULL;
+    for (uint64_t off = 0; off < 0x6000000ULL; off += 0x10000ULL) {
+        if (auto* p = try_alloc(base_aligned + off)) return p;
+    }
+    for (uint64_t off = 0x1000000ULL; off < 0x7000000ULL; off += 0x10000ULL) {
+        if (near_va <= off) break;
+        if (auto* p = try_alloc((near_va - off) & ~0xffffULL)) return p;
+    }
+    return nullptr;
+#else
+    (void)near_va;
+    return nullptr;
+#endif
+}
+
 // Horn button on a siren vehicle (CAutomobile::ProcessControl): the game decides from an
 // 8-frame horn history (released within 7 frames = toggle the siren, held 8 frames = horn), so
 // at 144 FPS a tap had to be shorter than ~49 ms. Same decision on the game clock, 7 frames at
@@ -147,16 +176,18 @@ void tick_fixed_rate_effects() {
             s_frames = 0;
         }
     }
-    // Sets the CScrollBar tick on frames where a 1/30 s step elapsed (at most one per frame).
-    if (!g_scrollbar_tick) return;
-    static Clock::time_point s_next = Clock::now();
-    const auto now = Clock::now();
-    if (now >= s_next) {
-        *g_scrollbar_tick = 1;
-        s_next += std::chrono::microseconds(33333);
-        if (now - s_next > std::chrono::milliseconds(200)) s_next = now;  // after a stall
-    } else {
-        *g_scrollbar_tick = 0;
+    // Advance the shared 30 Hz clock word (bit 31 = tick, bits 0..30 = counter) and CScrollBar tick.
+    {
+        static FixedRate30HzClock s_clock30;
+        static Clock::time_point s_prev = Clock::now();
+        const auto now = Clock::now();
+        const int64_t dt_us = std::chrono::duration_cast<std::chrono::microseconds>(now - s_prev).count();
+        s_prev = now;
+        const uint32_t word = s_clock30.step(dt_us);
+        g_tick_word_30hz = word;
+        if (g_scrollbar_tick) {
+            *g_scrollbar_tick = (word & kTickBit30Hz) ? 1u : 0u;
+        }
     }
 }
 
@@ -1030,6 +1061,82 @@ void install_physics_timing_hooks(const lcs::cpu::ElfImage& image_game, lcs::cpu
             std::cout << "  - Applied time-based siren toggle / horn (tap < 233 ms).\n";
         } else {
             std::cerr << "  [PhysicsTiming] Siren horn-history layout differs; siren fix not applied.\n";
+        }
+    }
+
+    // 10. Per-site 30 Hz gating for CTimer::m_FrameCounter readers (docs/AUDITORIA_30HZ.md, Batch 1).
+    //     Replaces each `ldr/ldrb wN, [xN]` with a 4-byte `b stub` into a near RWX page.
+    //     Periodic sites skip on non-tick frames and read the 30 Hz counter T on tick frames
+    //     (zero phase aliasing at 60/120/144/240 FPS); selector sites read T without skipping.
+    //     LCS_30HZ_SITES=0 disables all sites for A/B comparison.
+    if (fix_on("LCS_30HZ_SITES")) {
+        struct FrameSiteSpec {
+            const char* name;
+            uint64_t load_rva;
+            uint64_t skip_rva;      // 0 = counter-only (no skip)
+            uint32_t expected_insn; // ldr/ldrb wN, [xN]
+            uint8_t reg;
+            bool is_byte;
+        };
+        static constexpr FrameSiteSpec kBatch1[] = {
+            // Spawn zone selectors (counter-only: intervening fdiv/mov before branch)
+            {"GenerateOneRandomCar#1",       0x3b29f8ULL, 0ULL,        0xb9400108u, 8, false},
+            {"GenerateOneRandomCar#2",       0x3b2a80ULL, 0ULL,        0xb9400108u, 8, false},
+            {"GenerateOneRandomCar#3",       0x3b2ae0ULL, 0ULL,        0x39400108u, 8, true},
+            // Pool cleanup & garages
+            {"RemoveCarsIfThePoolGetsFull",  0x3b5304ULL, 0x3b53e0ULL, 0xb9400108u, 8, false},
+            {"RemovePedsIfThePoolGetsFull",  0x46351cULL, 0x4635f8ULL, 0xb9400108u, 8, false},
+            {"CGarages::Update",             0x3c1200ULL, 0x3c12bcULL, 0xb9400108u, 8, false},
+            {"CGarage::Update#1",            0x3c2760ULL, 0x3c3da4ULL, 0x39400108u, 8, true},
+            {"CGarage::Update#2",            0x3c2d08ULL, 0x3c3da4ULL, 0xb9400108u, 8, false},
+            // Water cannon, flamethrower/shot info, AI & threats
+            {"CWaterCannon::Update",         0x4b42d4ULL, 0x4b42e4ULL, 0xb9400108u, 8, false},
+            {"CShotInfo::Update",            0x508e44ULL, 0x508c28ULL, 0xb9400108u, 8, false},
+            {"CCarAI::UpdateCarAI#1",        0x3b0590ULL, 0x3b061cULL, 0xb9400108u, 8, false},
+            {"CCarAI::UpdateCarAI#2",        0x3b0a50ULL, 0x3b1120ULL, 0x39400129u, 9, true},
+            {"CCarAI::UpdateCarAI#3",        0x3b1724ULL, 0x3b1120ULL, 0x39400129u, 9, true},
+            {"CPed::ScanForThreats",         0x41bc44ULL, 0x41be78ULL, 0xb9400108u, 8, false},
+            // Damaged vehicle smoke/spark particles
+            {"CAutomobile::AddDamaged#1",    0x4cf1fcULL, 0x4cf7b8ULL, 0xb9400108u, 8, false},
+            {"CAutomobile::AddDamaged#2",    0x4cf530ULL, 0x4cf7b8ULL, 0xb9400108u, 8, false},
+            {"CAutomobile::AddDamaged#3",    0x4cf65cULL, 0x4cf7b8ULL, 0xb9400108u, 8, false},
+            {"CBike::AddDamaged#1",          0x4df01cULL, 0x4df2a8ULL, 0xb9400108u, 8, false},
+            {"CBike::AddDamaged#2",          0x4df1a0ULL, 0x4df21cULL, 0xb9400108u, 8, false},
+        };
+
+        uint8_t* near_page = alloc_near_stub_page(load_bias);
+        if (!near_page) {
+            std::cerr << "  [PhysicsTiming] Failed to allocate near RWX page for 30 Hz sites.\n";
+        } else {
+            const uint64_t page_va = reinterpret_cast<uint64_t>(near_page);
+            const uint64_t tick_va = reinterpret_cast<uint64_t>(&g_tick_word_30hz);
+            size_t installed = 0;
+            size_t slot = 0;
+            for (const auto& s : kBatch1) {
+                const uint64_t load_va = load_bias + s.load_rva;
+                const uint32_t actual = *reinterpret_cast<const uint32_t*>(load_va);
+                if (actual != s.expected_insn) {
+                    std::cerr << "  [PhysicsTiming] 30Hz site mismatch for " << s.name << " (got 0x"
+                              << std::hex << actual << std::dec << "); skipped.\n";
+                    continue;
+                }
+                const uint64_t stub_va = page_va + slot * 32ULL;
+                const uint64_t skip_va = s.skip_rva ? (load_bias + s.skip_rva) : 0ULL;
+                const auto b_stub = encode_arm64_b(load_va, stub_va);
+                uint32_t words[8]{};
+                if (!b_stub || !emit_30hz_site_stub(stub_va, load_va, skip_va, tick_va, s.reg, s.is_byte, words)) {
+                    std::cerr << "  [PhysicsTiming] 30Hz branch out of range for " << s.name << "; skipped.\n";
+                    continue;
+                }
+                std::memcpy(near_page + slot * 32ULL, words, sizeof(words));
+                cpu.invalidate_cache(stub_va, sizeof(words));
+                const uint32_t patch_word = *b_stub;
+                patch_bytes(cpu, load_va, &patch_word, sizeof(patch_word));
+                ++installed;
+                ++slot;
+            }
+            std::cout << "  - Applied 30 Hz m_FrameCounter sites (Batch 1): " << installed << "/"
+                      << std::size(kBatch1) << ".\n";
         }
     }
 #else

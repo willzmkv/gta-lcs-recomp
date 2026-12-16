@@ -32,3 +32,7 @@ add_test(NAME audio_sinc COMMAND test_audio_sinc)
 add_executable(test_vehicle_despawn test_vehicle_despawn.cpp)
 target_include_directories(test_vehicle_despawn PRIVATE "${LCS_SRC_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}")
 add_test(NAME vehicle_despawn COMMAND test_vehicle_despawn)
+
+add_executable(test_fixed_rate_30hz test_fixed_rate_30hz.cpp)
+target_include_directories(test_fixed_rate_30hz PRIVATE "${LCS_SRC_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}")
+add_test(NAME fixed_rate_30hz COMMAND test_fixed_rate_30hz)
