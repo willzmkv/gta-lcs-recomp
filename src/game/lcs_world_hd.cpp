@@ -1,5 +1,7 @@
 #include "game/lcs_world_hd.h"
+#include "game/hd_world_async.h"
 #include "game/lcs_batched_fast.h"
+#include <bitset>
 #include <chrono>
 #include <condition_variable>
 #include <thread>
@@ -478,7 +480,11 @@ struct LcsWorldHd::Impl {
     }
 
     FILE* img_file = nullptr;
+    std::unique_ptr<FILE, decltype(&std::fclose)> async_img_file{nullptr, &std::fclose};
     int   img_level = 0;
+    uint64_t async_gen = 1;
+    std::unique_ptr<HdWorldAsyncReader> async_reader;
+    std::unordered_map<uint64_t, std::vector<uint8_t>> prefetched_payloads;
 
     SavedCurState saved_render;
     SavedCurState saved_remove;
@@ -1172,29 +1178,67 @@ bool LcsWorldHd::ensure_level_img_open(int level) {
     const char* path = lcs::vfs::LogicalFS::instance().resolve_bundle_path(rel, resolved_buf, sizeof(resolved_buf));
     if (!path) return false;
 
+    std::string opened_path = path;
     FILE* fp = std::fopen(path, "rb");
     if (!fp) {
-        std::string fallback = std::string("assets/ipad/") + rel;
-        fp = std::fopen(fallback.c_str(), "rb");
+        opened_path = std::string("assets/ipad/") + rel;
+        fp = std::fopen(opened_path.c_str(), "rb");
         if (!fp) return false;
     }
 
     m_impl->img_file = fp;
     m_impl->img_level = level;
+
+    static const bool s_async_enabled = []() {
+        const char* v = std::getenv("LCS_WHD_ASYNC");
+        return !(v && v[0] == '0');
+    }();
+    if (s_async_enabled) {
+        m_impl->async_img_file.reset(std::fopen(opened_path.c_str(), "rb"));
+        if (!m_impl->async_img_file) {
+            std::cerr << "[LcsWorldHd] Failed to open async .img handle for " << opened_path
+                      << "; falling back to synchronous cell reads.\n";
+        } else {
+            ++m_impl->async_gen;
+            FILE* worker_fp = m_impl->async_img_file.get();
+            m_impl->async_reader = std::make_unique<HdWorldAsyncReader>(
+                [worker_fp](const HdCellReadRequest& req, std::vector<uint8_t>& out) -> bool {
+                    out.resize(req.payload_size);
+                    if (std::fseek(worker_fp, static_cast<long>(req.file_offset), SEEK_SET) != 0 ||
+                        std::fread(out.data(), 1, req.payload_size, worker_fp) != req.payload_size) {
+                        std::cerr << "[LcsWorldHd] Async .img read failed for key=" << req.key
+                                  << " off=" << req.file_offset << " sz=" << req.payload_size << "\n";
+                        out.clear();
+                        return false;
+                    }
+                    return true;
+                });
+            m_impl->async_reader->set_generation(m_impl->async_gen);
+        }
+    }
     return true;
 }
 
 void LcsWorldHd::close_level_img() {
-    if (m_impl && m_impl->img_file) {
-        std::fclose(m_impl->img_file);
-        m_impl->img_file = nullptr;
+    if (m_impl) {
+        ++m_impl->async_gen;
+        m_impl->async_reader.reset(); // joins background worker before closing async_img_file
+        m_impl->prefetched_payloads.clear();
+        m_impl->async_img_file.reset();
+        if (m_impl->img_file) {
+            std::fclose(m_impl->img_file);
+            m_impl->img_file = nullptr;
+        }
+        m_impl->img_level = 0;
     }
-    if (m_impl) m_impl->img_level = 0;
 }
 
 void LcsWorldHd::flush_all_cells(uint64_t ws_ptr, bool destroy_lgl) {
     if (!m_impl) return;
     std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
+    ++m_impl->async_gen;
+    if (m_impl->async_reader) m_impl->async_reader->set_generation(m_impl->async_gen);
+    m_impl->prefetched_payloads.clear();
     auto* cpu = active_cpu(m_cpu);
 
     uint64_t dir_ptr = 0;
@@ -1596,7 +1640,11 @@ bool LcsWorldHd::area_allows_instance(uint64_t ws_ptr, uint64_t dir_ptr, uint16_
         const uint8_t flag = areas[i].flag;
         if (flag == 0xffu) return false;
         if (flag & 0x80u) {
-            if (auto* cpu = active_cpu(m_cpu); m_fn_is_time_in_range && cpu) {
+            if (m_impl && m_impl->clock_hours) {
+                if (!is_game_hour_in_range(*m_impl->clock_hours, areas[i].val, static_cast<uint8_t>(flag & 0x7fu))) {
+                    return false;
+                }
+            } else if (auto* cpu = active_cpu(m_cpu); m_fn_is_time_in_range && cpu) {
                 const uint64_t vis = cpu->call_nested(
                     m_fn_is_time_in_range, {static_cast<uint64_t>(areas[i].val), static_cast<uint64_t>(flag & 0x7fu)});
                 if ((vis & 1ULL) == 0) return false;
@@ -1850,20 +1898,61 @@ void LcsWorldHd::step_streaming(uint64_t ws_ptr, int max_loads) {
     }
 
     // Stream missing wanted cells (higher budget on initial spawn / teleport)
-    const int budget = m_impl->first_scene_pending ? 160 : max_loads;
+    const bool is_first_scene = m_impl->first_scene_pending;
+    const int budget = is_first_scene ? 160 : max_loads;
     m_impl->first_scene_pending = false;
+    const bool use_async_io = !is_first_scene && m_impl->async_reader != nullptr;
+    if (use_async_io) {
+        HdCellReadResult ready{};
+        while (m_impl->async_reader->try_pop_ready(m_impl->async_gen, ready)) {
+            if (ready.ok && !ready.bytes.empty() && wanted_keys.contains(ready.key)) {
+                m_impl->prefetched_payloads[ready.key] = std::move(ready.bytes);
+            }
+        }
+        // Prune prefetched payloads for cells that have left the active radius.
+        for (auto it = m_impl->prefetched_payloads.begin(); it != m_impl->prefetched_payloads.end(); ) {
+            if (!wanted_keys.contains(it->first)) {
+                it = m_impl->prefetched_payloads.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
     int loaded_now = 0;
     for (const auto& c : to_load) {
         if (loaded_now >= budget) break;
         const size_t payload_size = c.hdr->totalSize - sizeof(sChunkHeader);
+
+        const uint64_t cell_key = pack_cell_key(c.cx, c.cy);
+        std::vector<uint8_t> async_bytes;
+        if (use_async_io) {
+            auto pit = m_impl->prefetched_payloads.find(cell_key);
+            if (pit != m_impl->prefetched_payloads.end()) {
+                if (pit->second.size() == payload_size) {
+                    async_bytes = std::move(pit->second);
+                }
+                m_impl->prefetched_payloads.erase(pit);
+            } else {
+                m_impl->async_reader->enqueue(HdCellReadRequest{
+                    .key = cell_key,
+                    .generation = m_impl->async_gen,
+                    .file_offset = c.hdr->offsetInImg,
+                    .payload_size = static_cast<uint32_t>(payload_size),
+                });
+                continue;
+            }
+        }
+
         size_t aoff = 0, asz = 0;
         if (!m_impl->alloc_block(payload_size, aoff, asz)) {
             break;
         }
 
         uint8_t* dst = m_impl->arena_base + aoff;
-        if (std::fseek(m_impl->img_file, static_cast<long>(c.hdr->offsetInImg), SEEK_SET) != 0 ||
-            std::fread(dst, 1, payload_size, m_impl->img_file) != payload_size) {
+        if (!async_bytes.empty()) {
+            std::memcpy(dst, async_bytes.data(), payload_size);
+        } else if (std::fseek(m_impl->img_file, static_cast<long>(c.hdr->offsetInImg), SEEK_SET) != 0 ||
+                   std::fread(dst, 1, payload_size, m_impl->img_file) != payload_size) {
             m_impl->free_block(aoff);
             continue;
         }
@@ -2271,6 +2360,38 @@ void LcsWorldHd::rebuild_combined_chunk(uint64_t ws_ptr) {
         }
     }
 
+    // Precompute disallowed instance IDs once per rebuild (O(num_areas) with pure C++ hour check)
+    // instead of scanning areas[] + calling guest CClock::GetIsTimeInRange for every instance.
+    std::bitset<32768> area_disallowed;
+    if (dir_ptr) {
+        const int32_t num_areas = *reinterpret_cast<const int32_t*>(dir_ptr + 0x47cULL);
+        const auto* areas = reinterpret_cast<const sAreaEntry*>(*reinterpret_cast<const uint64_t*>(dir_ptr + 0x480ULL));
+        if (num_areas > 0 && areas) {
+            const auto* area_states = reinterpret_cast<const uint32_t*>(ws_ptr + kWsAreaStatesOff);
+            const uint8_t cur_hour = m_impl->clock_hours ? *m_impl->clock_hours : 12u;
+            for (int32_t i = 0; i < num_areas; ++i) {
+                if (areas[i].inst_id >= 32768u) continue;
+                const uint16_t id = areas[i].inst_id;
+                const uint8_t flag = areas[i].flag;
+                if (flag == 0xffu) {
+                    area_disallowed.set(id);
+                } else if (flag & 0x80u) {
+                    if (m_impl->clock_hours) {
+                        if (!is_game_hour_in_range(cur_hour, areas[i].val, static_cast<uint8_t>(flag & 0x7fu))) {
+                            area_disallowed.set(id);
+                        }
+                    } else if (auto* cpu = active_cpu(m_cpu); m_fn_is_time_in_range && cpu) {
+                        const uint64_t vis = cpu->call_nested(
+                            m_fn_is_time_in_range, {static_cast<uint64_t>(areas[i].val), static_cast<uint64_t>(flag & 0x7fu)});
+                        if ((vis & 1ULL) == 0) area_disallowed.set(id);
+                    }
+                } else if (area_states[flag] != static_cast<uint32_t>(areas[i].val)) {
+                    area_disallowed.set(id);
+                }
+            }
+        }
+    }
+
     for (size_t b = 0; b < kNumRenderBuckets; ++b) {
         uint8_t* bucket_begin = write_ptr;
         dst_buckets[b] = reinterpret_cast<uint64_t>(bucket_begin);
@@ -2308,7 +2429,7 @@ void LcsWorldHd::rebuild_combined_chunk(uint64_t ws_ptr) {
                 const uint16_t gid = *reinterpret_cast<const uint16_t*>(p + 2ULL);
                 if (gid >= static_cast<uint32_t>(table_count) || !table[gid].geomPtr) continue;
                 if (swapped_out.count(raw_id & 0x7fffu)) continue;
-                if (!area_allows_instance(ws_ptr, dir_ptr, raw_id)) continue;
+                if (area_disallowed.test(raw_id & 0x7fffu)) continue;
                 if (!test_and_mark(raw_id, gid)) continue;
                 if (lq_replaced(b, p, cell_hx, cell_hy)) continue;
                 std::memcpy(write_ptr, reinterpret_cast<const void*>(p), kGeomInstSize);
@@ -2599,20 +2720,8 @@ void LcsWorldHd::on_world_update_post(uint64_t ws_ptr) {
                 m_combined_dirty = true;
                 ++m_impl->vis_rebuilds;
             }
-            if (m_combined_dirty || m_combined_inst_count == 0) {
-                const auto t3 = s_whd_audit ? Clk::now() : Clk::time_point{};
-                rebuild_combined_chunk(ws_ptr);
-                if (s_whd_audit) ms_reb += std::chrono::duration<double, std::milli>(Clk::now() - t3).count();
-            }
-            if (m_active_level > 0 && !m_impl->cells.empty() &&
-                (std::fabs(m_impl->last_cam_x) > 1.0f || std::fabs(m_impl->last_cam_y) > 1.0f)) {
-                const auto t4 = s_whd_audit ? Clk::now() : Clk::time_point{};
-                prestream_sector_props(m_load_bias, active_cpu(m_cpu), m_center_cx, m_center_cy,
-                                       m_impl->last_cam_x, m_impl->last_cam_y);
-                if (s_whd_audit) ms_pre = std::chrono::duration<double, std::milli>(Clk::now() - t4).count();
-            }
-            if (!m_combined_dirty) {
-                // Re-check any unready cells so covered_cells flips true on the exact frame GPU creation finishes
+            // Check any unready cells BEFORE rebuilding so newly GPU-ready cells trigger a single rebuild per tick.
+            {
                 bool newly_ready = false;
                 const float max_dist_sq = cell_active_dist_sq(m_radius);
                 for (auto& [key, cell] : m_impl->cells) {
@@ -2636,10 +2745,17 @@ void LcsWorldHd::on_world_update_post(uint64_t ws_ptr) {
                 }
                 if (newly_ready) m_combined_dirty = true;
             }
-            if (m_combined_dirty) {
-                const auto t5 = s_whd_audit ? Clk::now() : Clk::time_point{};
+            if (m_combined_dirty || m_combined_inst_count == 0) {
+                const auto t3 = s_whd_audit ? Clk::now() : Clk::time_point{};
                 rebuild_combined_chunk(ws_ptr);
-                if (s_whd_audit) ms_reb += std::chrono::duration<double, std::milli>(Clk::now() - t5).count();
+                if (s_whd_audit) ms_reb += std::chrono::duration<double, std::milli>(Clk::now() - t3).count();
+            }
+            if (m_active_level > 0 && !m_impl->cells.empty() &&
+                (std::fabs(m_impl->last_cam_x) > 1.0f || std::fabs(m_impl->last_cam_y) > 1.0f)) {
+                const auto t4 = s_whd_audit ? Clk::now() : Clk::time_point{};
+                prestream_sector_props(m_load_bias, active_cpu(m_cpu), m_center_cx, m_center_cy,
+                                       m_impl->last_cam_x, m_impl->last_cam_y);
+                if (s_whd_audit) ms_pre = std::chrono::duration<double, std::milli>(Clk::now() - t4).count();
             }
         }
     }

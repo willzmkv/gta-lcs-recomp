@@ -36,3 +36,7 @@ add_test(NAME vehicle_despawn COMMAND test_vehicle_despawn)
 add_executable(test_fixed_rate_30hz test_fixed_rate_30hz.cpp)
 target_include_directories(test_fixed_rate_30hz PRIVATE "${LCS_SRC_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}")
 add_test(NAME fixed_rate_30hz COMMAND test_fixed_rate_30hz)
+
+add_executable(test_hd_world_async test_hd_world_async.cpp)
+target_include_directories(test_hd_world_async PRIVATE "${LCS_SRC_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}")
+add_test(NAME hd_world_async COMMAND test_hd_world_async)
