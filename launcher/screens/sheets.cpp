@@ -460,12 +460,12 @@ namespace screens
             const char *carShoot, *subMission;
         };
         constexpr PlatformKeys kPlat[5] = {
-            {nullptr, "LT", "D-PAD", "LB", "A", "LS", "MENU", "RT", "Y", "X", "R3", "RS", "LT", "RT", "RB", "L3", "D-PAD", "VIEW", "B", "L3"},
-            {nullptr, "L2", "D-PAD", "L1", "X", "L", "OPTIONS", "R2", "TRIANGLE", "SQUARE", "R3", "R", "L2", "R2", "R1", "L3",
-             "D-PAD", "TOUCHPAD", "CIRCLE", "L3"},
+            {nullptr, "LT", "D-PAD", "D-PAD", "A", "LS", "MENU", "RT", "Y", "X", "R3", "RS", "LT", "RT", "A", "L3", "LB / RB", "VIEW", "B", "L3"},
+            {nullptr, "L2", "D-PAD", "D-PAD", "X", "L", "OPTIONS", "R2", "TRIANGLE", "SQUARE", "R3", "R", "L2", "R2", "X", "L3",
+             "L1 / R1", "TOUCHPAD", "CIRCLE", "L3"},
             {nullptr, "R1", "D-PAD", "D-PAD", "X", "L", "START", "CIRCLE", "TRIANGLE", "SQUARE", "R3", "R", "SQUARE", "X", "R1",
              "L3", "L2 / R2", "SELECT", "CIRCLE", "L3"},
-            {nullptr, "ZL", "D-PAD", "L", "B", "LS", "PLUS", "ZR", "X", "Y", "R3", "RS", "ZL", "ZR", "R", "L3", "D-PAD", "MINUS",
+            {nullptr, "ZL", "D-PAD", "D-PAD", "B", "LS", "PLUS", "ZR", "X", "Y", "R3", "RS", "ZL", "ZR", "B", "L3", "L / R", "MINUS",
              "A", "L3"},
             {"M", "RMB", "SCROLL", "R", "SHIFT", "WASD", "ESC", "LMB", "F", "SPACE", "C", "MOUSE", "S", "W", "SPACE", "H", "Q / E",
              "V", "LMB", "H"},

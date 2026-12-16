@@ -2255,9 +2255,9 @@ namespace ui
                 // InputSystem::remap_physical_pad, the CPad::UpdatePads hook in lcs_free_aim.cpp): the camera
                 // cycles on Select / View / V (lcs_free_aim.cpp hook 1b);
                 // weapons cycle on D-pad left/right; the controller has no direct map button (Start opens
-                // the menu); LCS has no crouch; in a vehicle the modern layout looks left / right on the
-                // D-pad and changes the radio on L1, and the horn also starts the sub-missions (L1,
-                // CPad::GetOddJobTrigger).
+                // the menu); LCS has no crouch; in a vehicle the modern layout looks left / right on
+                // L1 / R1, keeps radio on D-pad left / right, puts handbrake on Cross / A, and uses L3
+                // for horn + sub-missions (CPad::GetOddJobTrigger).
                 struct Callout { const char *lbl; const char *key; };
                 struct PlatformKeys {
                     const char *map, *aim, *prevWep, *radio, *sprint, *move;
@@ -2267,14 +2267,14 @@ namespace ui
                 };
                 static constexpr PlatformKeys kPlat[5] = {
                     // 0: Xbox
-                    {nullptr, "LT", "D-PAD", "LB", "A", "LS",
+                    {nullptr, "LT", "D-PAD", "D-PAD", "A", "LS",
                      "MENU", "RT", "Y", "X", "R3", "RS",
-                     "LT", "RT", "RB", "L3", "D-PAD", "VIEW",
+                     "LT", "RT", "A", "L3", "LB / RB", "VIEW",
                      "B", "L3"},
                     // 1: PlayStation 5
-                    {nullptr, "L2", "D-PAD", "L1", "X", "L",
+                    {nullptr, "L2", "D-PAD", "D-PAD", "X", "L",
                      "OPTIONS", "R2", "TRIANGLE", "SQUARE", "R3", "R",
-                     "L2", "R2", "R1", "L3", "D-PAD", "TOUCHPAD",
+                     "L2", "R2", "X", "L3", "L1 / R1", "TOUCHPAD",
                      "CIRCLE", "L3"},
                     // 2: PlayStation 2
                     {nullptr, "R1", "D-PAD", "D-PAD", "X", "L",
@@ -2282,9 +2282,9 @@ namespace ui
                      "SQUARE", "X", "R1", "L3", "L2 / R2", "SELECT",
                      "CIRCLE", "L3"},
                     // 3: Nintendo Switch
-                    {nullptr, "ZL", "D-PAD", "L", "B", "LS",
+                    {nullptr, "ZL", "D-PAD", "D-PAD", "B", "LS",
                      "PLUS", "ZR", "X", "Y", "R3", "RS",
-                     "ZL", "ZR", "R", "L3", "D-PAD", "MINUS",
+                     "ZL", "ZR", "B", "L3", "L / R", "MINUS",
                      "A", "L3"},
                     // 4: Teclado & Mouse
                     {"M", "RMB", "SCROLL", "R", "SHIFT", "WASD",

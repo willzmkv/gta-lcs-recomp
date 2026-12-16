@@ -1,4 +1,5 @@
 #include "input_system.h"
+#include "pad_remap.h"
 #include "gamepad.h"
 #include "pc_controls.h"
 #include "cpu/dynarmic_core.h"
@@ -146,45 +147,18 @@ void InputSystem::queue_back_button() {
 }
 
 uint32_t InputSystem::remap_physical_pad(uint32_t war_mask) {
-    constexpr uint32_t kCross = 1u << 0, kSquare = 1u << 2, kL1 = 1u << 6;
-    constexpr uint32_t kDPadDown = 1u << 9, kDPadLeft = 1u << 10, kDPadRight = 1u << 11;
-    constexpr uint32_t kL3 = 1u << 12, kR3 = 1u << 13;
     const auto& pcc = PCControls::instance();
-    bool look_behind = false, look_left = false, look_right = false;
-    // Menus and cutscenes keep the raw buttons (Cross confirms and skips, L3/R3 drive the map).
-    if (!pcc.in_menu() && !pcc.in_cutscene()) {
-        const bool in_vehicle = pcc.in_vehicle();
-        const bool modern = !m_classic_ps2_triggers;
-        if (in_vehicle && modern) {
-            // VCS-style vehicle layout: D-pad left / right look left / right (both: behind) instead of
-            // changing the radio station, which moves to L1 (D-pad right is ChangeStationUpJustDown).
-            look_left = (war_mask & kDPadLeft) != 0;
-            look_right = (war_mask & kDPadRight) != 0;
-            const bool l1 = (war_mask & kL1) != 0;
-            war_mask &= ~(kDPadLeft | kDPadRight | kL1);
-            if (l1) war_mask |= kDPadRight;
-        }
-        if (in_vehicle && (war_mask & kL3)) {
-            // L3 is the horn, as in GTA SA / IV / V (GetHorn reads D-pad down in this pad mode; the
-            // game never reads L3). It also starts / ends the taxi, vigilante, fire and ambulance
-            // sub-missions, which the scripts read from L1 (CPad::GetOddJobTrigger), like the horn
-            // button did on PSP. In the modern layout L1 itself is the radio.
-            war_mask = (war_mask & ~kL3) | kDPadDown | kL1;
-        }
-        // R3 looks behind on foot and in vehicles (GTA IV / V) instead of the game's
-        // ForceCameraBehindVehicle; the CPad::UpdatePads hook in lcs_free_aim.cpp raises L2/R2 for it.
-        look_behind = (war_mask & kR3) != 0;
-        war_mask &= ~kR3;
-        if (modern && in_vehicle) {
-            // Modern layout: R2/L2 accelerate and brake (written onto Cross/Square by the same hook),
-            // so the mobile layout's face buttons stop doubling them.
-            war_mask &= ~(kCross | kSquare);
-        }
-    }
-    m_pad_look_behind.store(look_behind, std::memory_order_relaxed);
-    m_pad_look_left.store(look_left, std::memory_order_relaxed);
-    m_pad_look_right.store(look_right, std::memory_order_relaxed);
-    return war_mask;
+    const PadRemapContext ctx{
+        .in_menu = pcc.in_menu(),
+        .in_cutscene = pcc.in_cutscene(),
+        .in_vehicle = pcc.in_vehicle(),
+        .modern_layout = !m_classic_ps2_triggers,
+    };
+    const PadRemapResult res = remap_physical_pad_mask(war_mask, ctx);
+    m_pad_look_behind.store(res.look_behind, std::memory_order_relaxed);
+    m_pad_look_left.store(res.look_left, std::memory_order_relaxed);
+    m_pad_look_right.store(res.look_right, std::memory_order_relaxed);
+    return res.war_mask;
 }
 
 void InputSystem::poll_gamepad() {

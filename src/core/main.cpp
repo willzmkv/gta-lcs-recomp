@@ -3468,7 +3468,8 @@ int main(int argc, char* argv[]) {
                                 {"dleft", 630, 1u << 10, 0.0f, 0.0f},
                                 {"dright", 645, 1u << 11, 0.0f, 0.0f},
                                 {"l1", 660, 1u << 6, 0.0f, 0.0f},
-                                {"end", 675, 0u, 0.0f, 0.0f},
+                                {"r1", 675, 1u << 7, 0.0f, 0.0f},
+                                {"end", 690, 0u, 0.0f, 0.0f},
                             };
                             const uint64_t pad0 = *reinterpret_cast<const uint64_t*>(image_game.get_load_bias() + 0x7f9280ULL);
                             auto pad_u16 = [pad0](uint64_t off) -> int {

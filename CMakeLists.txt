@@ -232,6 +232,12 @@ add_custom_command(TARGET lcs POST_BUILD
     "${CMAKE_SOURCE_DIR}/lcs.exe"
 )
 
+# Unit tests (pure C++20 modules, zero runtime/GPU dependencies)
+if(ENABLE_TESTS)
+    enable_testing()
+    add_subdirectory(tests)
+endif()
+
 message(STATUS "GTA: Liberty City Stories Native PC Port configured.")
 message(STATUS "  Platform:     ${CMAKE_SYSTEM_NAME} (${CMAKE_SYSTEM_PROCESSOR})")
 message(STATUS "  Direct3D 12:  ${ENABLE_D3D12}")

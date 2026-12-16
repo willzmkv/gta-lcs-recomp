@@ -615,13 +615,16 @@ std::string resolvePromptSpec(const char* symbol, PromptDevice dev, bool in_menu
         const char* fam = (dev == PromptDevice::Xbox) ? "xbox" :
                           (dev == PromptDevice::Switch) ? "switch" : "ps";
         if (!in_menu && !lcs::input::InputSystem::instance().classic_ps2_triggers()) {
-            // Modern layout (lcs_free_aim's CPad hook): the triggers accelerate / brake in a vehicle
-            // and aim / fire on foot.
+            // Modern layout (lcs_free_aim's CPad hook + pad_remap.h): triggers accelerate / brake in
+            // a vehicle and aim / fire on foot; in a vehicle Cross/A is handbrake (R1), L1/R1 look
+            // left/right (L2/R2), D-pad keeps radio, and L3 (horn) starts sub-missions.
             if (in_vehicle && std::strstr(symbol, "AButton")) return std::string("pad:") + fam + ":r2";
             if (in_vehicle && std::strstr(symbol, "XButton")) return std::string("pad:") + fam + ":l2";
+            if (in_vehicle && std::strstr(symbol, "_R1"))     return std::string("pad:") + fam + ":south";
+            if (in_vehicle && std::strstr(symbol, "_L2"))     return std::string("pad:") + fam + ":l1";
+            if (in_vehicle && std::strstr(symbol, "_R2"))     return std::string("pad:") + fam + ":r1";
             if (!in_vehicle && std::strstr(symbol, "BButton")) return std::string("pad:") + fam + ":r2";
             if (!in_vehicle && std::strstr(symbol, "_R1"))     return std::string("pad:") + fam + ":l2";
-            // In a vehicle L1 is the radio; L3, the horn, starts the sub-missions (remap_physical_pad).
             if (in_vehicle && std::strstr(symbol, "_L1"))      return std::string("pad:") + fam + ":l3";
         }
         if (std::strstr(symbol, "AButton"))    return std::string("pad:") + fam + ":south";

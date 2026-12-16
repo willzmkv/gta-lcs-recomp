@@ -7,6 +7,7 @@
 #include "graphics/render_bridge.h"
 #include "graphics/window.h"
 #include "input/input_system.h"
+#include "input/pad_prompt_resolve.h"
 #include "input/pc_controls.h"
 #include "settings/settings.h"
 #include "ui/diag_overlay.h"
@@ -1076,42 +1077,13 @@ std::string promptKeyForToken(int platformPreset, const char* token) {
         return key;
     }
 
-    const bool ps = (platformPreset == 1 || platformPreset == 2);
-    const bool xb = (platformPreset == 0);
-    auto pick = [&](const char* p, const char* x, const char* s) { return std::string(ps ? p : (xb ? x : s)); };
-    // Modern layout (lcs_free_aim's CPad::UpdatePads hook, InputSystem::remap_physical_pad): the
-    // triggers accelerate / brake in a vehicle and aim / fire on foot; in a vehicle L3 is the horn and
-    // the sub-mission button, L1 the radio and the D-pad looks left / right.
-    const bool modern = !menu && !lcs::input::InputSystem::instance().classic_ps2_triggers();
-    const std::string south = pick("X", "A", "B"), east = pick("CIRCLE", "B", "A");
-    const std::string west = pick("SQUARE", "X", "Y"), north = pick("TRIANGLE", "Y", "X");
-    const std::string l1 = pick("L1", "LB", "L"), r1 = pick("R1", "RB", "R");
-    const std::string l2 = pick("L2", "LT", "ZL"), r2 = pick("R2", "RT", "ZR");
-    const std::string dpad = "D-PAD";
-    if (is({"ACCEL", "DRIVE", "VEHICLE_ACCELERATE"})) return modern ? r2 : south;
-    if (is({"BRAKE", "VEHICLE_BRAKE"})) return modern ? l2 : west;
-    if (is({"HANDBRAKE", "VEHICLE_HANDBRAKE"})) return r1;
-    if (is({"BTNA", "BTNALARGE", "CROSS"})) return (modern && veh) ? r2 : south;
-    if (is({"BTNX", "BTNXLARGE", "SQUARE"})) return (modern && veh) ? l2 : west;
-    if (is({"BTNB", "BTNBLARGE", "CIRCLE", "FIRE", "ATTACK", "PUNCH", "THROW", "HOSE", "PEDFIRE", "PED_FIREWEAPON", "EXPLOSION"}))
-        return (modern && !veh) ? r2 : east;
-    if (is({"BTNY", "BTNYLARGE", "TRIANGLE", "CAR", "BOATIN", "EXIT", "DOOR", "GETINCAR", "GETONBIKE", "EXITVEH"})) return north;
-    if (is({"SPRINT", "PED_SPRINT"})) return south;
-    if (is({"JUMP", "PED_JUMPING"})) return west;
-    if (is({"CROUCH", "BTNL3", "L3", "HORN", "SIREN", "VEHICLE_HORN"})) return "L3";
-    if (is({"BTNR3", "R3", "LOOKBEHIND"})) return "R3";
-    if (is({"BTNL1", "SUBMISSIONS", "PHONE", "BUY", "SWAP"})) return (modern && veh) ? std::string("L3") : l1;
-    if (is({"CAMERA"})) return pick("SELECT", "VIEW", "MINUS");
-    if (is({"BTNR1", "PILL", "LOCKON", "LOCKONCENTRE", "LOCKONLEFT", "LOCKONRIGHT", "SHOOTCAM"})) return (modern && !veh) ? l2 : r1;
-    if (is({"PREVWEAPON", "NEXTWEAPON", "LEFT", "RIGHT"})) return dpad;
-    if (is({"BTNL2"})) return (modern && veh) ? dpad : l2;
-    if (is({"BTNR2"})) return (modern && veh) ? dpad : (modern ? std::string("R3") : r2);
-    if (is({"BTNLEFTSTICK", "LANALOG", "LSTICK", "TANKLEFT", "TANKRIGHT", "GO_FORWARD", "GO_BACK", "GO_LEFT", "GO_RIGHT"}))
-        return ps ? std::string("L") : std::string("LS");
-    if (is({"BTNRIGHTSTICK", "RANALOG", "RSTICK"})) return ps ? std::string("R") : std::string("RS");
-    if (is({"BTNDLEFT", "DPADLEFT", "BTNDRIGHT", "DPADRIGHT"})) return (modern && veh) ? l1 : dpad;
-    if (is({"BTNDDOWN", "DPADDOWN", "BTNDUP", "DPADUP", "DPAD", "BTNDPAD"})) return dpad;
-    return key;
+    return lcs::input::resolve_pad_prompt_token(
+        platformPreset, key,
+        lcs::input::PadPromptContext{
+            .in_menu = menu,
+            .in_vehicle = veh,
+            .classic_ps2_triggers = lcs::input::InputSystem::instance().classic_ps2_triggers(),
+        });
 }
 
 const RealTexture& inputPromptTexture(int platformPreset, const char* token) {
