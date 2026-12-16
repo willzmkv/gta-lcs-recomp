@@ -81,6 +81,23 @@ LCS_TEST(emit_periodic_and_counter_only_stubs) {
     EXPECT_EQ(words[2], 0x12001d29u); // and w9, w9, #0xff
     EXPECT_EQ(words[3], *encode_arm64_b(stub_va + 0x0c, load_va + 4));
     EXPECT_EQ(words[4], 0xd503201fu); // nop
+
+    // Batch 2 periodic site on reg=10 (CFerry::ProcessControl)
+    EXPECT_TRUE(emit_30hz_site_stub(stub_va, load_va, skip_va, tick_va, /*reg=*/10, /*is_byte=*/false, words));
+    EXPECT_EQ(words[0], 0x580000cau); // ldr x10, #0x18
+    EXPECT_EQ(words[1], 0xb940014au); // ldr w10, [x10]
+    EXPECT_EQ(words[2], 0x36f8006au); // tbz w10, #31, #0x14
+    EXPECT_EQ(words[3], 0x1200794au); // and w10, w10, #0x7fffffff
+}
+
+LCS_TEST(scripts_30hz_gate_respects_opt_in_and_tick_bit) {
+    using lcs::game::should_run_30hz_scripts;
+    // Disabled (default): always runs scripts every frame
+    EXPECT_TRUE(should_run_30hz_scripts(0u, false));
+    EXPECT_TRUE(should_run_30hz_scripts(kTickBit30Hz | 5u, false));
+    // Opt-in enabled: runs only on 30 Hz tick frames
+    EXPECT_FALSE(should_run_30hz_scripts(5u, true));
+    EXPECT_TRUE(should_run_30hz_scripts(kTickBit30Hz | 5u, true));
 }
 
 int main() {

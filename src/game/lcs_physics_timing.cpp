@@ -1078,7 +1078,8 @@ void install_physics_timing_hooks(const lcs::cpu::ElfImage& image_game, lcs::cpu
             uint8_t reg;
             bool is_byte;
         };
-        static constexpr FrameSiteSpec kBatch1[] = {
+        static constexpr FrameSiteSpec kFrameCounterSites[] = {
+            // --- Batch 1 (19 critical gameplay sites) ---
             // Spawn zone selectors (counter-only: intervening fdiv/mov before branch)
             {"GenerateOneRandomCar#1",       0x3b29f8ULL, 0ULL,        0xb9400108u, 8, false},
             {"GenerateOneRandomCar#2",       0x3b2a80ULL, 0ULL,        0xb9400108u, 8, false},
@@ -1102,6 +1103,43 @@ void install_physics_timing_hooks(const lcs::cpu::ElfImage& image_game, lcs::cpu
             {"CAutomobile::AddDamaged#3",    0x4cf65cULL, 0x4cf7b8ULL, 0xb9400108u, 8, false},
             {"CBike::AddDamaged#1",          0x4df01cULL, 0x4df2a8ULL, 0xb9400108u, 8, false},
             {"CBike::AddDamaged#2",          0x4df1a0ULL, 0x4df21cULL, 0xb9400108u, 8, false},
+
+            // --- Batch 2 (35 remaining audited sites; CPlane::ProcessControl#1 frame-delta excluded) ---
+            {"CCamera::Process",             0x329508ULL, 0x329524ULL, 0xb9400108u, 8, false},
+            {"CPlayerInfo::Process",         0x353200ULL, 0x35320cULL, 0x39400368u, 8, true},
+            {"CTimeCycle::Update",           0x3705f8ULL, 0x370604ULL, 0x39400108u, 8, true},
+            {"CWorld::Process",              0x377d3cULL, 0x377d4cULL, 0x39400108u, 8, true},
+            {"CRoadBlocks::GenRoadBlocks",   0x3db0a8ULL, 0ULL,        0xb9400108u, 8, false},
+            {"CCopPed::ProcessControl",      0x416618ULL, 0x4166ccULL, 0xb9400108u, 8, false},
+            {"CPed::ProcessControl",         0x41f370ULL, 0x41f388ULL, 0xb9400308u, 8, false},
+            {"CPed::Flee",                   0x425690ULL, 0x4256a0ULL, 0xb9400129u, 9, false},
+            {"CPed::PlayFootSteps",          0x4269f8ULL, 0x426b28ULL, 0x39400108u, 8, true},
+            {"CPed::SetGetUp",               0x4282e4ULL, 0x42835cULL, 0xb9400108u, 8, false},
+            {"CPed::PreRender [visual]",     0x42d520ULL, 0ULL,        0x39400108u, 8, true},
+            {"CPed::Seek",                   0x42ee30ULL, 0x42ed3cULL, 0xb9400108u, 8, false},
+            {"CPed::SetCarJack",             0x4424ecULL, 0x4425acULL, 0xb9400108u, 8, false},
+            {"CPlayerPed::ProcessControl",   0x45b4e4ULL, 0x45b554ULL, 0xb9400108u, 8, false},
+            {"CRubbish::Update",             0x491148ULL, 0x491274ULL, 0xb94002e9u, 9, false},
+            {"CRubbish::StirUp",             0x491910ULL, 0x491c00ULL, 0xb9400108u, 8, false},
+            {"CWeather::Update",             0x4b60c0ULL, 0x4b60e8ULL, 0x39400108u, 8, true},
+            {"CCullZones::Update",           0x4b7c48ULL, 0ULL,        0xb9400128u, 8, false},
+            {"CAutomobile::ProcessBuoyancy", 0x4c87d4ULL, 0x4c85b4ULL, 0x39400108u, 8, true},
+            {"CAutomobile::ProcessCtrl#1",   0x4c9494ULL, 0x4c94ccULL, 0xb9400108u, 8, false},
+            {"CAutomobile::ProcessCtrl#2",   0x4cc1d8ULL, 0x4cc20cULL, 0xb9400108u, 8, false},
+            {"CAutomobile::AddWheelDirt",    0x4cfad0ULL, 0x4cff08ULL, 0x39400108u, 8, true},
+            {"CBike::AddWheelDirt",          0x4df888ULL, 0x4dfc88ULL, 0x39400108u, 8, true},
+            {"CBoat::ProcessControl#1",      0x4e4b24ULL, 0x4e4b58ULL, 0xb9400108u, 8, false},
+            {"CBoat::ProcessControl#2",      0x4e528cULL, 0x4e53f4ULL, 0xb9400108u, 8, false},
+            {"CBoat::ProcessControl#3",      0x4e59acULL, 0x4e605cULL, 0x39400108u, 8, true},
+            {"CHeli::ProcessControl",        0x4eeddcULL, 0ULL,        0xb9400129u, 9, false},
+            {"CPlane::ProcessControl#2",     0x4f2fa4ULL, 0x4f2fb4ULL, 0xb9400108u, 8, false},
+            {"CPlane::TestRocketCollision",  0x4f3aa0ULL, 0ULL,        0xb9400129u, 9, false},
+            {"CTrain::ProcessControl",       0x4f5194ULL, 0x4f513cULL, 0xb9400108u, 8, false},
+            {"CFerry::ProcessControl",       0x502bc8ULL, 0x502afcULL, 0xb940014au, 10, false},
+            {"CExplosion::Update#1 [vis]",   0x5068acULL, 0ULL,        0x39400108u, 8, true},
+            {"CExplosion::Update#2 [vis]",   0x506d1cULL, 0ULL,        0x39400108u, 8, true},
+            {"CWeapon::FireInstantHit",      0x50ac30ULL, 0x50ac4cULL, 0x39400108u, 8, true},
+            {"CWeapon::FireInstantHitCar",   0x50db2cULL, 0x50db38ULL, 0x39400108u, 8, true},
         };
 
         uint8_t* near_page = alloc_near_stub_page(load_bias);
@@ -1112,7 +1150,7 @@ void install_physics_timing_hooks(const lcs::cpu::ElfImage& image_game, lcs::cpu
             const uint64_t tick_va = reinterpret_cast<uint64_t>(&g_tick_word_30hz);
             size_t installed = 0;
             size_t slot = 0;
-            for (const auto& s : kBatch1) {
+            for (const auto& s : kFrameCounterSites) {
                 const uint64_t load_va = load_bias + s.load_rva;
                 const uint32_t actual = *reinterpret_cast<const uint32_t*>(load_va);
                 if (actual != s.expected_insn) {
@@ -1135,8 +1173,28 @@ void install_physics_timing_hooks(const lcs::cpu::ElfImage& image_game, lcs::cpu
                 ++installed;
                 ++slot;
             }
-            std::cout << "  - Applied 30 Hz m_FrameCounter sites (Batch 1): " << installed << "/"
-                      << std::size(kBatch1) << ".\n";
+            std::cout << "  - Applied 30 Hz m_FrameCounter sites: " << installed << "/"
+                      << std::size(kFrameCounterSites) << ".\n";
+        }
+    }
+
+    // 11. Opt-in 30 Hz CTheScripts::Process gate (LCS_SCRIPTS_30HZ=1) for A/B testing WAIT 0 mission loops.
+    if (const char* e = std::getenv("LCS_SCRIPTS_30HZ"); e && std::strcmp(e, "1") == 0) {
+        constexpr uint64_t kScriptsProcessGotRva = 0x8029b8ULL;
+        auto* got_slot = reinterpret_cast<uint64_t*>(load_bias + kScriptsProcessGotRva);
+        const uint64_t orig_scripts_process = *got_slot;
+        if (orig_scripts_process) {
+            const uint64_t hle_va = lcs::cpu::HLEManager::instance().register_function(
+                "__lcs_scripts_process_30hz", [&cpu, orig_scripts_process](const uint64_t*) -> uint64_t {
+                    if (should_run_30hz_scripts(g_tick_word_30hz, true)) {
+                        cpu.call_nested(orig_scripts_process, {});
+                    }
+                    return 0;
+                });
+            patch_bytes(cpu, load_bias + kScriptsProcessGotRva, &hle_va, sizeof(hle_va));
+            std::cout << "  - Applied opt-in 30 Hz CTheScripts::Process gate (LCS_SCRIPTS_30HZ=1).\n";
+        } else {
+            std::cerr << "  [PhysicsTiming] CTheScripts::Process GOT slot is null; 30 Hz script gate not applied.\n";
         }
     }
 #else

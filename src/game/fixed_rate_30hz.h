@@ -93,4 +93,10 @@ inline bool emit_30hz_site_stub(uint64_t stub_va,
     return true;
 }
 
+// Returns true when CTheScripts::Process should run on this frame.
+// When opt-in 30 Hz gating is disabled (default), runs every frame.
+inline bool should_run_30hz_scripts(uint32_t tick_word, bool opt_in_enabled) {
+    return !opt_in_enabled || ((tick_word & kTickBit30Hz) != 0);
+}
+
 } // namespace lcs::game
