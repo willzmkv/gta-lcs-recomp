@@ -82,8 +82,8 @@ constexpr uint32_t kDlrwMagic              = 0x57524c44u; // 'DLRW'
 constexpr size_t   kGeomInstSize           = 0x78ULL;     // sizeof(sGeomInstance) = 120 bytes
 constexpr size_t   kNumRenderBuckets       = 7;           // buckets[0..6]; buckets[7] is sentinel end
 constexpr size_t   kMaxCombinedInstances   = 32768;
-constexpr size_t   kArenaTotalBytes        = 144ULL * 1024ULL * 1024ULL;
-constexpr size_t   kCellPoolBytes          = 134ULL * 1024ULL * 1024ULL;
+constexpr size_t   kArenaTotalBytes        = 394ULL * 1024ULL * 1024ULL;
+constexpr size_t   kCellPoolBytes          = 384ULL * 1024ULL * 1024ULL;
 constexpr int      kMaxCachedCells         = 220;
 
 inline float cell_active_dist_sq(int radius) {
@@ -1714,13 +1714,12 @@ void LcsWorldHd::step_streaming(uint64_t ws_ptr, int max_loads) {
     const int32_t rx = std::max<int32_t>(r + 1, static_cast<int32_t>(std::ceil(preload_d / 100.0f)) + 1);
     const auto* rows = reinterpret_cast<const sDirRowEntry*>(dir_ptr + 0x08ULL);
 
-    // Trigger a combined-chunk refresh every 20 m of camera travel so already-preloaded
-    // gpu_ready cells enter the 500 m active render list at the horizon instead of waiting
-    // for a ~90 m hex-cell boundary crossing.
+    // Trigger a combined-chunk refresh every 45 m of camera travel so already-preloaded
+    // gpu_ready cells enter the 500 m active render list at the horizon without churning at high speed.
     {
         const float rdx = cam_x - m_impl->last_rebuild_cam_x;
         const float rdy = cam_y - m_impl->last_rebuild_cam_y;
-        if (rdx * rdx + rdy * rdy >= 400.0f) {
+        if (rdx * rdx + rdy * rdy >= 2025.0f) {
             m_combined_dirty = true;
         }
     }
@@ -1961,6 +1960,8 @@ void LcsWorldHd::step_streaming(uint64_t ws_ptr, int max_loads) {
 
         size_t aoff = 0, asz = 0;
         if (!m_impl->alloc_block(payload_size, aoff, asz)) {
+            std::cerr << "  [WorldHD] WARN: arena alloc_block failed (" << payload_size
+                      << " B, cached=" << m_impl->cells.size() << "); stopping loads this tick.\n";
             break;
         }
 
@@ -2631,16 +2632,13 @@ void prestream_sector_props(uint64_t load_bias, lcs::cpu::DynarmicCore* cpu,
     const uint64_t sectors_va = *reinterpret_cast<const uint64_t*>(sectors_slot);
     const uint64_t inst_va    = *reinterpret_cast<const uint64_t*>(inst_slot);
     const int32_t num_req     = *reinterpret_cast<const int32_t*>(num_req_addr);
-    if (!sectors_va || !inst_va || num_req >= 96) return;
+    // Keep CStreaming headroom free (only prestream props when queue < 24) so high-speed driving
+    // never starves native road/building/vehicle/collision streaming.
+    if (!sectors_va || !inst_va || num_req >= 24) return;
 
-    static float s_prop_sweep_cam_x = 0.0f, s_prop_sweep_cam_y = 0.0f;
-    const float sdx = cam_x - s_prop_sweep_cam_x;
-    const float sdy = cam_y - s_prop_sweep_cam_y;
-    if (center_cx != s_prop_sweep_cx || center_cy != s_prop_sweep_cy || (sdx * sdx + sdy * sdy >= 1600.0f)) {
+    if (center_cx != s_prop_sweep_cx || center_cy != s_prop_sweep_cy) {
         s_prop_sweep_cx     = center_cx;
         s_prop_sweep_cy     = center_cy;
-        s_prop_sweep_cam_x  = cam_x;
-        s_prop_sweep_cam_y  = cam_y;
         s_prop_sweep_cursor = 0;
     }
 
@@ -2648,22 +2646,38 @@ void prestream_sector_props(uint64_t load_bias, lcs::cpu::DynarmicCore* cpu,
     constexpr float kSectorInvSize = 1.0f / 40.0f;
     const int cam_sx = std::clamp(static_cast<int>(std::floor(cam_x * kSectorInvSize + kSectorHalfExt)), 0, 99);
     const int cam_sy = std::clamp(static_cast<int>(std::floor(cam_y * kSectorInvSize + kSectorHalfExt)), 0, 99);
-    constexpr int kHalfSec = 14; // +/- 14 sectors = +/- 560m covering full 550m prop_floor range
-    const int total_sec = (kHalfSec * 2 + 1) * (kHalfSec * 2 + 1);
+    constexpr int kHalfSec = 12; // +/- 12 sectors = +/- 480m
+    // Precompute nearest-first sector offsets once so props closest to the player always stream first.
+    static const std::vector<std::pair<int, int>> kSpiralOffsets = []() {
+        std::vector<std::pair<int, int>> v;
+        v.reserve((kHalfSec * 2 + 1) * (kHalfSec * 2 + 1));
+        for (int oy = -kHalfSec; oy <= kHalfSec; ++oy) {
+            for (int ox = -kHalfSec; ox <= kHalfSec; ++ox) {
+                if (ox * ox + oy * oy <= kHalfSec * kHalfSec + 4) {
+                    v.emplace_back(ox, oy);
+                }
+            }
+        }
+        std::sort(v.begin(), v.end(), [](const auto& a, const auto& b) {
+            return (a.first * a.first + a.second * a.second) < (b.first * b.first + b.second * b.second);
+        });
+        return v;
+    }();
+    const int total_sec = static_cast<int>(kSpiralOffsets.size());
     if (s_prop_sweep_cursor >= total_sec) return;
 
     // Only walk the 6 verified CPtrListDoubleLink prop/world lists from CEntity::Add
     // (0x00/0x08 buildings, 0x18/0x20 objects, 0x48/0x50 dummies; 0x10 is NOT in CEntity::Add!)
     constexpr uint64_t kSectorPropLists[6] = {0x00ULL, 0x08ULL, 0x18ULL, 0x20ULL, 0x48ULL, 0x50ULL};
-    constexpr int kMaxPrestreamPerTick = 24;
+    constexpr int kMaxPrestreamPerTick = 6;
     int issued = 0;
     const int32_t max_id = std::min<int32_t>(static_cast<int32_t>(s_prop_lod_orig.size()), 0x1324);
     int sec_checked = 0;
-    while (s_prop_sweep_cursor < total_sec && sec_checked < 24 && issued < kMaxPrestreamPerTick) {
+    while (s_prop_sweep_cursor < total_sec && sec_checked < 12 && issued < kMaxPrestreamPerTick) {
         const int idx = s_prop_sweep_cursor;
         ++sec_checked;
-        const int ox = (idx % (kHalfSec * 2 + 1)) - kHalfSec;
-        const int oy = (idx / (kHalfSec * 2 + 1)) - kHalfSec;
+        const int ox = kSpiralOffsets[static_cast<size_t>(idx)].first;
+        const int oy = kSpiralOffsets[static_cast<size_t>(idx)].second;
         const int sx = cam_sx + ox;
         const int sy = cam_sy + oy;
         if (sx < 0 || sx > 99 || sy < 0 || sy > 99) {
@@ -2820,14 +2834,15 @@ uint64_t LcsWorldHd::on_world_render_pre(uint64_t ws_ptr, int pass) {
 
     const uint64_t cur_begin = *reinterpret_cast<const uint64_t*>(ws_ptr + kWsCurBeginOff);
     const uint64_t cur_end   = *reinterpret_cast<const uint64_t*>(ws_ptr + kWsCurEndOff);
-    if (!cur_begin || cur_end <= cur_begin) return 0;
-
-    if (*reinterpret_cast<const uint64_t*>(cur_begin) != m_impl->last_native_chunk) {
+    if (cur_begin && cur_end > cur_begin &&
+        *reinterpret_cast<const uint64_t*>(cur_begin) != m_impl->last_native_chunk) {
         m_combined_dirty = true;
     }
 
     // Only swap already-published chunk buffers on RenderThread; never invoke guest calls
     // or mutate cell model pointers concurrently with gGameTickThread.
+    // Note: still swap combined_chunk even if native m_curChunks is momentarily empty during a
+    // high-speed cell transition so the world never flashes out.
     if (m_combined_inst_count == 0) return 0;
 
     // Keep water fade offset aligned with native chunk so Render()'s water Z delta applies once
