@@ -398,3 +398,18 @@ logo + JOGAR, pilha de ações à direita), visual do menu do jogo (`PRODUCT.md`
   pequena perto da cópia e da decodificação. Um buffer de upload extra no lugar dele não pagaria o risco.
 - **Próximo**: picos do código do jogo (20-28 ms) e `Present` bloqueando (~17 ms) em alguns quadros; medir dirigindo
   (streaming gradual) em vez de teleportes.
+
+## 14. Sessão 2026-12-16/17 (Fases 1–4 concluídas, 10 commits locais)
+
+Executado passo a passo em TDD + `code-review` (Standards + Spec) com suíte unitária C++20 em `tests/` (9 alvos CTest, `ENABLE_TESTS=ON`):
+
+1. **Verificações da Fase 1**: zoom da sniper pela roda do mouse (`4ed55b7`) confirmado em `LCS_DIAG_SCOPE=2` (`scope_0.bmp` × `scope_1.bmp`); missões `m11` (Ambulância), `m12` (Vigilante) e `m14` (Bombeiro) conferidas no `main.scm` (usam `op3c8`/`TIMERA`/`GET_GAME_TIMER`, sem decremento por FPS).
+2. **Controle moderno em veículos (`0dde996`)**: adaptação do layout GTA VI para o LCS (`src/input/pad_remap.h`, `src/input/pad_prompt_resolve.h`): L1/R1 olham lados (ambos = trás), D-pad ←/→ rádio, X/A freio de mão (War R1), O/B atira, L2/R2 freio/acelerador, L3 buzina/sub-missão, R3 olha trás; prompts, menu e launcher atualizados. Verificado em `LCS_DIAG_PADMAP=1`.
+3. **Áudio sinc polifásico (`a56a2d2`)**: `src/audio/polyphase_sinc.h` (64 fases × 32 taps Kaiser, 8,3 KB em L1) integrado em `openal_bridge.cpp` com fallback `LCS_AUDIO_SINC=0` (>55 dB de rejeição de imagem em 25→44,1 kHz).
+4. **Assets LCS no launcher (`2a5e15b`)**: `tools/art/gen_launcher_assets.py` substituiu `grid.png`, `hero.png`, `icone.png` e `launcher.ico` (horizonte carmim de Liberty City + Toni + logo Franken'Liberty); `LCSLauncher.exe` recompilado.
+5. **Despawn de veículos distantes (`6c07834`)**: `src/game/vehicle_despawn_policy.h` + detour ARM64 em `CCarCtrl::PossiblyRemoveVehicle` (`0x3b521c`) forçando remoção de veículos aleatórios (`m_nCreatedBy == 1`) >380 m mesmo na tela (`LCS_FAR_VEH_DESPAWN=0|raio`).
+6. **Auditoria de 30 Hz completa (`85524cd`, `d17537f`)**: `src/game/fixed_rate_30hz.h` + 54/54 sites de `CTimer::m_FrameCounter` em `lcs_physics_timing.cpp` (`LCS_30HZ_SITES=0`) + gancho opt-in `LCS_SCRIPTS_30HZ=1` em `CTheScripts::Process` (`0x8029b8`).
+7. **HD World assíncrono + rebuild rápido (`4a0f578`)**: `src/game/hd_world_async.h` (worker RAII com geração + poda de prefetch, `LCS_WHD_ASYNC=0`), bitset O(1) `area_disallowed` com `is_game_hour_in_range` em C++ e rebuild único por quadro em `on_world_update_post`.
+8. **Liberação assíncrona de VRAM (`522c8e9`)**: `src/graphics/async_resource_releaser.h` integrado em `d3d12_backend.cpp` (`LCS_ASYNC_VRAM_FREE=0`), reduzindo `p99` de 48,8 → 31,4 ms e quadros >33 ms de 13 → 2 no cruzeiro A/B.
+9. **Dynarmic Fast-FP (`91b7bea`)**: `src/cpu/jit_opt_config.h` (`Unsafe_ReducedErrorFP | Unsafe_InaccurateNaN | Unsafe_IgnoreStandardFPCRValue`, `LCS_JIT_FASTFP=0`) com `static_assert` de paridade em `dynarmic_core.cpp`.
+10. **Gotas de chuva na tela (`5d1315c`)**: port do Xbox Rain Droplets do `vcs-agent` (`src/game/lcs_rain_droplets.h` + passe D3D12 pré-HUD com refração em `ps2_scene_copy_tex`, `LCS_RAIN_DROPS=0`, `LCS_DIAG_RAIN_DROPS=1`), inspecionado visualmente.
