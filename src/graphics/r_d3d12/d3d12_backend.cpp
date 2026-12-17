@@ -413,6 +413,11 @@ struct D3D12State {
     // Pause menu backdrop blur (apply_menu_blur): scene copy -> quarter size -> back, mixed by amount
     ComPtr<ID3D12PipelineState> menu_blur_down_pso;
     ComPtr<ID3D12PipelineState> menu_blur_up_pso;
+    // Pre-HUD screen-space rain droplets (VCS Xbox Rain Droplets refraction shader)
+    ComPtr<ID3D12PipelineState> rain_droplet_pso;
+    std::mutex rain_droplets_mtx;
+    std::vector<float> rain_droplets_7f;
+    bool rain_droplets_drawn_this_frame = false;
     // Thumbnail capture (capture_d3d12_thumbnail): readback of one frame, serviced in begin_d3d12_frame
     ComPtr<ID3D12Resource> thumb_rb;
     D3D12_PLACED_SUBRESOURCE_FOOTPRINT thumb_fp{};
@@ -2719,6 +2724,7 @@ void begin_d3d12_frame() {
 
     g_d3d.upload_cursors[g_d3d.frame_index] = 0;
     g_d3d.srv_cursors[g_d3d.frame_index] = 0;
+    g_d3d.rain_droplets_drawn_this_frame = false;
     ++g_d3d.frame_seq;
 
     auto& alloc = g_d3d.command_allocators[g_d3d.frame_index];
@@ -3384,6 +3390,279 @@ static void apply_menu_blur(float amount) {
     reset_draw_state_cache(false);
 }
 
+static bool ensure_rain_droplet_resources() {
+    if (!ensure_ps2_post_process_resources()) return false;
+    if (g_d3d.rain_droplet_pso) return true;
+
+    static constexpr const char* kDropVS = R"(
+        struct VSIn {
+            float2 pos    : POSITION;
+            float2 local  : TEXCOORD0;
+            float4 uvRect : TEXCOORD1;
+            float4 props  : TEXCOORD2;
+        };
+        struct VSOut {
+            float4 pos    : SV_POSITION;
+            float2 local  : TEXCOORD0;
+            float4 uvRect : TEXCOORD1;
+            float4 props  : TEXCOORD2;
+        };
+        VSOut main(VSIn i) {
+            VSOut o;
+            o.pos = float4(i.pos, 0.0f, 1.0f);
+            o.local = i.local;
+            o.uvRect = i.uvRect;
+            o.props = i.props;
+            return o;
+        }
+    )";
+    static constexpr const char* kDropPS = R"(
+        cbuffer DropConsts : register(b0) {
+            float4 uvBounds;
+            float4 texelSize;
+        };
+        Texture2D<float4> sceneTex : register(t0);
+        SamplerState sceneSampler : register(s0);
+        struct VSOut {
+            float4 pos    : SV_POSITION;
+            float2 local  : TEXCOORD0;
+            float4 uvRect : TEXCOORD1;
+            float4 props  : TEXCOORD2;
+        };
+        float4 main(VSOut i) : SV_TARGET {
+            float2 p = i.local;
+            const float trail = saturate(i.props.y);
+            const float seed = i.props.z;
+            const float taper = 1.0f + trail * 0.42f * saturate(0.45f - p.y * 0.5f);
+            p.x *= taper;
+            const float ang = atan2(p.y, p.x);
+            const float phase = seed * 6.2831853f;
+            const float wobble = 1.0f + 0.045f * sin(ang * 2.0f + phase) + 0.025f * cos(ang * 3.0f - phase * 1.7f);
+            const float2 q = p / wobble;
+            const float r2 = dot(q, q);
+            if (r2 >= 1.0f) discard;
+
+            const float r = sqrt(r2);
+            const float z = sqrt(max(0.0f, 1.0f - r2));
+            const float3 n = normalize(float3(q.x, q.y, z * 0.72f));
+
+            const float2 uvMargin = texelSize.xy * 0.5f;
+            const float2 uvLo = uvBounds.xy + uvMargin;
+            const float2 uvHi = uvBounds.zw - uvMargin;
+            const float lens = 0.85f + 0.35f * (1.0f - z);
+            const float2 refractUv = i.uvRect.xy - n.xy * i.uvRect.zw * lens;
+
+            float3 col = sceneTex.Sample(sceneSampler, clamp(refractUv, uvLo, uvHi)).rgb;
+            const float fringe = smoothstep(0.45f, 0.95f, r) * 0.14f;
+            if (fringe > 0.001f) {
+                const float2 disp = n.xy * i.uvRect.zw * fringe;
+                const float rChan = sceneTex.Sample(sceneSampler, clamp(refractUv - disp, uvLo, uvHi)).r;
+                const float bChan = sceneTex.Sample(sceneSampler, clamp(refractUv + disp, uvLo, uvHi)).b;
+                col.r = lerp(col.r, rChan, 0.45f);
+                col.b = lerp(col.b, bChan, 0.45f);
+            }
+
+            const float rimDark = smoothstep(0.58f, 0.96f, r) * 0.15f;
+            const float fresnel = pow(1.0f - saturate(n.z), 3.0f);
+            const float spec = pow(saturate(dot(n, normalize(float3(-0.32f, -0.58f, 0.75f)))), 18.0f) * 0.30f;
+            const float caustic = pow(saturate(dot(n, normalize(float3(0.22f, 0.74f, 0.63f)))), 7.0f) * 0.12f;
+            col = saturate(col * (1.0f - rimDark) + (spec + caustic + fresnel * 0.05f) * (0.75f + 0.25f * i.props.w));
+
+            const float edgeAlpha = 1.0f - smoothstep(0.84f, 1.0f, r);
+            return float4(col, saturate(edgeAlpha * i.props.x));
+        }
+    )";
+
+    auto compile = [](const char* src, const char* target, ComPtr<ID3DBlob>& out) -> bool {
+        ComPtr<ID3DBlob> err;
+        HRESULT hr = D3DCompile(src, std::strlen(src), nullptr, nullptr, nullptr, "main", target,
+                                D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &out, &err);
+        if (FAILED(hr) && err) {
+            std::cerr << "[D3D12] Rain droplet shader compile error: "
+                      << static_cast<const char*>(err->GetBufferPointer()) << "\n";
+        }
+        return SUCCEEDED(hr);
+    };
+    ComPtr<ID3DBlob> vs, ps;
+    if (!compile(kDropVS, "vs_5_0", vs) || !compile(kDropPS, "ps_5_0", ps)) return false;
+
+    static constexpr D3D12_INPUT_ELEMENT_DESC kLayout[] = {
+        {"POSITION", 0, DXGI_FORMAT_R32G32_FLOAT,       0,  0, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
+        {"TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT,       0,  8, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
+        {"TEXCOORD", 1, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 16, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
+        {"TEXCOORD", 2, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 32, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
+    };
+    D3D12_GRAPHICS_PIPELINE_STATE_DESC desc{};
+    desc.pRootSignature = g_d3d.root_signature.Get();
+    desc.VS = {vs->GetBufferPointer(), vs->GetBufferSize()};
+    desc.PS = {ps->GetBufferPointer(), ps->GetBufferSize()};
+    desc.InputLayout = {kLayout, static_cast<UINT>(std::size(kLayout))};
+    desc.BlendState.RenderTarget[0].BlendEnable = TRUE;
+    desc.BlendState.RenderTarget[0].SrcBlend = D3D12_BLEND_SRC_ALPHA;
+    desc.BlendState.RenderTarget[0].DestBlend = D3D12_BLEND_INV_SRC_ALPHA;
+    desc.BlendState.RenderTarget[0].BlendOp = D3D12_BLEND_OP_ADD;
+    desc.BlendState.RenderTarget[0].SrcBlendAlpha = D3D12_BLEND_ONE;
+    desc.BlendState.RenderTarget[0].DestBlendAlpha = D3D12_BLEND_INV_SRC_ALPHA;
+    desc.BlendState.RenderTarget[0].BlendOpAlpha = D3D12_BLEND_OP_ADD;
+    desc.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+    desc.SampleMask = UINT_MAX;
+    desc.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
+    desc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+    desc.RasterizerState.DepthClipEnable = FALSE;
+    desc.DepthStencilState.DepthEnable = FALSE;
+    desc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+    desc.NumRenderTargets = 1;
+    desc.RTVFormats[0] = DXGI_FORMAT_R8G8B8A8_UNORM;
+    desc.SampleDesc.Count = 1;
+    const HRESULT hr_pso = g_d3d.device->CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(&g_d3d.rain_droplet_pso));
+    if (FAILED(hr_pso)) {
+        std::cerr << "[D3D12] Failed to create rain droplet PSO (hr=0x" << std::hex << hr_pso << std::dec << ").\n";
+        return false;
+    }
+    return true;
+}
+
+static void draw_d3d12_rain_droplets_internal(bool copy_backbuffer) {
+    if (!g_d3d.initialized || !g_d3d.frame_recording || g_d3d.rain_droplets_drawn_this_frame) return;
+    if (g_d3d.video_overlay_active || g_d3d.loading_bar_active || g_d3d.bound_fbo != 0) return;
+
+    std::vector<float> local_drops;
+    {
+        std::lock_guard<std::mutex> lk(g_d3d.rain_droplets_mtx);
+        if (g_d3d.rain_droplets_7f.empty()) return;
+        local_drops = g_d3d.rain_droplets_7f;
+    }
+    const size_t drop_count = local_drops.size() / 7;
+    if (drop_count == 0) return;
+    if (!ensure_rain_droplet_resources()) return;
+
+    struct DropVertex {
+        float pos[2];
+        float local[2];
+        float uv_rect[4];
+        float props[4];
+    };
+    const size_t vert_count = drop_count * 6;
+    const size_t vb_bytes = vert_count * sizeof(DropVertex);
+    if (g_d3d.upload_cursors[g_d3d.frame_index] + vb_bytes + 512 > kUploadBytesPerFrame ||
+        g_d3d.srv_cursors[g_d3d.frame_index] + kMaxSamplers > kSrvPerFrame) {
+        split_command_list_and_wait();
+    }
+
+    ID3D12Resource* backbuffer = g_d3d.render_targets[g_d3d.frame_index].Get();
+    if (!backbuffer) return;
+
+    auto transition = [&](ID3D12Resource* res, D3D12_RESOURCE_STATES before, D3D12_RESOURCE_STATES after) {
+        D3D12_RESOURCE_BARRIER b{};
+        b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+        b.Transition.pResource = res;
+        b.Transition.StateBefore = before;
+        b.Transition.StateAfter = after;
+        b.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+        g_d3d.command_list->ResourceBarrier(1, &b);
+    };
+
+    if (copy_backbuffer) {
+        transition(backbuffer, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        transition(g_d3d.ps2_scene_copy_tex.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST);
+        g_d3d.command_list->CopyResource(g_d3d.ps2_scene_copy_tex.Get(), backbuffer);
+        transition(g_d3d.ps2_scene_copy_tex.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+        transition(backbuffer, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
+    }
+
+    UploadAllocation cb_alloc{}, vb_alloc{};
+    if (!alloc_upload_slice(256, 256, cb_alloc) || !alloc_upload_slice(vb_bytes, 16, vb_alloc)) return;
+
+    const float w = static_cast<float>(std::max(1u, g_d3d.width));
+    const float h = static_cast<float>(std::max(1u, g_d3d.height));
+    const float inv_aspect = h / w;
+    const float cb_data[8] = {0.0f, 0.0f, 1.0f, 1.0f, 1.0f / w, 1.0f / h, w / h, 0.0f};
+    std::memcpy(cb_alloc.cpu_ptr, cb_data, sizeof(cb_data));
+
+    auto* verts = reinterpret_cast<DropVertex*>(vb_alloc.cpu_ptr);
+    static constexpr float kQuadLocal[6][2] = {
+        {-1.0f, -1.0f}, { 1.0f, -1.0f}, {-1.0f,  1.0f},
+        {-1.0f,  1.0f}, { 1.0f, -1.0f}, { 1.0f,  1.0f},
+    };
+    for (size_t i = 0; i < drop_count; ++i) {
+        const float* d = &local_drops[i * 7];
+        const float x = d[0], y = d[1], ry = d[2], alpha = d[3], trail = d[4], seed = d[5], tint = d[6];
+        const float rx = ry * inv_aspect;
+        const float ndc_cx = x * 2.0f - 1.0f;
+        const float ndc_cy = 1.0f - y * 2.0f;
+        const float ndc_rx = rx * 2.0f;
+        const float ndc_ry = ry * 2.0f;
+        const float refr_u = rx * 1.45f;
+        const float refr_v = ry * 1.45f;
+        for (int k = 0; k < 6; ++k) {
+            const float lx = kQuadLocal[k][0];
+            const float ly = kQuadLocal[k][1];
+            DropVertex& v = verts[i * 6 + k];
+            v.pos[0] = ndc_cx + lx * ndc_rx;
+            v.pos[1] = ndc_cy - ly * ndc_ry;
+            v.local[0] = lx;
+            v.local[1] = ly;
+            v.uv_rect[0] = x;
+            v.uv_rect[1] = y;
+            v.uv_rect[2] = refr_u;
+            v.uv_rect[3] = refr_v;
+            v.props[0] = alpha;
+            v.props[1] = trail;
+            v.props[2] = seed;
+            v.props[3] = tint;
+        }
+    }
+
+    uint32_t& srv_cursor = g_d3d.srv_cursors[g_d3d.frame_index];
+    const uint32_t srv_dst = kPersistentSrvSlots + g_d3d.frame_index * kSrvPerFrame + srv_cursor;
+    srv_cursor += kMaxSamplers;
+    std::array<D3D12_CPU_DESCRIPTOR_HANDLE, kMaxSamplers> src_handles;
+    std::array<UINT, kMaxSamplers> src_sizes;
+    for (uint32_t i = 0; i < kMaxSamplers; ++i) {
+        src_handles[i] = cpu_srv_handle(i == 0 ? g_d3d.ps2_scene_copy_srv_slot : 0);
+        src_sizes[i] = 1;
+    }
+    D3D12_CPU_DESCRIPTOR_HANDLE dst_start = gpu_srv_cpu_handle(srv_dst);
+    UINT dst_size = kMaxSamplers;
+    g_d3d.device->CopyDescriptors(
+        1, &dst_start, &dst_size,
+        kMaxSamplers, src_handles.data(), src_sizes.data(),
+        D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+
+    D3D12_GPU_DESCRIPTOR_HANDLE clamp_samp_gpu = g_d3d.sampler_heap->GetGPUDescriptorHandleForHeapStart();
+    clamp_samp_gpu.ptr += static_cast<SIZE_T>(4) * 8 * g_d3d.sampler_descriptor_size;
+
+    ID3D12DescriptorHeap* heaps[] = {g_d3d.gpu_srv_heap.Get(), g_d3d.sampler_heap.Get()};
+    g_d3d.command_list->SetDescriptorHeaps(2, heaps);
+    g_d3d.command_list->SetGraphicsRootSignature(g_d3d.root_signature.Get());
+    const D3D12_VIEWPORT full_vp{0.0f, 0.0f, w, h, 0.0f, 1.0f};
+    const D3D12_RECT full_sc{0, 0, static_cast<LONG>(g_d3d.width), static_cast<LONG>(g_d3d.height)};
+    const D3D12_CPU_DESCRIPTOR_HANDLE rtv = current_rtv();
+    g_d3d.command_list->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
+    g_d3d.command_list->RSSetViewports(1, &full_vp);
+    g_d3d.command_list->RSSetScissorRects(1, &full_sc);
+    g_d3d.command_list->SetPipelineState(g_d3d.rain_droplet_pso.Get());
+    g_d3d.command_list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    D3D12_VERTEX_BUFFER_VIEW vbv{vb_alloc.gpu_addr, static_cast<UINT>(vb_bytes), sizeof(DropVertex)};
+    g_d3d.command_list->IASetVertexBuffers(0, 1, &vbv);
+    g_d3d.command_list->SetGraphicsRootConstantBufferView(0, cb_alloc.gpu_addr);
+    g_d3d.command_list->SetGraphicsRootDescriptorTable(1, gpu_srv_gpu_handle(srv_dst));
+    g_d3d.command_list->SetGraphicsRootDescriptorTable(2, clamp_samp_gpu);
+    g_d3d.command_list->DrawInstanced(static_cast<UINT>(vert_count), 1, 0, 0);
+
+    g_d3d.rain_droplets_drawn_this_frame = true;
+}
+
+void set_d3d12_rain_droplets(const float* packed_7f, size_t count) {
+    std::lock_guard<std::mutex> lk(g_d3d.rain_droplets_mtx);
+    if (!packed_7f || count == 0) {
+        g_d3d.rain_droplets_7f.clear();
+        return;
+    }
+    const size_t capped = std::min<size_t>(count, 640);
+    g_d3d.rain_droplets_7f.assign(packed_7f, packed_7f + capped * 7);
+}
+
 void apply_d3d12_ps2_post_process(const Ps2PostProcessParams& params) {
     if (!params.enabled || !g_d3d.initialized || !g_d3d.frame_recording) return;
     if (g_d3d.main_thread_id != 0 && GetCurrentThreadId() != g_d3d.main_thread_id) return;
@@ -3565,6 +3844,9 @@ void apply_d3d12_ps2_post_process(const Ps2PostProcessParams& params) {
     g_d3d.command_list->CopyResource(g_d3d.ps2_history_tex.Get(), backbuffer);
     transition(g_d3d.ps2_history_tex.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
     transition(backbuffer, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
+
+    // Draw pre-HUD screen rain droplets refracting the post-processed 3D scene.
+    draw_d3d12_rain_droplets_internal(/*copy_backbuffer=*/true);
 
     apply_current_render_targets();
     g_d3d.command_list->RSSetViewports(1, &g_d3d.current_viewport);
@@ -5076,6 +5358,11 @@ void end_d3d12_frame_and_present(uint32_t sync_interval) {
         g_d3d.command_list->ClearRenderTargetView(current_rtv(), kDefaultBg, 0, nullptr);
     }
 
+    // Fallback rain droplet draw when PS2 post-process is disabled for this frame.
+    if (!g_d3d.loading_bar_active && !g_d3d.rain_droplets_drawn_this_frame) {
+        draw_d3d12_rain_droplets_internal(/*copy_backbuffer=*/true);
+    }
+
     // The pause menu's hub blurs the game behind it (apply_menu_blur), then the menus are drawn over.
     if (!g_d3d.loading_bar_active && g_d3d.pre_overlay_hook) g_d3d.pre_overlay_hook();
     if (!g_d3d.loading_bar_active) apply_menu_blur(lcs::ui_overlay::menu_backdrop_blur());
@@ -5327,6 +5614,11 @@ void shutdown_d3d12() {
     g_d3d.ps2_radiosity_pso.Reset();
     g_d3d.menu_blur_down_pso.Reset();
     g_d3d.menu_blur_up_pso.Reset();
+    g_d3d.rain_droplet_pso.Reset();
+    {
+        std::lock_guard<std::mutex> lk(g_d3d.rain_droplets_mtx);
+        g_d3d.rain_droplets_7f.clear();
+    }
     g_d3d.ps2_composite_pso.Reset();
     g_d3d.ps2_scene_copy_srv_slot = 0;
     g_d3d.ps2_radiosity_srv_slot = 0;

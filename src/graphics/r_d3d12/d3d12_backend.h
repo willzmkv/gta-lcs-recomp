@@ -69,6 +69,8 @@ void set_d3d12_stochastic_mode(int mode);
 // Maximum anisotropy for mipmapped textures (display.aniso: 0/1 = trilinear, 2..16).
 void set_d3d12_anisotropy(int max_anisotropy);
 void apply_d3d12_ps2_post_process(const Ps2PostProcessParams& params);
+// Pre-HUD screen-space rain droplets (7 floats per drop: x, y, radius, alpha, trail, seed, tint).
+void set_d3d12_rain_droplets(const float* packed_7f, size_t count);
 
 bool register_d3d12_program(uint32_t prog_id, const TranslatedProgramHLSL& translated);
 void unregister_d3d12_program(uint32_t prog_id);

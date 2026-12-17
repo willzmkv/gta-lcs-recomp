@@ -47,6 +47,7 @@
 #include "game/lcs_stochastic.h"
 #include "game/lcs_subtitles.h"
 #include "game/lcs_prompts.h"
+#include "game/lcs_rain_droplets.h"
 #include "game/lcs_ps2_effects.h"
 #include "game/lcs_trainer.h"
 #include "game/lcs_popin_probe.h"
@@ -2469,6 +2470,52 @@ int main(int argc, char* argv[]) {
                     }
                     pc_controls.set_scope_zoom_context(scope);
                 }
+#if defined(LCS_ENABLE_D3D12)
+                {
+                    // Pre-HUD screen rain droplets (ported from VCS Xbox Rain Droplets).
+                    // LCS_RAIN_DROPS=0 disables; LCS_DIAG_RAIN_DROPS=1 forces rain=1.0 for rig verification.
+                    static const bool s_drops_enabled = lcs::game::rain_droplets_enabled(std::getenv("LCS_RAIN_DROPS"));
+                    static const bool s_diag_force_rain = []() {
+                        const char* e = std::getenv("LCS_DIAG_RAIN_DROPS");
+                        return e && std::strcmp(e, "1") == 0;
+                    }();
+                    static lcs::game::RainDropletSim s_rain_sim;
+                    static auto s_rain_prev = std::chrono::steady_clock::now();
+                    static const uint64_t s_sym_rain = image_game.find_symbol("_ZN8CWeather4RainE");
+                    static const uint64_t s_sym_cam  = image_game.find_symbol("TheCamera");
+                    static const uint64_t s_sym_area = image_game.find_symbol("_ZN5CGame8currAreaE");
+                    static const uint64_t s_sym_upause = image_game.find_symbol("_ZN6CTimer11m_UserPauseE");
+                    if (s_drops_enabled && lcs::graphics::d3d12::is_d3d12_initialized()) {
+                        const auto now_r = std::chrono::steady_clock::now();
+                        const float dt_r = std::chrono::duration<float>(now_r - s_rain_prev).count();
+                        s_rain_prev = now_r;
+                        const uint64_t lb_r = image_game.get_load_bias();
+                        const bool user_pause = s_sym_upause && (*reinterpret_cast<const uint8_t*>(s_sym_upause) != 0);
+                        const int32_t curr_area = s_sym_area ? *reinterpret_cast<const int32_t*>(s_sym_area) : 0;
+                        // CCullZones::CurrentFlags_Camera (0x865d64) & CurrentFlags_Player (0x865d68); bit 0x88 = CamNoRain/PlayerNoRain
+                        const uint32_t cam_cull = *reinterpret_cast<const uint32_t*>(lb_r + 0x865d64ULL);
+                        const uint32_t ped_cull = *reinterpret_cast<const uint32_t*>(lb_r + 0x865d68ULL);
+                        lcs::game::RainDropletFrameInput rin{};
+                        rin.dt = dt_r;
+                        rin.rain = s_diag_force_rain ? 1.0f : (s_sym_rain ? *reinterpret_cast<const float*>(s_sym_rain) : 0.0f);
+                        rin.suppressed = pc_controls.in_menu() || pc_controls.in_cutscene() || user_pause || (curr_area != 0);
+                        rin.sheltered = !s_diag_force_rain && (((cam_cull | ped_cull) & 0x88u) != 0);
+                        if (s_sym_cam) {
+                            const float* cam = reinterpret_cast<const float*>(s_sym_cam);
+                            rin.cam_right[0] = cam[0];  rin.cam_right[1] = cam[1];  rin.cam_right[2] = cam[2];
+                            rin.cam_fwd[0]   = cam[4];  rin.cam_fwd[1]   = cam[5];  rin.cam_fwd[2]   = cam[6];
+                            rin.cam_up[0]    = cam[8];  rin.cam_up[1]    = cam[9];  rin.cam_up[2]    = cam[10];
+                            rin.cam_pos[0]   = cam[12]; rin.cam_pos[1]   = cam[13]; rin.cam_pos[2]   = cam[14];
+                        }
+                        s_rain_sim.step(rin);
+                        const auto drops = s_rain_sim.droplets();
+                        static_assert(sizeof(lcs::game::RainDropletGpu) == 7 * sizeof(float));
+                        lcs::graphics::d3d12::set_d3d12_rain_droplets(
+                            drops.empty() ? nullptr : reinterpret_cast<const float*>(drops.data()),
+                            drops.size());
+                    }
+                }
+#endif
                 free_aim.set_classic_ps2_triggers(input.classic_ps2_triggers());
                 const float pad_l2 = input.get_pad_axis(0, 4);
                 const float pad_r2 = input.get_pad_axis(0, 5);
