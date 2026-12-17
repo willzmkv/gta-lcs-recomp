@@ -2633,9 +2633,14 @@ void prestream_sector_props(uint64_t load_bias, lcs::cpu::DynarmicCore* cpu,
     const int32_t num_req     = *reinterpret_cast<const int32_t*>(num_req_addr);
     if (!sectors_va || !inst_va || num_req >= 96) return;
 
-    if (center_cx != s_prop_sweep_cx || center_cy != s_prop_sweep_cy) {
+    static float s_prop_sweep_cam_x = 0.0f, s_prop_sweep_cam_y = 0.0f;
+    const float sdx = cam_x - s_prop_sweep_cam_x;
+    const float sdy = cam_y - s_prop_sweep_cam_y;
+    if (center_cx != s_prop_sweep_cx || center_cy != s_prop_sweep_cy || (sdx * sdx + sdy * sdy >= 1600.0f)) {
         s_prop_sweep_cx     = center_cx;
         s_prop_sweep_cy     = center_cy;
+        s_prop_sweep_cam_x  = cam_x;
+        s_prop_sweep_cam_y  = cam_y;
         s_prop_sweep_cursor = 0;
     }
 
@@ -2643,18 +2648,18 @@ void prestream_sector_props(uint64_t load_bias, lcs::cpu::DynarmicCore* cpu,
     constexpr float kSectorInvSize = 1.0f / 40.0f;
     const int cam_sx = std::clamp(static_cast<int>(std::floor(cam_x * kSectorInvSize + kSectorHalfExt)), 0, 99);
     const int cam_sy = std::clamp(static_cast<int>(std::floor(cam_y * kSectorInvSize + kSectorHalfExt)), 0, 99);
-    constexpr int kHalfSec = 10; // +/- 10 sectors = +/- 420m covering full expanded prop range
+    constexpr int kHalfSec = 14; // +/- 14 sectors = +/- 560m covering full 550m prop_floor range
     const int total_sec = (kHalfSec * 2 + 1) * (kHalfSec * 2 + 1);
     if (s_prop_sweep_cursor >= total_sec) return;
 
     // Only walk the 6 verified CPtrListDoubleLink prop/world lists from CEntity::Add
     // (0x00/0x08 buildings, 0x18/0x20 objects, 0x48/0x50 dummies; 0x10 is NOT in CEntity::Add!)
     constexpr uint64_t kSectorPropLists[6] = {0x00ULL, 0x08ULL, 0x18ULL, 0x20ULL, 0x48ULL, 0x50ULL};
-    constexpr int kMaxPrestreamPerTick = 8;
+    constexpr int kMaxPrestreamPerTick = 24;
     int issued = 0;
     const int32_t max_id = std::min<int32_t>(static_cast<int32_t>(s_prop_lod_orig.size()), 0x1324);
     int sec_checked = 0;
-    while (s_prop_sweep_cursor < total_sec && sec_checked < 12 && issued < kMaxPrestreamPerTick) {
+    while (s_prop_sweep_cursor < total_sec && sec_checked < 24 && issued < kMaxPrestreamPerTick) {
         const int idx = s_prop_sweep_cursor;
         ++sec_checked;
         const int ox = (idx % (kHalfSec * 2 + 1)) - kHalfSec;
@@ -2873,7 +2878,9 @@ uint64_t LcsWorldHd::on_world_render_pre(uint64_t ws_ptr, int pass) {
 
             const float* f     = reinterpret_cast<const float*>(p_frustum);
             const float* vo    = reinterpret_cast<const float*>(p_viewoff);
-            const float  fudge = (*reinterpret_cast<const float*>(p_fudge)) * 1.15f;
+            // Conservative frustum padding absorbs fp16 sphere quantization (~1 m at 1 km) and
+            // neighbor-cell shifts so edge buildings/bridges/cranes never flicker when turning.
+            const float  fudge = (*reinterpret_cast<const float*>(p_fudge)) * 1.35f;
             const float  vox = vo[0], voy = vo[1], voz = vo[2];
 
             const float cam_x = f[0x168 / 4], cam_y = f[0x16c / 4], cam_z = f[0x170 / 4];
@@ -2916,7 +2923,7 @@ uint64_t LcsWorldHd::on_world_render_pre(uint64_t ws_ptr, int pass) {
                         const float wx   = cs.cx + vox;
                         const float wy   = cs.cy + voy;
                         const float wz   = cs.cz + voz;
-                        const float rad  = cs.r * fudge;
+                        const float rad  = cs.r * fudge + 6.0f;
                         if (is_persp) {
                             const float dist = (wx - cam_x) * nf_x + (wy - cam_y) * nf_y +
                                                (wz - cam_z) * nf_z - d_off;

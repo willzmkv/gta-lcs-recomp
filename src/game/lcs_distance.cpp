@@ -537,7 +537,9 @@ void LcsDistance::install(const lcs::cpu::ElfImage& image_game, lcs::cpu::Dynarm
     auto emit_elem_dist_stub = [&](uint64_t orig_fn) {
         const uint32_t insns[38] = {
             0x580004ccu, 0xbd400182u, 0xf140401fu, 0x540002a3u,
-            0x7940ac09u, 0x1200052au, 0x3400024au, 0x721d013fu,
+            // Fix: when m_firstDamaged (w9 & 3) == 0 (95% of all props: lamps, poles, billboards,
+            // cranes), branch to ldrb w10, [x0, #0x54] (m_numAtomics) instead of skipping prop_floor!
+            0x7940ac09u, 0x1200052au, 0x3400006au, 0x721d013fu,
             0x54000040u, 0x3941500au, 0x5100054au, 0x7100095fu,
             0x54000188u, 0x9101200bu, 0xbc6a5961u, 0x1e202028u,
             0x5400010du, 0xbd400583u, 0xbd400d85u, 0x1e252020u,
@@ -576,7 +578,8 @@ void LcsDistance::install(const lcs::cpu::ElfImage& image_game, lcs::cpu::Dynarm
             0x1e202008u, 0x5400048du, 0x1e260009u, 0x53177929u,
             0x7103fd3fu, 0x54000400u, 0xf94003e0u, 0xf140401fu,
             0x540003a3u, 0x5800042cu, 0x7940ac09u, 0x1200052au,
-            0x3400032au, 0x721d013fu, 0x54000040u, 0x3941500au,
+            // Fix: when m_firstDamaged (w9 & 3) == 0, load m_numAtomics at [x0, #0x54] so prop_floor applies.
+            0x3400006au, 0x721d013fu, 0x54000040u, 0x3941500au,
             0x5100054au, 0x7100095fu, 0x54000268u, 0x9101200bu,
             0xbc6a5961u, 0x1e202028u, 0x540001edu, 0xbd400583u,
             0xbd400d85u, 0x1e252020u, 0x5400008bu, 0xbd401186u,
@@ -1974,11 +1977,11 @@ void LcsDistance::sync_spawn_distances() {
     // GenerateOneRandomCar keeps a car spawned in view only inside [130, 190] x f from the player
     // (f = speed factor x gen; 0x3b3af0 / 0x3b3ac0) and >= 105 x f from the camera (0x3b3b08):
     // the in-view base (140, 185 before) must move with that window or every car is discarded.
-    const float car_base = env_float("LCS_CAR_INVIEW_BASE", 245.0f);
+    const float car_base = env_float("LCS_CAR_INVIEW_BASE", 205.0f);
     const float car_radius = env_float("LCS_CAR_NODE_RADIUS", 440.0f);
-    // No floor by default: the game already spawns peds in view >= ~90 m, and a floor (even 100 m)
-    // emptied the pavements near the player by 35-60% (pop-in probe, 2026-11-24).
-    const float ped_min = env_float("LCS_PED_INVIEW_MIN", 0.0f);
+    // Floor in-view ped spawns to 125 m (off-screen spawns remain untouched so sidewalks stay lively)
+    // so pedestrians never pop into view right in front of the player.
+    const float ped_min = env_float("LCS_PED_INVIEW_MIN", extended ? 125.0f : 0.0f);
     if (std::fabs(car_base - m_applied_car_inview) >= 1.0f) {
         const uint32_t insn = mov_w8_float(car_base);
         patch_mem(*m_cpu, m_load_bias + 0x3b2a0cULL, &insn, sizeof(uint32_t));
@@ -2046,15 +2049,15 @@ void LcsDistance::update_330m_patches(float view_scale) {
         const uint32_t car_pitch_100  = 0x52a85909u; // 0x3b2940: mov w9, #0x42c8, lsl #16 (100.0f vs 55.0f)
         const uint32_t car_slow_105   = 0x52a85a49u; // 0x3b2b28: mov w9, #0x42d2, lsl #16 (105.0f vs 40.0f)
         const uint32_t car_fast_115   = 0x52a85cc9u; // 0x3b2b48: mov w9, #0x42e6, lsl #16 (115.0f vs 40.0f)
-        // Allow off-screen random traffic to spawn up to 170 m (normal) / 200 m (fast/boat)
-        // instead of rejecting > 60 m / 90 m, which forced ~82% of cars to spawn on-screen.
-        const uint32_t car_offscr_200 = 0x52a86908u; // 0x3b3b40: mov w8, #0x4348, lsl #16 (200.0f vs 90.0f)
-        const uint32_t car_offscr_170 = 0x52a86549u; // 0x3b3b44: mov w9, #0x432a, lsl #16 (170.0f vs 60.0f)
+        // Allow off-screen random traffic to spawn up to 260 m (normal) / 300 m (fast/boat)
+        // so off-screen spawns are never rejected even with extended car_base, keeping traffic dense.
+        const uint32_t car_offscr_300 = 0x52a872c8u; // 0x3b3b40: mov w8, #0x4396, lsl #16 (300.0f vs 90.0f)
+        const uint32_t car_offscr_260 = 0x52a87049u; // 0x3b3b44: mov w9, #0x4382, lsl #16 (260.0f vs 60.0f)
         patch_mem(*cpu, m_load_bias + 0x3b2940ULL, &car_pitch_100, sizeof(uint32_t));
         patch_mem(*cpu, m_load_bias + 0x3b2b28ULL, &car_slow_105,  sizeof(uint32_t));
         patch_mem(*cpu, m_load_bias + 0x3b2b48ULL, &car_fast_115,  sizeof(uint32_t));
-        patch_mem(*cpu, m_load_bias + 0x3b3b40ULL, &car_offscr_200, sizeof(uint32_t));
-        patch_mem(*cpu, m_load_bias + 0x3b3b44ULL, &car_offscr_170, sizeof(uint32_t));
+        patch_mem(*cpu, m_load_bias + 0x3b3b40ULL, &car_offscr_300, sizeof(uint32_t));
+        patch_mem(*cpu, m_load_bias + 0x3b3b44ULL, &car_offscr_260, sizeof(uint32_t));
 
         // Direct-GL single-thread execution on RenderThread: bypass lglRenderQueue ring buffer
         // encode/decode + lglSleep/lglThreadSync overhead by routing requestEnableGameTickThread
@@ -2096,11 +2099,11 @@ void LcsDistance::update_330m_patches(float view_scale) {
         m_applied_300_clamp = frustum_clamp;
     }
 
-    // 5. Lift cWorldStream::AddDynamic 100.0m (10000.0f sq) prop culling distance up to 500.0m (250000.0f sq)
+    // 5. Lift cWorldStream::AddDynamic 100.0m (10000.0f sq) prop culling distance up to 600.0m (360000.0f sq)
     const int detail_dist = lcs::settings::get().detail_distance;
     const float detail_scale = compute_detail_scale();
     const float max_dyn_dist = (detail_dist >= 30)
-        ? std::clamp(compute_prop_effective_dist(250.0f, detail_scale), 100.0f, 500.0f)
+        ? std::clamp(compute_prop_effective_dist(250.0f, detail_scale), 100.0f, 600.0f)
         : 100.0f;
     const float target_dyn_sq = max_dyn_dist * max_dyn_dist;
     if (std::fabs(target_dyn_sq - m_applied_add_dyn_sq) >= 1.0f) {
@@ -2116,9 +2119,9 @@ void LcsDistance::update_330m_patches(float view_scale) {
         m_applied_add_dyn_sq = target_dyn_sq;
     }
 
-    // 6. Scale CStreaming::DeleteFarAwayRslObjects keep radius (default 2..11 sectors = 80..440m -> 14..23 = 560..920m)
-    // so crossing 40m sector boundaries while driving never destroys RwObjects still inside visible distance.
-    const int keep_sec = (detail_dist >= 50) ? 14 : std::clamp(2 + (detail_dist * 12) / 50, 2, 14);
+    // 6. Scale CStreaming::DeleteFarAwayRslObjects keep radius (default 2..11 sectors = 80..440m -> 16..25 = 640..1000m)
+    // so crossing 40m sector boundaries while driving never destroys RwObjects still inside 550m prop draw distance.
+    const int keep_sec = (detail_dist >= 50) ? 16 : std::clamp(2 + (detail_dist * 14) / 50, 2, 16);
     if (keep_sec != m_applied_keep_sec) {
         enum class KeepKind { MovStart, MovStartP1, SubsImm, CmpImm, CmpEnd };
         struct KeepSite { uint64_t rva; KeepKind kind; };
