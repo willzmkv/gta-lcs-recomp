@@ -1197,6 +1197,126 @@ void install_physics_timing_hooks(const lcs::cpu::ElfImage& image_game, lcs::cpu
             std::cerr << "  [PhysicsTiming] CTheScripts::Process GOT slot is null; 30 Hz script gate not applied.\n";
         }
     }
+
+    // 12. Frame-rate independent particle animation & vehicle exhaust smoke (LCS_PARTICLE_30HZ=0 to disable).
+    //     CParticle::Update runs size expansion (0x48cff0), fade-to-black / alpha-fade / sprite anim /
+    //     rotation (0x48d500 & 0x48d224) per frame without ms_fTimeStep, and CAutomobile/CBike::PreRender
+    //     roll exhaust-fumes emission (0x4d0db4, 0x4d4238, 0x4e2140) every frame -> 2.5-4x accelerated
+    //     exhaust smoke at 75-120 fps. Scale expansion smoothly by ms_fTimeStep * 0.6 and gate the
+    //     integer particle steps & exhaust rolls to the shared 30 Hz accumulator (g_tick_word_30hz).
+    if (const char* e = std::getenv("LCS_PARTICLE_30HZ"); !(e && e[0] == '0')) {
+        uint8_t* ppage = alloc_near_stub_page(load_bias);
+        if (!ppage) {
+            std::cerr << "  [PhysicsTiming] Failed to allocate near RWX page for particle 30 Hz fix.\n";
+        } else {
+            const uint64_t page_va = reinterpret_cast<uint64_t>(ppage);
+            const uint64_t tick_va = reinterpret_cast<uint64_t>(&g_tick_word_30hz);
+            size_t slot = 0;
+            size_t installed = 0;
+
+            // 12a. CParticle::Update size expansion: scale m_fExpansionRate (s0) by ms_fTimeStep * 0.6f.
+            {
+                const uint64_t site_va = load_bias + 0x48cff0ULL;
+                const uint32_t expected = 0x2d460281u; // ldp s1, s0, [x20, #0x30]
+                if (*reinterpret_cast<const uint32_t*>(site_va) == expected) {
+                    const uint64_t stub_va = page_va + slot * 32ULL;
+                    const auto b_stub = encode_arm64_b(site_va, stub_va);
+                    const auto b_back = encode_arm64_b(stub_va + 0x14ULL, site_va + 4ULL);
+                    if (b_stub && b_back) {
+                        uint32_t w[8] = {
+                            0x2d460281u, // 0x00: ldp  s1, s0, [x20, #0x30]
+                            0xbd4002e2u, // 0x04: ldr  s2, [x23] (CTimer::ms_fTimeStep)
+                            0x1c000083u, // 0x08: ldr  s3, [pc, #0x10] (0x18: 0.6f)
+                            0x1e230842u, // 0x0c: fmul s2, s2, s3
+                            0x1e220800u, // 0x10: fmul s0, s0, s2
+                            *b_back,     // 0x14: b    0x48cff4
+                            0x3f19999au, // 0x18: 0.6f (30/50 = 1/kPs2TimeStep)
+                            0xd503201fu, // 0x1c: nop
+                        };
+                        std::memcpy(ppage + slot * 32ULL, w, sizeof(w));
+                        cpu.invalidate_cache(stub_va, sizeof(w));
+                        const uint32_t pw = *b_stub;
+                        patch_bytes(cpu, site_va, &pw, sizeof(pw));
+                        ++slot; ++installed;
+                    }
+                }
+            }
+
+            // 12b. CParticle::Update fade/anim/rot main entry (0x48d500): mov w8, wzr then 30 Hz gate -> skip to 0x48d5c4.
+            {
+                const uint64_t site_va = load_bias + 0x48d500ULL;
+                const uint64_t skip_va = load_bias + 0x48d5c4ULL;
+                if (*reinterpret_cast<const uint32_t*>(site_va) == 0x2a1f03e8u) {
+                    const uint64_t stub_va = page_va + slot * 32ULL;
+                    const auto b_stub = encode_arm64_b(site_va, stub_va);
+                    const auto b_cont = encode_arm64_b(stub_va + 0x10ULL, site_va + 4ULL);
+                    const auto b_skip = encode_arm64_b(stub_va + 0x14ULL, skip_va);
+                    if (b_stub && b_cont && b_skip) {
+                        uint32_t w[8] = {
+                            0x2a1f03e8u, // 0x00: mov w8, wzr
+                            0x580000a9u, // 0x04: ldr x9, [pc, #0x14] (0x18)
+                            0xb9400129u, // 0x08: ldr w9, [x9]
+                            0x36f80049u, // 0x0c: tbz w9, #31, +8 (0x14)
+                            *b_cont,     // 0x10: b   0x48d504
+                            *b_skip,     // 0x14: b   0x48d5c4
+                            static_cast<uint32_t>(tick_va),
+                            static_cast<uint32_t>(tick_va >> 32),
+                        };
+                        std::memcpy(ppage + slot * 32ULL, w, sizeof(w));
+                        cpu.invalidate_cache(stub_va, sizeof(w));
+                        const uint32_t pw = *b_stub;
+                        patch_bytes(cpu, site_va, &pw, sizeof(pw));
+                        ++slot; ++installed;
+                    }
+                }
+            }
+
+            // 12c. 30 Hz gate for alt particle fade entry (0x48d224) and exhaust fumes rolls (CAutomobile + CBike).
+            struct ParticleGateSite {
+                const char* name;
+                uint64_t site_rva;
+                uint64_t skip_rva;
+                uint32_t expected_insn;
+                uint32_t scratch_reg;
+            };
+            static constexpr ParticleGateSite kGateSites[] = {
+                {"CParticle::Update#alt",        0x48d224ULL, 0x48d5c4ULL, 0x79c07289u, 9u},
+                {"CAutomobile::PreRender#exh1",  0x4d0db4ULL, 0x4d07b8ULL, 0x529999a8u, 8u},
+                {"CAutomobile::PreRender#exh2",  0x4d4238ULL, 0x4d07b8ULL, 0x911403e1u, 8u},
+                {"CBike::PreRender#exh",         0x4e2140ULL, 0x4e2194ULL, 0x2f00e400u, 8u},
+            };
+            for (const auto& gs : kGateSites) {
+                const uint64_t site_va = load_bias + gs.site_rva;
+                const uint64_t skip_va = load_bias + gs.skip_rva;
+                if (*reinterpret_cast<const uint32_t*>(site_va) != gs.expected_insn) {
+                    std::cerr << "  [PhysicsTiming] Particle gate mismatch for " << gs.name << "; skipped.\n";
+                    continue;
+                }
+                const uint64_t stub_va = page_va + slot * 32ULL;
+                const auto b_stub = encode_arm64_b(site_va, stub_va);
+                const auto b_cont = encode_arm64_b(stub_va + 0x10ULL, site_va + 4ULL);
+                const auto b_skip = encode_arm64_b(stub_va + 0x14ULL, skip_va);
+                if (!b_stub || !b_cont || !b_skip) continue;
+                const uint32_t r = gs.scratch_reg;
+                uint32_t w[8] = {
+                    0x580000c0u | r,                // 0x00: ldr xR, [pc, #0x18] (0x18)
+                    0xb9400000u | (r << 5) | r,     // 0x04: ldr wR, [xR]
+                    0x36f80060u | r,                // 0x08: tbz wR, #31, +12 (0x14)
+                    gs.expected_insn,               // 0x0c: original instruction
+                    *b_cont,                        // 0x10: b   site+4
+                    *b_skip,                        // 0x14: b   skip_va
+                    static_cast<uint32_t>(tick_va),
+                    static_cast<uint32_t>(tick_va >> 32),
+                };
+                std::memcpy(ppage + slot * 32ULL, w, sizeof(w));
+                cpu.invalidate_cache(stub_va, sizeof(w));
+                const uint32_t pw = *b_stub;
+                patch_bytes(cpu, site_va, &pw, sizeof(pw));
+                ++slot; ++installed;
+            }
+            std::cout << "  - Applied 30 Hz particle animation & exhaust smoke sites: " << installed << "/6.\n";
+        }
+    }
 #else
     (void)image_game; (void)cpu;
 #endif

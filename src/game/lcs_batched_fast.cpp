@@ -212,6 +212,7 @@ constexpr uint64_t kGotCutsceneRunRva      = 0x7F9010ULL; // CCutsceneMgr::ms_ru
 constexpr uint64_t kGotCameraFadeRva       = 0x7F9190ULL; // TheCamera (+0x85)
 constexpr uint64_t kGotFadeInRateRva       = 0x7F9890ULL; // dv_fadeInRate (+0x4c)
 constexpr uint64_t kGotFadeOutRateRva      = 0x7F9898ULL; // dv_fadeOutRate (+0x4c)
+constexpr uint64_t kGotFadeTimeStepRva     = 0x7F91E8ULL; // CTimer::ms_fTimeStep
 
 inline uint64_t run_cworld_fade_loop(uint64_t load_bias) {
     if (!load_bias) return 0;
@@ -224,12 +225,17 @@ inline uint64_t run_cworld_fade_loop(uint64_t load_bias) {
     const uint64_t p_cam = *reinterpret_cast<const uint64_t*>(load_bias + kGotCameraFadeRva);
     const uint64_t p_fi  = *reinterpret_cast<const uint64_t*>(load_bias + kGotFadeInRateRva);
     const uint64_t p_fo  = *reinterpret_cast<const uint64_t*>(load_bias + kGotFadeOutRateRva);
+    const uint64_t p_ts  = *reinterpret_cast<const uint64_t*>(load_bias + kGotFadeTimeStepRva);
 
     const uint8_t cut_run = p_cut ? *reinterpret_cast<const uint8_t*>(p_cut) : 0u;
     const uint8_t cam_ovr = p_cam ? *reinterpret_cast<const uint8_t*>(p_cam + 0x85ULL) : 0u;
     const uint8_t override_opaque = cut_run | cam_ovr;
-    const int32_t fade_in  = p_fi ? *reinterpret_cast<const int32_t*>(p_fi + 0x4CULL) : 15;
-    const int32_t fade_out = p_fo ? *reinterpret_cast<const int32_t*>(p_fo + 0x4CULL) : 15;
+    const float ts = (p_ts >= 0x10000ULL) ? *reinterpret_cast<const float*>(p_ts) : (50.0f / 30.0f);
+    const float dt_ratio = std::clamp(ts / (50.0f / 30.0f), 0.15f, 2.0f);
+    const int32_t raw_fi = p_fi ? *reinterpret_cast<const int32_t*>(p_fi + 0x4CULL) : 15;
+    const int32_t raw_fo = p_fo ? *reinterpret_cast<const int32_t*>(p_fo + 0x4CULL) : 15;
+    const int32_t fade_in  = std::max<int32_t>(1, static_cast<int32_t>(std::lround(raw_fi * dt_ratio)));
+    const int32_t fade_out = std::max<int32_t>(1, static_cast<int32_t>(std::lround(raw_fo * dt_ratio)));
 
     static constexpr size_t kSectorLists[8] = {0x38, 0x40, 0x28, 0x30, 0x18, 0x20, 0x48, 0x50};
     for (size_t s = 0; s < 10000; ++s) {

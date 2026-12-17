@@ -84,7 +84,7 @@ constexpr size_t   kNumRenderBuckets       = 7;           // buckets[0..6]; buck
 constexpr size_t   kMaxCombinedInstances   = 32768;
 constexpr size_t   kArenaTotalBytes        = 144ULL * 1024ULL * 1024ULL;
 constexpr size_t   kCellPoolBytes          = 134ULL * 1024ULL * 1024ULL;
-constexpr int      kMaxCachedCells         = 160;
+constexpr int      kMaxCachedCells         = 220;
 
 inline float cell_active_dist_sq(int radius) {
     const float d = (radius >= 3) ? 500.0f : (static_cast<float>(radius) * 95.0f + 65.0f);
@@ -516,6 +516,8 @@ struct LcsWorldHd::Impl {
     int last_lq_replaced = 0;
     float    last_cam_x = 0.0f;
     float    last_cam_y = 0.0f;
+    float    last_rebuild_cam_x = 0.0f;
+    float    last_rebuild_cam_y = 0.0f;
     bool     first_scene_pending = true;
 
     void reset_allocator() {
@@ -1707,7 +1709,21 @@ void LcsWorldHd::step_streaming(uint64_t ws_ptr, int max_loads) {
 
     const int r = m_radius;
     const float max_dist_sq = cell_preload_dist_sq(r);
+    const float preload_d = std::sqrt(max_dist_sq);
+    const int32_t ry = std::max<int32_t>(r + 1, static_cast<int32_t>(std::ceil(preload_d / 86.6f)) + 1);
+    const int32_t rx = std::max<int32_t>(r + 1, static_cast<int32_t>(std::ceil(preload_d / 100.0f)) + 1);
     const auto* rows = reinterpret_cast<const sDirRowEntry*>(dir_ptr + 0x08ULL);
+
+    // Trigger a combined-chunk refresh every 20 m of camera travel so already-preloaded
+    // gpu_ready cells enter the 500 m active render list at the horizon instead of waiting
+    // for a ~90 m hex-cell boundary crossing.
+    {
+        const float rdx = cam_x - m_impl->last_rebuild_cam_x;
+        const float rdy = cam_y - m_impl->last_rebuild_cam_y;
+        if (rdx * rdx + rdy * rdy >= 400.0f) {
+            m_combined_dirty = true;
+        }
+    }
 
     struct Candidate {
         int32_t cx;
@@ -1716,17 +1732,17 @@ void LcsWorldHd::step_streaming(uint64_t ws_ptr, int max_loads) {
         const sChunkHeader* hdr;
     };
     std::vector<Candidate> wanted;
-    wanted.reserve(64);
+    wanted.reserve(160);
 
-    const int32_t cy_lo = std::max<int32_t>(0, cam_cy - r - 1);
-    const int32_t cy_hi = std::min<int32_t>(44, cam_cy + r + 1);
+    const int32_t cy_lo = std::max<int32_t>(0, cam_cy - ry);
+    const int32_t cy_hi = std::min<int32_t>(44, cam_cy + ry);
     for (int32_t cy = cy_lo; cy <= cy_hi; ++cy) {
         const sDirRowEntry& row = rows[cy];
         const sDirRowEntry& next_row = rows[cy + 1];
         if (!row.chunks_ptr || next_row.chunks_ptr <= row.chunks_ptr) continue;
         const int32_t count = static_cast<int32_t>((next_row.chunks_ptr - row.chunks_ptr) / sizeof(sChunkHeader));
-        const int32_t cx_lo = std::max<int32_t>(row.min_x, cam_cx - r - 1);
-        const int32_t cx_hi = std::min<int32_t>(row.min_x + count - 1, cam_cx + r + 1);
+        const int32_t cx_lo = std::max<int32_t>(row.min_x, cam_cx - rx);
+        const int32_t cx_hi = std::min<int32_t>(row.min_x + count - 1, cam_cx + rx);
         const auto* hdrs = reinterpret_cast<const sChunkHeader*>(row.chunks_ptr);
 
         for (int32_t cx = cx_lo; cx <= cx_hi; ++cx) {
@@ -2171,6 +2187,8 @@ void LcsWorldHd::rebuild_combined_chunk(uint64_t ws_ptr) {
         }
     }
     m_impl->ready_cell_count.store(ready_cnt, std::memory_order_relaxed);
+    m_impl->last_rebuild_cam_x = m_impl->last_cam_x;
+    m_impl->last_rebuild_cam_y = m_impl->last_cam_y;
     {
         std::lock_guard<std::mutex> clk(m_impl->covered_mtx);
         m_impl->covered_cells.swap(next_covered);
@@ -2699,7 +2717,7 @@ void LcsWorldHd::on_world_update_post(uint64_t ws_ptr) {
         if (s_whd_audit) ms_sync = std::chrono::duration<double, std::milli>(Clk::now() - ts0).count();
         if (m_radius > 0) {
             const auto t1 = s_whd_audit ? Clk::now() : Clk::time_point{};
-            const int stream_budget = (m_impl->cells.size() >= 12) ? 3 : 8;
+            const int stream_budget = (m_impl->cells.size() >= 12) ? 6 : 12;
             step_streaming(ws_ptr, stream_budget);
             if (s_whd_audit) ms_step = std::chrono::duration<double, std::milli>(Clk::now() - t1).count();
             if (m_reregister_needed) {
