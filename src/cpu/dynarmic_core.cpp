@@ -1,4 +1,5 @@
 #include "dynarmic_core.h"
+#include "jit_opt_config.h"
 #include <cstdlib>
 #include <iostream>
 #include <cstring>
@@ -402,6 +403,15 @@ static bool finish_jit_setup(DynarmicCore::Impl& impl) {
     impl.config.fastmem_exclusive_access = true;
     impl.config.enable_cycle_counting = false;
     impl.config.wall_clock_cntpct = true;
+
+    static_assert(static_cast<uint32_t>(Dynarmic::all_safe_optimizations) == jit_opt_bits::kAllSafe);
+    static_assert(static_cast<uint32_t>(Dynarmic::OptimizationFlag::Unsafe_UnfuseFMA) == jit_opt_bits::kUnsafeUnfuseFMA);
+    static_assert(static_cast<uint32_t>(Dynarmic::OptimizationFlag::Unsafe_ReducedErrorFP) == jit_opt_bits::kUnsafeReducedErrorFP);
+    static_assert(static_cast<uint32_t>(Dynarmic::OptimizationFlag::Unsafe_InaccurateNaN) == jit_opt_bits::kUnsafeInaccurateNaN);
+    static_assert(static_cast<uint32_t>(Dynarmic::OptimizationFlag::Unsafe_IgnoreStandardFPCRValue) == jit_opt_bits::kUnsafeIgnoreStandardFPCR);
+    static_assert(static_cast<uint32_t>(Dynarmic::OptimizationFlag::Unsafe_IgnoreGlobalMonitor) == jit_opt_bits::kUnsafeIgnoreGlobalMonitor);
+    impl.config.optimizations = static_cast<Dynarmic::OptimizationFlag>(
+        resolve_jit_opt_flags(std::getenv("LCS_JIT_FASTFP")));
 
     impl.jit = std::make_unique<Dynarmic::A64::Jit>(impl.config);
     return impl.jit != nullptr;

@@ -44,3 +44,7 @@ add_test(NAME hd_world_async COMMAND test_hd_world_async)
 add_executable(test_async_releaser test_async_releaser.cpp)
 target_include_directories(test_async_releaser PRIVATE "${LCS_SRC_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}")
 add_test(NAME async_releaser COMMAND test_async_releaser)
+
+add_executable(test_jit_config test_jit_config.cpp)
+target_include_directories(test_jit_config PRIVATE "${LCS_SRC_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}")
+add_test(NAME jit_config COMMAND test_jit_config)
