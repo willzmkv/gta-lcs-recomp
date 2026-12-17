@@ -1,6 +1,7 @@
 #if defined(LCS_ENABLE_D3D12)
 
 #include "d3d12_backend.h"
+#include "graphics/async_resource_releaser.h"
 #include "graphics/texture_pipeline.h"
 #include "ui/imgui_overlay.h"
 
@@ -962,6 +963,30 @@ void pipeline_release_resource(void* res, bool in_srv_state) {
     ComPtr<ID3D12Resource> owned;
     owned.Attach(static_cast<ID3D12Resource*>(res));
     release_color_texture(std::move(owned), in_srv_state);
+}
+
+// Background releaser for fence-completed D3D12 resources & retired color textures.
+// Keeps bulk COM Release() / heap frees (e.g. 7000+ resources on island switches) off the render thread.
+struct RetiredFrameResources {
+    std::vector<ComPtr<ID3D12Resource>> resources;
+    std::vector<std::pair<ComPtr<ID3D12Resource>, bool>> color_textures;
+};
+
+void release_retired_frame(RetiredFrameResources&& batch) {
+    batch.resources.clear();
+    for (auto& [res, in_srv] : batch.color_textures) {
+        release_color_texture(std::move(res), in_srv);
+    }
+    batch.color_textures.clear();
+}
+
+std::atomic<bool> g_async_vram_releaser_active{false};
+
+lcs::graphics::AsyncResourceReleaser<RetiredFrameResources>& async_vram_releaser() {
+    static lcs::graphics::AsyncResourceReleaser<RetiredFrameResources> s_releaser(
+        [](RetiredFrameResources&& batch) { release_retired_frame(std::move(batch)); });
+    g_async_vram_releaser_active.store(true, std::memory_order_release);
+    return s_releaser;
 }
 
 // Retires a texture resource on the current frame slot: plain color textures go back to
@@ -2669,11 +2694,24 @@ void begin_d3d12_frame() {
         g_d3d.need_persistent_srv_gc = false;
     }
     // Reclaim resources and CPU SRV slots retired on this frame slot after GPU fence wait.
-    g_d3d.retired_resources[g_d3d.frame_index].clear();
-    for (auto& [res, in_srv] : g_d3d.retired_color_textures[g_d3d.frame_index]) {
-        release_color_texture(std::move(res), in_srv);
+    static const bool s_async_vram_free =
+        lcs::graphics::async_vram_free_enabled(std::getenv("LCS_ASYNC_VRAM_FREE"));
+    auto& ret_res = g_d3d.retired_resources[g_d3d.frame_index];
+    auto& ret_col = g_d3d.retired_color_textures[g_d3d.frame_index];
+    if (s_async_vram_free) {
+        if (!ret_res.empty() || !ret_col.empty()) {
+            std::vector<RetiredFrameResources> batch;
+            batch.reserve(1);
+            batch.push_back(RetiredFrameResources{std::move(ret_res), std::move(ret_col)});
+            ret_res.clear();
+            ret_col.clear();
+            async_vram_releaser().enqueue_batch(std::move(batch));
+        }
+    } else if (!ret_res.empty() || !ret_col.empty()) {
+        release_retired_frame(RetiredFrameResources{std::move(ret_res), std::move(ret_col)});
+        ret_res.clear();
+        ret_col.clear();
     }
-    g_d3d.retired_color_textures[g_d3d.frame_index].clear();
     for (uint32_t slot : g_d3d.retired_srv_slots[g_d3d.frame_index]) {
         g_d3d.free_cpu_srv_slots.push_back(slot);
     }
@@ -5323,6 +5361,9 @@ void shutdown_d3d12() {
     g_d3d.free_cpu_srv_slots.clear();
     for (auto& v : g_d3d.retired_resources) v.clear();
     for (auto& v : g_d3d.retired_color_textures) v.clear();
+    if (g_async_vram_releaser_active.load(std::memory_order_acquire)) {
+        async_vram_releaser().drain();
+    }
     lcs::graphics::TexturePipeline::instance().set_resource_hooks(nullptr, nullptr);
     {
         std::lock_guard<std::mutex> lk(g_tex_pool.mtx);

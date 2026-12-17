@@ -40,3 +40,7 @@ add_test(NAME fixed_rate_30hz COMMAND test_fixed_rate_30hz)
 add_executable(test_hd_world_async test_hd_world_async.cpp)
 target_include_directories(test_hd_world_async PRIVATE "${LCS_SRC_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}")
 add_test(NAME hd_world_async COMMAND test_hd_world_async)
+
+add_executable(test_async_releaser test_async_releaser.cpp)
+target_include_directories(test_async_releaser PRIVATE "${LCS_SRC_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}")
+add_test(NAME async_releaser COMMAND test_async_releaser)
