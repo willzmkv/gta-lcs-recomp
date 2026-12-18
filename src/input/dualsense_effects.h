@@ -111,9 +111,10 @@ inline void encode_ds5_trigger_block(const DualSenseTriggerEffect& fx, uint8_t o
             out[3] = fx.force;
             break;
         case DualSenseTriggerMode::Vibration:
-            out[1] = fx.start_pos;
+            // Sony DualSense 0x06 layout: [0x06, frequency_hz, amplitude, start_pos]
+            out[1] = fx.frequency;
             out[2] = fx.force;
-            out[3] = fx.frequency;
+            out[3] = fx.start_pos;
             break;
     }
 }
@@ -165,52 +166,45 @@ inline DualSenseTriggerPair compute_dualsense_triggers(const DualSenseTelemetry&
     DualSenseTriggerEffect right = DualSenseTriggerEffect::off();
 
     if (t.in_vehicle) {
-        // Gas pedal (R2): firmer initial resistance from standstill, lighter at cruising speed.
-        const float speed_t = std::clamp(t.vehicle_speed_kmh / 140.0f, 0.0f, 1.0f);
-        const uint8_t gas_force = static_cast<uint8_t>(std::lround(155.0f - 55.0f * speed_t));
-        right = DualSenseTriggerEffect::continuous(24, gas_force);
-
-        // Brake pedal (L2): progressive resistance; hard braking at speed engages ABS pulse.
-        if (t.lt > 0.55f && t.vehicle_speed_kmh > 45.0f) {
-            left = DualSenseTriggerEffect::vibration(30, 175, 22);
-        } else {
-            const uint8_t brake_force = static_cast<uint8_t>(std::lround(115.0f + 75.0f * speed_t));
-            left = DualSenseTriggerEffect::continuous(28, brake_force);
-        }
+        // Stable, smooth pedal resistance (no per-frame force jitter and no gun-like vibration on brake).
+        // L2 (brake): firm, progressive continuous resistance.
+        // R2 (gas): smooth, lighter continuous throttle resistance.
+        left  = DualSenseTriggerEffect::continuous(26, 155);
+        right = DualSenseTriggerEffect::continuous(34, 105);
     } else {
         // On-foot weapon profiles (LCS weapon slots 0..8)
         switch (t.weapon_slot) {
-            case 3: // Handgun (9mm / .357)
-                left  = DualSenseTriggerEffect::continuous(40, 85);
-                right = DualSenseTriggerEffect::section(42, 132, 165);
+            case 3: // Handgun (9mm / .357): crisp trigger wall
+                left  = DualSenseTriggerEffect::continuous(48, 70);
+                right = DualSenseTriggerEffect::section(46, 130, 155);
                 break;
-            case 4: // Shotgun (heavy crisp wall)
-                left  = DualSenseTriggerEffect::continuous(35, 110);
-                right = DualSenseTriggerEffect::section(36, 155, 235);
+            case 4: // Shotgun: heavy crisp break wall
+                left  = DualSenseTriggerEffect::continuous(44, 85);
+                right = DualSenseTriggerEffect::section(40, 150, 215);
                 break;
-            case 5: // SMG (fast automatic vibration)
-                left  = DualSenseTriggerEffect::continuous(40, 95);
-                right = (t.rt > 0.25f)
-                    ? DualSenseTriggerEffect::vibration(38, 160, 26)
-                    : DualSenseTriggerEffect::section(40, 120, 145);
+            case 5: // SMG: light wall, rapid automatic vibration only while firing
+                left  = DualSenseTriggerEffect::continuous(48, 75);
+                right = (t.rt > 0.45f)
+                    ? DualSenseTriggerEffect::vibration(44, 135, 18)
+                    : DualSenseTriggerEffect::section(44, 120, 135);
                 break;
-            case 6: // Assault Rifle (AK-47 / M4)
-                left  = DualSenseTriggerEffect::continuous(35, 115);
-                right = (t.rt > 0.25f)
-                    ? DualSenseTriggerEffect::vibration(36, 200, 19)
-                    : DualSenseTriggerEffect::section(36, 138, 195);
+            case 6: // Assault Rifle (AK-47 / M4): firm wall, rhythmic automatic recoil while firing
+                left  = DualSenseTriggerEffect::continuous(44, 85);
+                right = (t.rt > 0.45f)
+                    ? DualSenseTriggerEffect::vibration(40, 165, 13)
+                    : DualSenseTriggerEffect::section(40, 136, 175);
                 break;
             case 7: // Heavy (RPG / Minigun / Flamethrower)
-                left  = DualSenseTriggerEffect::continuous(30, 135);
-                right = (t.rt > 0.25f)
-                    ? DualSenseTriggerEffect::vibration(30, 240, 15)
-                    : DualSenseTriggerEffect::section(32, 155, 245);
+                left  = DualSenseTriggerEffect::continuous(40, 95);
+                right = (t.rt > 0.45f)
+                    ? DualSenseTriggerEffect::vibration(36, 190, 10)
+                    : DualSenseTriggerEffect::section(36, 152, 215);
                 break;
-            case 8: // Sniper Rifle (precision heavy wall)
-                left  = DualSenseTriggerEffect::continuous(32, 125);
-                right = DualSenseTriggerEffect::section(52, 165, 240);
+            case 8: // Sniper Rifle: precision heavy break wall
+                left  = DualSenseTriggerEffect::continuous(40, 95);
+                right = DualSenseTriggerEffect::section(56, 168, 220);
                 break;
-            default: // Fists / melee / thrown: keep triggers light & snappy
+            default: // Fists / melee / thrown: keep triggers completely free
                 left  = DualSenseTriggerEffect::off();
                 right = DualSenseTriggerEffect::off();
                 break;

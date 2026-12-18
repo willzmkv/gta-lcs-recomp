@@ -40,6 +40,14 @@ LCS_TEST(ds5_hid_packet_layout_and_trigger_modes) {
     EXPECT_EQ(pkt[45], uint8_t(12u));
     EXPECT_EQ(pkt[46], uint8_t(34u));
 
+    // Vibration packet byte order: [0x06, frequency, amplitude, start_pos]
+    const auto vib_pkt = build_ds5_effects_packet(
+        DualSenseTriggerEffect::off(), DualSenseTriggerEffect::vibration(44, 135, 18), false);
+    EXPECT_EQ(vib_pkt[10], uint8_t(0x06u));
+    EXPECT_EQ(vib_pkt[11], uint8_t(18u));  // frequency Hz
+    EXPECT_EQ(vib_pkt[12], uint8_t(135u)); // amplitude
+    EXPECT_EQ(vib_pkt[13], uint8_t(44u));  // start position
+
     // Off packet without LED
     const auto off_pkt = build_ds5_effects_packet(DualSenseTriggerEffect::off(), DualSenseTriggerEffect::off(), false);
     EXPECT_EQ(off_pkt[1], uint8_t(0x00u));
@@ -62,21 +70,27 @@ LCS_TEST(adaptive_triggers_weapons_vehicles_and_strength_scaling) {
     EXPECT_TRUE(sg_weak.right.force < sg_strong.right.force);
     EXPECT_TRUE(sg_weak.right.force > 0);
 
-    // SMG firing (rt > 0.25): engages vibration recoil
+    // SMG firing (rt > 0.45): engages vibration recoil
     tel.weapon_slot = 5;
     tel.rt = 0.8f;
     const auto smg_fire = compute_dualsense_triggers(tel, true, DualSenseTriggerStrength::Strong);
     EXPECT_EQ(smg_fire.right.mode, DualSenseTriggerMode::Vibration);
-    EXPECT_TRUE(smg_fire.right.frequency >= 20);
+    EXPECT_EQ(smg_fire.right.frequency, uint8_t(18u));
 
-    // Vehicle hard braking at high speed: ABS vibration on L2, continuous gas on R2
+    // Vehicle braking at any speed: smooth, firm continuous resistance (NEVER gun-like vibration!)
     tel.in_vehicle = true;
     tel.vehicle_speed_kmh = 90.0f;
-    tel.lt = 0.8f;
+    tel.lt = 0.9f;
     tel.rt = 0.0f;
-    const auto veh_abs = compute_dualsense_triggers(tel, true, DualSenseTriggerStrength::Strong);
-    EXPECT_EQ(veh_abs.left.mode, DualSenseTriggerMode::Vibration);
-    EXPECT_EQ(veh_abs.right.mode, DualSenseTriggerMode::Continuous);
+    const auto veh_brake = compute_dualsense_triggers(tel, true, DualSenseTriggerStrength::Strong);
+    EXPECT_EQ(veh_brake.left.mode, DualSenseTriggerMode::Continuous);
+    EXPECT_EQ(veh_brake.right.mode, DualSenseTriggerMode::Continuous);
+    EXPECT_TRUE(veh_brake.left.force > veh_brake.right.force);
+    // Stable across speed changes (no per-frame HID spam / mechanical clicking)
+    tel.vehicle_speed_kmh = 115.0f;
+    const auto veh_fast = compute_dualsense_triggers(tel, true, DualSenseTriggerStrength::Strong);
+    EXPECT_EQ(veh_fast.left.force, veh_brake.left.force);
+    EXPECT_EQ(veh_fast.right.force, veh_brake.right.force);
 
     // Disabled or in menu: triggers strictly Off
     const auto dis = compute_dualsense_triggers(tel, false, DualSenseTriggerStrength::Strong);
