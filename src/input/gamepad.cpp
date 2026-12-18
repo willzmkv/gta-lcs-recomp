@@ -204,10 +204,6 @@ struct GamepadDriver::Impl {
             slot.caps.has_led = SDL_GetBooleanProperty(props, SDL_PROP_GAMEPAD_CAP_RGB_LED_BOOLEAN, false);
             slot.caps.has_rumble = SDL_GetBooleanProperty(props, SDL_PROP_GAMEPAD_CAP_RUMBLE_BOOLEAN, false);
             slot.caps.has_trigger_rumble = SDL_GetBooleanProperty(props, SDL_PROP_GAMEPAD_CAP_TRIGGER_RUMBLE_BOOLEAN, false);
-
-            if (slot.caps.has_led) {
-                SDL_SetGamepadLED(slot.pad, 0, 160, 255);
-            }
         } else {
             slot.joy = SDL_OpenJoystick(instance_id);
             if (!slot.joy) {
@@ -237,6 +233,9 @@ struct GamepadDriver::Impl {
                   << ")\n" << std::flush;
 
         slots.push_back(std::move(slot));
+        // Force immediate re-sync of LED and adaptive trigger state on hotplug / reconnect.
+        has_sent_led = false;
+        has_sent_ds_triggers = false;
         refresh_primary_summary();
 #else
         (void)instance_id;

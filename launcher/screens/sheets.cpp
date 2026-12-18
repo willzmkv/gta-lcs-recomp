@@ -863,6 +863,70 @@ namespace screens
                      "Haptic rumble intensity on Xbox and DualSense controllers.");
             y += rowH;
         }
+        section("DUALSENSE (PS5)", "DUALSENSE (PS5)");
+        {
+            bool hov = false;
+            changed |= ui::vcToggleRow("#dstrig", {tableR.x, y, tableR.w, rowH}, rowIdx++,
+                                       tr("Gatilhos adaptativos DualSense", "DualSense Adaptive Triggers"), s.ds_triggers, &hov,
+                                       editable);
+            describe(hov, "GATILHOS ADAPTATIVOS", "ADAPTIVE TRIGGERS",
+                     "Envia resistência de aceleração, freio ABS e recuo de armas para os gatilhos L2/R2 do DualSense (USB e Bluetooth).",
+                     "Sends gas resistance, ABS braking and weapon recoil to DualSense L2/R2 triggers (USB & Bluetooth).");
+            y += rowH;
+        }
+        {
+            bool hov = false;
+            const std::vector<std::string> opts = app.isPt()
+                ? std::vector<std::string>{"Desligado", "Fraca", "Média", "Forte"}
+                : std::vector<std::string>{"Off", "Weak", "Medium", "Strong"};
+            int sel = std::clamp(s.ds_trigger_strength, 0, 3);
+            if (ui::vcCycleRow("#dstrigstr", {tableR.x, y, tableR.w, rowH}, rowIdx++,
+                               tr("Intensidade dos gatilhos", "Trigger Strength"), opts, sel, &hov, editable))
+            {
+                s.ds_trigger_strength = sel;
+                changed = true;
+            }
+            describe(hov, "INTENSIDADE DOS GATILHOS", "TRIGGER STRENGTH",
+                     "Escala ao vivo a força dos gatilhos adaptativos do DualSense.",
+                     "Scales DualSense adaptive trigger strength live.");
+            y += rowH;
+        }
+        {
+            bool hov = false;
+            const std::vector<std::string> opts = app.isPt()
+                ? std::vector<std::string>{"Dinâmica", "Fixa", "Desligada"}
+                : std::vector<std::string>{"Dynamic", "Static", "Off"};
+            int sel = std::clamp(s.ds_lightbar, 0, 2);
+            if (ui::vcCycleRow("#dsled", {tableR.x, y, tableR.w, rowH}, rowIdx++,
+                               tr("Barra de luz LED", "LED Light Bar"), opts, sel, &hov, editable))
+            {
+                s.ds_lightbar = sel;
+                changed = true;
+            }
+            describe(hov, "BARRA DE LUZ DUALSENSE", "DUALSENSE LIGHT BAR",
+                     "Controla ao vivo a barra de luz LED: efeitos dinâmicos (polícia, dano, vida baixa, veículo), cor fixa ou desligada.",
+                     "Controls the DualSense LED light bar live: dynamic game effects, static color or off.");
+            y += rowH;
+        }
+        {
+            bool hov = false;
+            changed |= ui::vcToggleRow("#dshap", {tableR.x, y, tableR.w, rowH}, rowIdx++,
+                                       tr("Háptica USB PadHaptics", "USB PadHaptics"), s.ds_haptics, &hov, editable);
+            describe(hov, "HÁPTICA USB DUALSENSE", "DUALSENSE USB HAPTICS",
+                     "Envia a submixagem de graves do jogo para os atuadores USB do DualSense (canais 3 e 4; alto-falante mudo).",
+                     "Routes low-frequency game audio to DualSense USB haptic actuators (channels 3 & 4; speaker silent).");
+            y += rowH;
+        }
+        {
+            bool hov = false;
+            changed |= ui::vcSliderRow("#dshapg", {tableR.x, y, tableR.w, rowH}, rowIdx++,
+                                       tr("Ganho háptico USB", "USB Haptics Gain"), s.ds_haptics_gain_db, 0, 14, 2, " dB", &hov,
+                                       editable);
+            describe(hov, "GANHO HÁPTICO DUALSENSE", "DUALSENSE HAPTICS GAIN",
+                     "Ganho da háptica USB PadHaptics do DualSense (padrão +8 dB).",
+                     "DualSense USB PadHaptics gain (default +8 dB).");
+            y += rowH;
+        }
 
         auto keyRows = [&](const std::vector<launcher::controls::Bind> &binds, int base) {
             for (size_t i = 0; i < binds.size(); ++i)

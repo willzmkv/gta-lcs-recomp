@@ -1727,6 +1727,7 @@ void LCSTrainer::request_load_slot(int slot) {
             return;
         }
         clear_brief_capture();
+        free_camera = false;
         set_user_pause(false);
         *reinterpret_cast<int32_t*>(m_femm_addr + 0x118) = slot;
         *reinterpret_cast<uint8_t*>(m_femm_addr + 0x2b) = 0;
@@ -1741,6 +1742,7 @@ void LCSTrainer::request_new_game() {
         if (!m_cpu || !m_femm_addr || !m_fn_start_new_game) return;
         const uint32_t gs = m_game_state_addr ? *reinterpret_cast<const uint32_t*>(m_game_state_addr) : 0;
         clear_brief_capture();
+        free_camera = false;
         set_user_pause(false);
         if (m_want_to_load_addr) *reinterpret_cast<uint8_t*>(m_want_to_load_addr) = 0;
         *reinterpret_cast<uint8_t*>(m_femm_addr + 0x2b) = 0;

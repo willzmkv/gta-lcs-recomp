@@ -484,7 +484,7 @@ namespace screens
     {
         shell.pending = [] {
             fs::path picked;
-            const fs::path suggested = launcher::knownFolder(launcher::Folder::Documents) / "Grand Theft Auto - Vice City Stories (USA).iso";
+            const fs::path suggested = launcher::knownFolder(launcher::Folder::Documents) / "Grand Theft Auto - Liberty City Stories.iso";
             if (platform::saveFileDialog(picked, "Save the disc image as", suggested, {{"Disc image (*.iso)", "*.iso"}}, "iso"))
                 shell.app->startRip(shell.ripDrive, picked);
         };
