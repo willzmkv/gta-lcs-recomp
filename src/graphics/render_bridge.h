@@ -297,6 +297,9 @@ public:
     void set_surface_dimensions(uint32_t width, uint32_t height);
     void set_loading_bar(bool active, float progress);
     void present_loading_bar(float progress);
+    // Clamp dark-gray guest clear colors (e.g. RslCameraClear 28,32,28) to pure black during
+    // loading / full fade-out (CDraw::FadeValue >= 250 or gGameState != 9).
+    void set_loading_black_clear(bool active) { m_loading_black_clear = active; }
     void set_video_frame(uint32_t width, uint32_t height, const void* rgba_pixels);
     void clear_video_frame();
     uint32_t get_surface_width() const { return m_width; }
@@ -429,6 +432,7 @@ private:
     uint32_t m_cull_mode = 0x0405;
     uint32_t m_front_face = 0x0901;
     bool m_scissor_enabled = false;
+    bool m_loading_black_clear = true;
     uint8_t m_color_mask = 0x0F;
 
     std::vector<uint8_t> m_idx_staging;

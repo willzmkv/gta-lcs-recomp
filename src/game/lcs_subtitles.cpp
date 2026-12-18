@@ -433,6 +433,7 @@ int active_prompt_platform_for_hud() {
     const auto dev = lcs::game::LCSPrompts::instance().active_device();
     if (dev == Dev::KeyboardMouse) return 3;
     if (dev == Dev::Xbox) return 0;
+    if (dev == Dev::Switch) return 4;
     return 1;
 }
 

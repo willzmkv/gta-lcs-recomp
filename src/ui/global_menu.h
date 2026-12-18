@@ -32,6 +32,10 @@ namespace ui
     void debugShowConfigSubTab(int sub_tab, int row);
     // Diagnostics: show a JOGO sub-view (0 hub, 1 save, 2 load, 3 new game confirmation).
     void debugShowJogoSubView(int sub_view);
+    // Diagnostics: inspect or set Main Menu sub-view (0 main, 1 load save, 2 new game confirm, 3 quit confirm).
+    void debugShowMainMenuSubView(int sub_view, int confirm_slot = -1);
+    int debugMainMenuSubView();
+    int debugMainMenuConfirmSlot();
     // Display name of a Win32 virtual key / mouse button as the key rebinding rows show it.
     std::string keyDisplayName(int vk);
     GlobalTab globalMenuActiveTab();

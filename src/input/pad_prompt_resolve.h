@@ -49,13 +49,14 @@ inline std::string resolve_pad_prompt_token(int platformPreset,
     if (is({"BTNR1", "PILL"})) return modern ? (in_vehicle ? south : l2) : r1;
     if (is({"LOCKON", "LOCKONCENTRE", "LOCKONLEFT", "LOCKONRIGHT", "SHOOTCAM"})) return (modern && !in_vehicle) ? l2 : r1;
     if (is({"PREVWEAPON", "NEXTWEAPON", "LEFT", "RIGHT"})) return dpad;
-    if (is({"BTNL2"})) return (modern && in_vehicle) ? l1 : l2;
+    if (is({"BTNL2"})) return (modern && in_vehicle) ? l1 : (modern ? std::string("R3") : l2);
     if (is({"BTNR2"})) return (modern && in_vehicle) ? r1 : (modern ? std::string("R3") : r2);
     if (is({"BTNLEFTSTICK", "LANALOG", "LSTICK", "TANKLEFT", "TANKRIGHT", "GO_FORWARD", "GO_BACK", "GO_LEFT", "GO_RIGHT"}))
         return ps ? std::string("L") : std::string("LS");
     if (is({"BTNRIGHTSTICK", "RANALOG", "RSTICK"})) return ps ? std::string("R") : std::string("RS");
     if (is({"BTNDLEFT", "DPADLEFT", "BTNDRIGHT", "DPADRIGHT"})) return dpad;
-    if (is({"BTNDDOWN", "DPADDOWN", "BTNDUP", "DPADUP", "DPAD", "BTNDPAD"})) return dpad;
+    if (is({"BTNDDOWN", "DPADDOWN"})) return (!ctx.in_menu && in_vehicle) ? std::string("L3") : dpad;
+    if (is({"BTNDUP", "DPADUP", "DPAD", "BTNDPAD"})) return dpad;
     return key;
 }
 

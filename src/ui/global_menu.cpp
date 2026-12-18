@@ -1060,10 +1060,12 @@ namespace ui
                 ImGui::PopFont();
             }
 
-            bool back = false;
+            bool back = ImGui::IsKeyPressed(ImGuiKey_Escape, false) || ImGui::IsKeyPressed(ImGuiKey_Backspace, false);
             float fx = L.sw - L.u(56.0f);
             const float fy = L.sh - L.u(43.0f);
-            fx = drawFooterPrompt(dl, L, fx, fy, "VOLTAR", "ESC", &back);
+            bool backBtn = false;
+            fx = drawFooterPrompt(dl, L, fx, fy, "VOLTAR", "ESC", &backBtn);
+            back = back || backBtn;
             bool act = false;
             drawFooterPrompt(dl, L, fx, fy, confirmVerb, "ENTER", &act);
             if (back)
@@ -1115,10 +1117,13 @@ namespace ui
             dl->AddText(nullptr, 0.0f, ImVec2(x0, midY + L.u(30.0f)), u32(kDim, fadeA), subtitle, nullptr, x1 - x0);
             ImGui::PopFont();
 
-            bool no = false, yes = false;
+            bool no = ImGui::IsKeyPressed(ImGuiKey_Escape, false) || ImGui::IsKeyPressed(ImGuiKey_Backspace, false);
+            bool yes = false;
             float fx = L.sw - L.u(56.0f);
             const float fy = L.sh - L.u(43.0f);
-            fx = drawFooterPrompt(dl, L, fx, fy, noLabel, "ESC", &no);
+            bool noBtn = false;
+            fx = drawFooterPrompt(dl, L, fx, fy, noLabel, "ESC", &noBtn);
+            no = no || noBtn;
             drawFooterPrompt(dl, L, fx, fy, yesLabel, "ENTER", &yes);
             if (yes)
             {
@@ -3444,7 +3449,6 @@ namespace ui
                             g_mmSubView = 0;
                         },
                         [&]() {
-                            playMenuSfx(lcs::game::MenuSfx::Back);
                             triggerViewTransition(-1.0f);
                             g_mmConfirmSlot = -1;
                         });
@@ -3468,7 +3472,6 @@ namespace ui
                             }
                         },
                         [&]() {
-                            playMenuSfx(lcs::game::MenuSfx::Back);
                             triggerViewTransition(-1.0f);
                             g_mmSubView = 0;
                         });
@@ -3765,6 +3768,23 @@ namespace ui
         g_jogoSubView = std::clamp(sub_view, 0, 5);
         g_jogoSlotSel = 0;
         g_jogoConfirmSlot = -1;
+    }
+
+    void debugShowMainMenuSubView(int sub_view, int confirm_slot)
+    {
+        g_mmSubView = std::clamp(sub_view, 0, 3);
+        g_mmConfirmSlot = confirm_slot;
+        g_mmSlotSel = 0;
+    }
+
+    int debugMainMenuSubView()
+    {
+        return g_mmSubView;
+    }
+
+    int debugMainMenuConfirmSlot()
+    {
+        return g_mmConfirmSlot;
     }
 
     std::string keyDisplayName(int vk)

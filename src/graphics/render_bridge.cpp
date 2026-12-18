@@ -1983,8 +1983,16 @@ void RenderBridge::gl_clear_stencil(int32_t stencil) {
 void RenderBridge::gl_clear(uint32_t mask) {
 #if defined(LCS_ENABLE_D3D12)
     if (d3d12::is_d3d12_initialized()) {
+        float clear_rgba[4] = {m_clear_color[0], m_clear_color[1], m_clear_color[2], m_clear_color[3]};
+        if (m_loading_black_clear && (mask & kGLColorBufferBit) != 0 &&
+            clear_rgba[0] < 0.25f && clear_rgba[1] < 0.25f && clear_rgba[2] < 0.25f) {
+            clear_rgba[0] = 0.0f;
+            clear_rgba[1] = 0.0f;
+            clear_rgba[2] = 0.0f;
+            clear_rgba[3] = 1.0f;
+        }
         d3d12::clear_d3d12_targets(
-            (mask & kGLColorBufferBit) != 0, m_clear_color,
+            (mask & kGLColorBufferBit) != 0, clear_rgba,
             (mask & kGLDepthBufferBit) != 0, m_clear_depth,
             (mask & kGLStencilBufferBit) != 0, static_cast<uint8_t>(m_clear_stencil & 0xFF)
         );

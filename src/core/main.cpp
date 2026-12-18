@@ -2975,6 +2975,129 @@ int main(int argc, char* argv[]) {
                         break;
                     }
                 }
+                // Keep loading & full fade-out frames pure black instead of RslCameraClear's (28,32,28) dark gray.
+                {
+                    static const uint64_t s_gs_addr = image_game.find_symbol("gGameState");
+                    const uint32_t gsv_now = s_gs_addr ? *reinterpret_cast<const uint32_t*>(s_gs_addr) : 0;
+                    const uint8_t fade_now = *reinterpret_cast<const uint8_t*>(image_game.get_load_bias() + 0x8bb14bULL);
+                    bridge.set_loading_black_clear(gsv_now != 9 || fade_now >= 250);
+                }
+                if (const char* lg_env = std::getenv("LCS_DIAG_LOAD_GRAY"); lg_env && *lg_env == '1') {
+                    static int s_lg_stage = 0;
+                    static int s_lg_frames = 0;
+                    auto& tr = lcs::game::LCSTrainer::instance();
+                    if (lcs::os::JNIBridge::instance().is_video_playing()) {
+                        lcs::os::JNIBridge::instance().update_video(true);
+                    } else {
+                        ++s_lg_frames;
+                        const uint64_t gs_a = image_game.find_symbol("gGameState");
+                        const uint32_t gsv = gs_a ? *reinterpret_cast<const uint32_t*>(gs_a) : 0;
+                        if (s_lg_stage == 0 && tr.is_in_main_menu() && s_lg_frames >= 10) {
+                            const int slot = tr.get_recent_save_slot();
+                            std::cout << "  [LoadGrayDriver] MainMenu reached (f=" << s_lg_frames
+                                      << " gs=" << gsv << "), triggering load slot=" << slot << "\n" << std::flush;
+                            if (slot >= 0) tr.request_load_slot(slot);
+                            else tr.request_new_game();
+                            s_lg_stage = 1;
+                            s_lg_frames = 0;
+                        } else if (s_lg_stage == 1 && tr.is_in_gameplay()) {
+                            std::cout << "  [LoadGrayDriver] Gameplay reached after " << s_lg_frames
+                                      << " frames (gs=" << gsv << ")\n" << std::flush;
+                            s_lg_stage = 2;
+                            s_lg_frames = 0;
+                        } else if (s_lg_stage == 2) {
+                            const uint8_t fade_v = *reinterpret_cast<const uint8_t*>(image_game.get_load_bias() + 0x8bb14bULL);
+                            static uint64_t s_lg_prev_draws = 0;
+                            const uint64_t cur_d = bridge.get_draw_call_count();
+                            const uint64_t fd = cur_d - s_lg_prev_draws;
+                            s_lg_prev_draws = cur_d;
+                            std::cout << "  [LoadGrayDriver] gp_f=" << s_lg_frames << " draws=" << fd
+                                      << " fade=" << static_cast<int>(fade_v) << " gs=" << gsv << "\n" << std::flush;
+                            if (s_lg_frames >= 45 || (fd > 100 && s_lg_frames >= 10)) {
+                                std::cout << "  [LoadGrayDriver] Done.\n" << std::flush;
+                                break;
+                            }
+                        } else if (s_lg_frames > 600) {
+                            std::cout << "  [LoadGrayDriver] Timeout at stage=" << s_lg_stage << " gs=" << gsv << "\n" << std::flush;
+                            break;
+                        }
+                    }
+                }
+                if (const char* mm_env = std::getenv("LCS_DIAG_MM_LOAD_BACK"); mm_env && *mm_env == '1') {
+                    static int s_mm_stage = 0;
+                    static int s_mm_frames = 0;
+                    static int s_mm_fails = 0;
+                    auto& tr = lcs::game::LCSTrainer::instance();
+                    HWND hwnd_mm = static_cast<HWND>(lcs::graphics::get_native_window_handle());
+                    auto post_key = [&](WPARAM vk) {
+                        if (!hwnd_mm) return;
+                        const UINT sc = MapVirtualKeyA(static_cast<UINT>(vk), MAPVK_VK_TO_VSC);
+                        SendMessageA(hwnd_mm, WM_KEYDOWN, vk, 1 | (static_cast<LPARAM>(sc) << 16));
+                        SendMessageA(hwnd_mm, WM_KEYUP, vk, 1 | (static_cast<LPARAM>(sc) << 16) | (1LL << 30) | (1LL << 31));
+                    };
+                    if (lcs::os::JNIBridge::instance().is_video_playing()) {
+                        lcs::os::JNIBridge::instance().update_video(true);
+                    } else {
+                        ++s_mm_frames;
+                        if (s_mm_stage == 0 && tr.is_in_main_menu() && s_mm_frames >= 10) {
+                            // Test 1: Load Save -> ESC -> Main Menu
+                            ui::debugShowMainMenuSubView(1, -1);
+                            s_mm_stage = 1; s_mm_frames = 0;
+                        } else if (s_mm_stage == 1 && s_mm_frames == 3) {
+                            post_key(VK_ESCAPE);
+                            s_mm_stage = 2; s_mm_frames = 0;
+                        } else if (s_mm_stage == 2 && s_mm_frames == 3) {
+                            const int sv = ui::debugMainMenuSubView();
+                            std::cout << "  [MmLoadBack] Test1 LoadSave+ESC -> subView=" << sv << (sv == 0 ? " PASS" : " FAIL") << "\n" << std::flush;
+                            if (sv != 0) ++s_mm_fails;
+                            // Test 2: Load Save -> Backspace -> Main Menu
+                            ui::debugShowMainMenuSubView(1, -1);
+                            s_mm_stage = 3; s_mm_frames = 0;
+                        } else if (s_mm_stage == 3 && s_mm_frames == 3) {
+                            post_key(VK_BACK);
+                            s_mm_stage = 4; s_mm_frames = 0;
+                        } else if (s_mm_stage == 4 && s_mm_frames == 3) {
+                            const int sv = ui::debugMainMenuSubView();
+                            std::cout << "  [MmLoadBack] Test2 LoadSave+Backspace -> subView=" << sv << (sv == 0 ? " PASS" : " FAIL") << "\n" << std::flush;
+                            if (sv != 0) ++s_mm_fails;
+                            // Test 3: Load Save Confirm Slot -> ESC -> back to Load Save (subView=1, confirmSlot=-1)
+                            ui::debugShowMainMenuSubView(1, 0);
+                            s_mm_stage = 5; s_mm_frames = 0;
+                        } else if (s_mm_stage == 5 && s_mm_frames == 3) {
+                            post_key(VK_ESCAPE);
+                            s_mm_stage = 6; s_mm_frames = 0;
+                        } else if (s_mm_stage == 6 && s_mm_frames == 3) {
+                            const int sv = ui::debugMainMenuSubView();
+                            const int cs = ui::debugMainMenuConfirmSlot();
+                            const bool ok = (sv == 1 && cs == -1);
+                            std::cout << "  [MmLoadBack] Test3 ConfirmSlot+ESC -> subView=" << sv << " confirmSlot=" << cs << (ok ? " PASS" : " FAIL") << "\n" << std::flush;
+                            if (!ok) ++s_mm_fails;
+                            // Test 4: Gamepad Circle/B (button 1) from Load Save -> Main Menu
+                            ui::debugShowMainMenuSubView(1, -1);
+                            s_mm_stage = 7; s_mm_frames = 0;
+                        } else if (s_mm_stage == 7 && s_mm_frames == 3) {
+                            lcs::input::InputSystem::instance().queue_joy_button_down(0, 1);
+                            s_mm_stage = 8; s_mm_frames = 0;
+                        } else if (s_mm_stage == 8 && s_mm_frames == 3) {
+                            lcs::input::InputSystem::instance().queue_joy_button_up(0, 1);
+                            const int sv = ui::debugMainMenuSubView();
+                            std::cout << "  [MmLoadBack] Test4 LoadSave+GamepadB -> subView=" << sv << (sv == 0 ? " PASS" : " FAIL") << "\n" << std::flush;
+                            if (sv != 0) ++s_mm_fails;
+                            // Test 5: New Game Confirm -> ESC -> Main Menu
+                            ui::debugShowMainMenuSubView(2, -1);
+                            s_mm_stage = 9; s_mm_frames = 0;
+                        } else if (s_mm_stage == 9 && s_mm_frames == 3) {
+                            post_key(VK_ESCAPE);
+                            s_mm_stage = 10; s_mm_frames = 0;
+                        } else if (s_mm_stage == 10 && s_mm_frames == 3) {
+                            const int sv = ui::debugMainMenuSubView();
+                            std::cout << "  [MmLoadBack] Test5 NewGameConfirm+ESC -> subView=" << sv << (sv == 0 ? " PASS" : " FAIL") << "\n" << std::flush;
+                            if (sv != 0) ++s_mm_fails;
+                            std::cout << "  [MmLoadBack] SUMMARY fails=" << s_mm_fails << (s_mm_fails == 0 ? " ALL_PASS" : " FAILED") << "\n" << std::flush;
+                            break;
+                        }
+                    }
+                }
                 if (const char* dv_env = std::getenv("LCS_DIAG_VERIFY"); dv_env && *dv_env == '1') {
                     static uint64_t s_prev_tot_draws = 0;
                     const uint64_t cur_tot_draws = bridge.get_draw_call_count();

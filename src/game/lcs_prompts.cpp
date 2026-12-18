@@ -566,6 +566,8 @@ const std::vector<uint8_t>& renderCachedSpec(const std::string& spec) {
         drawWasdCluster(c);
     } else if (spec == "kb:mouse_move") {
         drawMouseIcon(c, 0.5f, 0.5f, 0.80f, 0, -1, true);
+    } else if (spec == "kb:scroll") {
+        drawMouseIcon(c, 0.5f, 0.5f, 0.96f, 3, -1, false);
     } else if (spec.rfind("kb:vk:", 0) == 0) {
         drawVkPrompt(c, std::atoi(spec.c_str() + 6));
     } else if (spec.rfind("pad:", 0) == 0) {
@@ -587,6 +589,8 @@ const std::vector<uint8_t>& renderCachedSpec(const std::string& spec) {
             drawPillSquare(c, dev == PromptDevice::Xbox ? "RT" : (dev == PromptDevice::Switch ? "ZR" : "R2"), true);
         } else if (btn == "l3") {
             drawPillSquare(c, "L3", false);
+        } else if (btn == "r3") {
+            drawPillSquare(c, "R3", false);
         } else if (btn == "start") {
             drawPillSquare(c, dev == PromptDevice::Xbox ? "MENU" : (dev == PromptDevice::Switch ? "+" : "START"), false);
         } else if (btn == "back") {
@@ -617,7 +621,7 @@ std::string resolvePromptSpec(const char* symbol, PromptDevice dev, bool in_menu
         if (!in_menu && !lcs::input::InputSystem::instance().classic_ps2_triggers()) {
             // Modern layout (lcs_free_aim's CPad hook + pad_remap.h): triggers accelerate / brake in
             // a vehicle and aim / fire on foot; in a vehicle Cross/A is handbrake (R1), L1/R1 look
-            // left/right (L2/R2), D-pad keeps radio, and L3 (horn) starts sub-missions.
+            // left/right (L2/R2), D-pad keeps radio, L3 (horn) starts sub-missions, and R3 looks behind.
             if (in_vehicle && std::strstr(symbol, "AButton")) return std::string("pad:") + fam + ":r2";
             if (in_vehicle && std::strstr(symbol, "XButton")) return std::string("pad:") + fam + ":l2";
             if (in_vehicle && std::strstr(symbol, "_R1"))     return std::string("pad:") + fam + ":south";
@@ -625,8 +629,11 @@ std::string resolvePromptSpec(const char* symbol, PromptDevice dev, bool in_menu
             if (in_vehicle && std::strstr(symbol, "_R2"))     return std::string("pad:") + fam + ":r1";
             if (!in_vehicle && std::strstr(symbol, "BButton")) return std::string("pad:") + fam + ":r2";
             if (!in_vehicle && std::strstr(symbol, "_R1"))     return std::string("pad:") + fam + ":l2";
+            if (!in_vehicle && (std::strstr(symbol, "_L2") || std::strstr(symbol, "_R2")))
+                return std::string("pad:") + fam + ":r3";
             if (in_vehicle && std::strstr(symbol, "_L1"))      return std::string("pad:") + fam + ":l3";
         }
+        if (!in_menu && in_vehicle && std::strstr(symbol, "DDown")) return std::string("pad:") + fam + ":l3";
         if (std::strstr(symbol, "AButton"))    return std::string("pad:") + fam + ":south";
         if (std::strstr(symbol, "BButton"))    return std::string("pad:") + fam + ":east";
         if (std::strstr(symbol, "XButton"))    return std::string("pad:") + fam + ":west";
@@ -670,10 +677,10 @@ std::string resolvePromptSpec(const char* symbol, PromptDevice dev, bool in_menu
         return vk(in_vehicle ? b.jump : b.aim);
     }
     if (std::strstr(symbol, "_L2")) {
-        return vk(in_vehicle ? b.look_left : b.look_behind);
+        return vk(in_vehicle ? b.look_left : b.crouch);
     }
     if (std::strstr(symbol, "_R2")) {
-        return vk(in_vehicle ? b.look_right : b.look_behind);
+        return vk(in_vehicle ? b.look_right : b.crouch);
     }
     if (std::strstr(symbol, "LeftStick")) {
         return "kb:wasd";
@@ -682,15 +689,18 @@ std::string resolvePromptSpec(const char* symbol, PromptDevice dev, bool in_menu
         return "kb:mouse_move";
     }
     if (std::strstr(symbol, "DUp")) {
-        return vk(b.menu_up);
+        return in_menu ? vk(b.menu_up) : std::string("kb:scroll");
     }
     if (std::strstr(symbol, "DDown")) {
-        return vk(in_vehicle ? b.horn : b.menu_down);
+        if (in_menu) return vk(b.menu_down);
+        return in_vehicle ? vk(b.horn) : std::string("kb:scroll");
     }
     if (std::strstr(symbol, "DLeft")) {
-        return vk(b.prev_weapon);
+        if (in_menu) return vk(b.menu_left);
+        return in_vehicle ? std::string("kb:scroll") : vk(b.prev_weapon);
     }
     if (std::strstr(symbol, "DRight")) {
+        if (in_menu) return vk(b.menu_right);
         return vk(in_vehicle ? b.radio_next : b.next_weapon);
     }
     if (std::strstr(symbol, "Start")) {
@@ -782,10 +792,21 @@ void LCSPrompts::notify_gamepad() {
 void LCSPrompts::update(bool in_menu, bool in_vehicle) {
     if (!m_initialized) return;
     auto& rb = lcs::graphics::RenderBridge::instance();
-    const uint64_t state_hash =
-        (static_cast<uint64_t>(m_device) << 2) |
+    uint64_t state_hash =
+        (static_cast<uint64_t>(m_device) << 3) |
+        (lcs::input::InputSystem::instance().classic_ps2_triggers() ? 4ULL : 0ULL) |
         (in_menu ? 2ULL : 0ULL) |
         (in_vehicle ? 1ULL : 0ULL);
+    if (m_device == PromptDevice::KeyboardMouse) {
+        const auto& kb = lcs::input::PCControls::instance().keybinds();
+        const auto* bytes = reinterpret_cast<const uint8_t*>(&kb);
+        uint64_t h = 1469598103934665603ULL;
+        for (size_t i = 0; i < sizeof(kb); ++i) {
+            h ^= bytes[i];
+            h *= 1099511628211ULL;
+        }
+        state_hash ^= (h << 8);
+    }
 
     for (int i = 0; i < m_slot_count; ++i) {
         auto& slot = m_slots[i];

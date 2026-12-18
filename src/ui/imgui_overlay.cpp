@@ -8,6 +8,7 @@
 #include "graphics/window.h"
 #include "input/input_system.h"
 #include "input/pad_prompt_resolve.h"
+#include "input/kb_prompt_resolve.h"
 #include "input/pc_controls.h"
 #include "settings/settings.h"
 #include "ui/diag_overlay.h"
@@ -1042,39 +1043,10 @@ std::string promptKeyForToken(int platformPreset, const char* token) {
     const bool menu = pc.in_menu();
 
     if (platformPreset == 3) {
-        const auto& b = pc.keybinds();
-        if (is({"ACCEL", "DRIVE", "VEHICLE_ACCELERATE"})) return kbPromptKey(b.move_forward);
-        if (is({"BRAKE", "VEHICLE_BRAKE"})) return kbPromptKey(b.move_backward);
-        if (is({"HANDBRAKE", "VEHICLE_HANDBRAKE"})) return kbPromptKey(b.jump);
-        if (is({"BTNA", "BTNALARGE", "CROSS"})) return kbPromptKey(menu ? b.menu_enter : (veh ? b.move_forward : b.sprint));
-        if (is({"BTNB", "BTNBLARGE", "CIRCLE"})) return kbPromptKey(menu ? b.menu_back : b.fire);
-        if (is({"BTNX", "BTNXLARGE", "SQUARE"})) return kbPromptKey(veh ? b.move_backward : b.jump);
-        if (is({"BTNY", "BTNYLARGE", "TRIANGLE", "CAR", "BOATIN", "EXIT", "DOOR", "GETINCAR", "GETONBIKE", "EXITVEH"}))
-            return kbPromptKey(b.enter_vehicle);
-        if (is({"FIRE", "ATTACK", "PUNCH", "THROW", "HOSE", "PEDFIRE", "PED_FIREWEAPON", "EXPLOSION"})) return kbPromptKey(b.fire);
-        if (is({"SPRINT", "PED_SPRINT"})) return kbPromptKey(b.sprint);
-        if (is({"JUMP", "PED_JUMPING"})) return kbPromptKey(b.jump);
-        // L3 / R3 / look behind: the crouch key, which looks behind (LCS has no crouch).
-        if (is({"CROUCH", "BTNL3", "L3", "BTNR3", "R3", "LOOKBEHIND"})) return kbPromptKey(b.crouch);
-        if (is({"HORN", "SIREN", "VEHICLE_HORN"})) return kbPromptKey(b.horn);
-        // L1: in a vehicle the horn raises it too (taxi, vigilante, fire, ambulance sub-missions).
-        if (is({"BTNL1", "SUBMISSIONS", "PHONE", "BUY", "SWAP"})) return kbPromptKey(veh ? b.horn : b.sub_mission);
-        if (is({"CAMERA"})) return kbPromptKey(b.camera_mode);
-        if (is({"BTNR1", "PILL"})) return kbPromptKey(veh ? b.jump : b.aim);
-        if (is({"LOCKON", "LOCKONCENTRE", "LOCKONLEFT", "LOCKONRIGHT", "SHOOTCAM"})) return kbPromptKey(b.aim);
-        if (is({"PREVWEAPON", "NEXTWEAPON"})) return "SCROLL";
-        if (is({"BTNL2", "LEFT"})) return kbPromptKey(veh ? b.look_left : (key == "LEFT" ? b.prev_weapon : b.crouch));
-        if (is({"BTNR2", "RIGHT"})) return kbPromptKey(veh ? b.look_right : (key == "RIGHT" ? b.next_weapon : b.crouch));
-        if (is({"BTNLEFTSTICK", "LANALOG", "LSTICK", "TANKLEFT", "TANKRIGHT", "GO_FORWARD", "GO_BACK", "GO_LEFT", "GO_RIGHT"}))
-            return kbPromptKey(b.move_forward);
-        if (is({"BTNRIGHTSTICK", "RANALOG", "RSTICK"})) return "MOUSE";
-        // D-pad up / down zoom the aiming cameras (the mouse wheel) and move the camera on foot; down
-        // is the horn in a vehicle. Left / right switch weapons on foot, the radio in a vehicle.
-        if (is({"BTNDDOWN", "DPADDOWN"})) return veh ? kbPromptKey(b.horn) : std::string("SCROLL");
-        if (is({"BTNDUP", "DPADUP", "DPAD", "BTNDPAD"})) return "SCROLL";
-        if (is({"BTNDLEFT", "DPADLEFT"})) return veh ? std::string("SCROLL") : kbPromptKey(b.prev_weapon);  // wheel: previous station
-        if (is({"BTNDRIGHT", "DPADRIGHT"})) return kbPromptKey(veh ? b.radio_next : b.next_weapon);
-        return key;
+        return lcs::input::resolve_kb_prompt_token(
+            pc.keybinds(), key,
+            lcs::input::KbPromptContext{.in_menu = menu, .in_vehicle = veh},
+            kbPromptKey);
     }
 
     return lcs::input::resolve_pad_prompt_token(

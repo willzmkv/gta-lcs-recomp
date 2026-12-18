@@ -401,6 +401,9 @@ struct D3D12State {
     uint32_t video_height = 0;
     bool loading_bar_active = false;
     float loading_bar_progress = 0.0f;
+    float last_clear_color[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+    uint32_t diag_present_seq = 0;
+    uint32_t diag_frame_draws = 0;
     ComPtr<ID3D12PipelineState> video_pso;
 
     // PS2 Post-Processing Pipeline state (SLUS_214.23 Radiosity + BlurRGB Color Filter + Frame-History Trails)
@@ -2779,6 +2782,7 @@ void clear_d3d12_targets(bool clear_color, const float color[4],
     }
 
     if (clear_color) {
+        std::memcpy(g_d3d.last_clear_color, color, sizeof(g_d3d.last_clear_color));
         g_d3d.command_list->ClearRenderTargetView(current_rtv(), color, 0, nullptr);
         g_d3d.cleared_this_frame = true;
     }
@@ -5386,8 +5390,17 @@ void end_d3d12_frame_and_present(uint32_t sync_interval) {
     uint32_t shot_h = 0;
     bool transitioned_to_present = false;
 
-    if (!g_d3d.screenshot_path.empty() && g_d3d.render_targets[g_d3d.frame_index]) {
-        std::swap(pending_shot, g_d3d.screenshot_path);
+    static const bool s_diag_load_gray = [] {
+        const char* e = std::getenv("LCS_DIAG_LOAD_GRAY");
+        return e && e[0] == '1';
+    }();
+    const uint32_t pres_seq = ++g_d3d.diag_present_seq;
+    const bool gray_inspect_this = s_diag_load_gray && pres_seq <= 160;
+    const bool had_explicit_shot = !g_d3d.screenshot_path.empty();
+    if ((had_explicit_shot || gray_inspect_this) && g_d3d.render_targets[g_d3d.frame_index]) {
+        if (had_explicit_shot) {
+            std::swap(pending_shot, g_d3d.screenshot_path);
+        }
         const D3D12_RESOURCE_DESC rt_desc = g_d3d.render_targets[g_d3d.frame_index]->GetDesc();
         UINT num_rows = 0;
         UINT64 row_bytes = 0;
@@ -5513,7 +5526,7 @@ void end_d3d12_frame_and_present(uint32_t sync_interval) {
     if (g_d3d.thumb_pending && g_d3d.thumb_fence == 0) g_d3d.thumb_fence = signal_val;
     g_d3d.frame_index = g_d3d.swap_chain->GetCurrentBackBufferIndex();
 
-    if (shot_rb && !pending_shot.empty()) {
+    if (shot_rb && (!pending_shot.empty() || gray_inspect_this)) {
         if (g_d3d.fence->GetCompletedValue() < signal_val && g_d3d.fence_event.handle) {
             g_d3d.fence->SetEventOnCompletion(signal_val, g_d3d.fence_event.handle);
             WaitForSingleObject(g_d3d.fence_event.handle, 2000);
@@ -5523,36 +5536,84 @@ void end_d3d12_frame_and_present(uint32_t sync_interval) {
         if (SUCCEEDED(shot_rb->Map(0, &rb_range, &mapped)) && mapped) {
             const uint8_t* src_bytes = static_cast<const uint8_t*>(mapped) + shot_fp.Offset;
             const size_t pitch = shot_fp.Footprint.RowPitch;
-            std::vector<uint8_t> bgra(static_cast<size_t>(shot_w) * shot_h * 4);
-            for (uint32_t y = 0; y < shot_h; ++y) {
-                const uint8_t* row = src_bytes + static_cast<size_t>(y) * pitch;
-                uint8_t* dst_row = bgra.data() + static_cast<size_t>(y) * shot_w * 4;
-                for (uint32_t x = 0; x < shot_w; ++x) {
-                    dst_row[x * 4 + 0] = row[x * 4 + 2]; // B
-                    dst_row[x * 4 + 1] = row[x * 4 + 1]; // G
-                    dst_row[x * 4 + 2] = row[x * 4 + 0]; // R
-                    dst_row[x * 4 + 3] = 255;
+            if (gray_inspect_this && shot_w >= 16 && shot_h >= 16) {
+                double sum_r = 0, sum_g = 0, sum_b = 0, sum_l = 0, sum_l2 = 0;
+                double min_l = 255.0, max_l = 0.0;
+                int n = 0;
+                for (int gy = 1; gy <= 15; ++gy) {
+                    const uint32_t y = (shot_h * static_cast<uint32_t>(gy)) / 16u;
+                    const uint8_t* row = src_bytes + static_cast<size_t>(y) * pitch;
+                    for (int gx = 1; gx <= 15; ++gx) {
+                        const uint32_t x = (shot_w * static_cast<uint32_t>(gx)) / 16u;
+                        const double r = row[x * 4 + 0];
+                        const double g = row[x * 4 + 1];
+                        const double b = row[x * 4 + 2];
+                        const double l = 0.299 * r + 0.587 * g + 0.114 * b;
+                        sum_r += r; sum_g += g; sum_b += b; sum_l += l; sum_l2 += l * l;
+                        if (l < min_l) min_l = l;
+                        if (l > max_l) max_l = l;
+                        ++n;
+                    }
+                }
+                const double mr = sum_r / n, mg = sum_g / n, mb = sum_b / n, ml = sum_l / n;
+                const double var = std::max(0.0, sum_l2 / n - ml * ml);
+                const double std_l = std::sqrt(var);
+                const double chroma = std::max({std::abs(mr - mg), std::abs(mg - mb), std::abs(mr - mb)});
+                const bool is_gray = (ml >= 20.0 && ml <= 230.0 && chroma <= 18.0 && std_l <= 30.0);
+                static uint32_t s_gray_frame_count = 0;
+                if (is_gray) ++s_gray_frame_count;
+                std::cout << "  [LoadGray] p=" << pres_seq
+                          << " rgb=(" << static_cast<int>(mr) << "," << static_cast<int>(mg) << "," << static_cast<int>(mb) << ")"
+                          << " luma=[" << static_cast<int>(min_l) << ".." << static_cast<int>(max_l) << "] std=" << static_cast<int>(std_l)
+                          << " clear=(" << g_d3d.last_clear_color[0] << "," << g_d3d.last_clear_color[1] << "," << g_d3d.last_clear_color[2] << ")"
+                          << " cleared=" << (g_d3d.cleared_this_frame ? 1 : 0)
+                          << " lbar=" << (g_d3d.loading_bar_active ? 1 : 0)
+                          << " vid=" << (g_d3d.video_overlay_active ? 1 : 0)
+                          << " ovl=" << (lcs::ui_overlay::has_visible_overlay() ? 1 : 0)
+                          << " blur=" << lcs::ui_overlay::menu_backdrop_blur()
+                          << " gray_total=" << s_gray_frame_count
+                          << (is_gray ? "  <-- GRAY_FRAME!" : "")
+                          << "\n" << std::flush;
+                if (pending_shot.empty() && (is_gray || pres_seq <= 3)) {
+                    std::filesystem::create_directories("scratch");
+                    pending_shot = "scratch/load_gray_p" + std::to_string(pres_seq) + ".bmp";
                 }
             }
-            const D3D12_RANGE zero_w{0, 0};
-            shot_rb->Unmap(0, &zero_w);
+            if (!pending_shot.empty()) {
+                std::vector<uint8_t> bgra(static_cast<size_t>(shot_w) * shot_h * 4);
+                for (uint32_t y = 0; y < shot_h; ++y) {
+                    const uint8_t* row = src_bytes + static_cast<size_t>(y) * pitch;
+                    uint8_t* dst_row = bgra.data() + static_cast<size_t>(y) * shot_w * 4;
+                    for (uint32_t x = 0; x < shot_w; ++x) {
+                        dst_row[x * 4 + 0] = row[x * 4 + 2]; // B
+                        dst_row[x * 4 + 1] = row[x * 4 + 1]; // G
+                        dst_row[x * 4 + 2] = row[x * 4 + 0]; // R
+                        dst_row[x * 4 + 3] = 255;
+                    }
+                }
+                const D3D12_RANGE zero_w{0, 0};
+                shot_rb->Unmap(0, &zero_w);
 
-            BITMAPINFOHEADER bi{};
-            bi.biSize = sizeof(BITMAPINFOHEADER);
-            bi.biWidth = static_cast<LONG>(shot_w);
-            bi.biHeight = -static_cast<LONG>(shot_h); // top-down
-            bi.biPlanes = 1;
-            bi.biBitCount = 32;
-            bi.biCompression = BI_RGB;
-            BITMAPFILEHEADER bmf{};
-            bmf.bfType = 0x4D42;
-            bmf.bfOffBits = sizeof(BITMAPFILEHEADER) + sizeof(BITMAPINFOHEADER);
-            bmf.bfSize = bmf.bfOffBits + static_cast<uint32_t>(bgra.size());
-            std::ofstream ofs(pending_shot, std::ios::binary);
-            if (ofs) {
-                ofs.write(reinterpret_cast<const char*>(&bmf), sizeof(bmf));
-                ofs.write(reinterpret_cast<const char*>(&bi), sizeof(bi));
-                ofs.write(reinterpret_cast<const char*>(bgra.data()), bgra.size());
+                BITMAPINFOHEADER bi{};
+                bi.biSize = sizeof(BITMAPINFOHEADER);
+                bi.biWidth = static_cast<LONG>(shot_w);
+                bi.biHeight = -static_cast<LONG>(shot_h); // top-down
+                bi.biPlanes = 1;
+                bi.biBitCount = 32;
+                bi.biCompression = BI_RGB;
+                BITMAPFILEHEADER bmf{};
+                bmf.bfType = 0x4D42;
+                bmf.bfOffBits = sizeof(BITMAPFILEHEADER) + sizeof(BITMAPINFOHEADER);
+                bmf.bfSize = bmf.bfOffBits + static_cast<uint32_t>(bgra.size());
+                std::ofstream ofs(pending_shot, std::ios::binary);
+                if (ofs) {
+                    ofs.write(reinterpret_cast<const char*>(&bmf), sizeof(bmf));
+                    ofs.write(reinterpret_cast<const char*>(&bi), sizeof(bi));
+                    ofs.write(reinterpret_cast<const char*>(bgra.data()), bgra.size());
+                }
+            } else {
+                const D3D12_RANGE zero_w{0, 0};
+                shot_rb->Unmap(0, &zero_w);
             }
         }
     }
@@ -5594,7 +5655,8 @@ void present_d3d12_loading_bar(float progress) {
         return;
     }
     begin_d3d12_frame();
-    constexpr float kBgColor[4] = {0.03f, 0.03f, 0.04f, 1.0f};
+    constexpr float kBgColor[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+    std::memcpy(g_d3d.last_clear_color, kBgColor, sizeof(kBgColor));
     g_d3d.command_list->ClearRenderTargetView(current_rtv(), kBgColor, 0, nullptr);
     g_d3d.cleared_this_frame = true;
     end_d3d12_frame_and_present(0);
