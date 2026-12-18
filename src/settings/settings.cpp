@@ -1,5 +1,6 @@
 #include "settings/settings.h"
 #include "settings/settings_io.h"
+#include "audio/dualsense_haptics.h"
 
 #include "core/config.h"
 #include "game/lcs_distance.h"
@@ -78,11 +79,14 @@ void apply_live() {
         lcs::graphics::RenderBridge::instance().set_color_grading(1.0f, 1.0f, 1.0f);
     }
 
-    // Apply Controls (Free Aim, Mouse Sensitivity, Invert Y)
+    // Apply Controls (Free Aim, Mouse Sensitivity, Invert Y, DualSense USB Haptics)
     lcs::input::PCControls::instance().options_mut().free_aim = (g_settings.mouse_free_aim != 0);
     auto& mouseCfg = lcs::input::MouseAim::instance().config();
     mouseCfg.sensitivity = static_cast<float>(g_settings.mouse_sensitivity) / 100.0f;
     mouseCfg.invert_y = (g_settings.mouse_invert_y != 0);
+    auto& dsHap = lcs::audio::DualSenseHaptics::instance();
+    dsHap.set_enabled(g_settings.ds_haptics != 0);
+    dsHap.set_gain_db(g_settings.ds_haptics_gain_db);
 
     // Apply World HD Streaming & Distance / Density Multipliers
     lcs::game::LcsWorldHd::instance().set_radius(g_settings.world_hd_radius);

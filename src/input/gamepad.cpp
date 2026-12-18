@@ -96,12 +96,20 @@ struct GamepadDriver::Impl {
 
     bool pending_led = false;
     uint8_t led_r = 0, led_g = 0, led_b = 0;
+    DualSenseRGB last_sent_led{0, 160, 255};
+    bool has_sent_led = false;
     bool pending_rumble = false;
     uint16_t rumble_low = 0, rumble_high = 0;
     uint32_t rumble_dur_ms = 0;
     bool pending_trig_rumble = false;
     uint16_t trig_left = 0, trig_right = 0;
     uint32_t trig_dur_ms = 0;
+    bool pending_ds_triggers = false;
+    DualSenseTriggerEffect ds_trig_left = DualSenseTriggerEffect::off();
+    DualSenseTriggerEffect ds_trig_right = DualSenseTriggerEffect::off();
+    DualSenseTriggerEffect last_sent_ds_left = DualSenseTriggerEffect::off();
+    DualSenseTriggerEffect last_sent_ds_right = DualSenseTriggerEffect::off();
+    bool has_sent_ds_triggers = false;
 
     bool has_id(uint32_t instance_id) const {
 #if defined(LCS_HAS_SDL3)
@@ -412,9 +420,9 @@ struct GamepadDriver::Impl {
                 caps = s.caps;
             }
 
-            // DualSense / PlayStation exclusive LED illumination & subtle trigger resistance when not overridden by gameplay haptics
-            if (s.pad) {
-                SDL_SetGamepadLED(s.pad, 0, 80, 255);
+            // Xbox impulse trigger feedback when not overridden by gameplay haptics (DualSense uses
+            // true adaptive triggers via SDL_SendGamepadEffect in worker_loop, and LEDs are updated on change).
+            if (s.pad && !s.caps.is_dualsense && s.caps.has_trigger_rumble) {
                 if ((cur_axes[4] > 0.05f || cur_axes[5] > 0.05f) &&
                     SDL_GetTicks() >= trigger_rumble_until_ms) {
                     uint16_t lt_rumble = static_cast<uint16_t>(std::clamp(cur_axes[4] * 32767.0f, 0.0f, 32767.0f));
@@ -500,6 +508,9 @@ struct GamepadDriver::Impl {
             bool do_trig = false;
             uint16_t tl = 0, tr = 0;
             uint32_t tdur = 0;
+            bool do_ds_trig = false;
+            DualSenseTriggerEffect dsl = DualSenseTriggerEffect::off();
+            DualSenseTriggerEffect dsr = DualSenseTriggerEffect::off();
 
             {
                 std::lock_guard<std::mutex> lock(state_mutex);
@@ -525,12 +536,36 @@ struct GamepadDriver::Impl {
                     tl = trig_left; tr = trig_right; tdur = trig_dur_ms;
                     pending_trig_rumble = false;
                 }
+                if (pending_ds_triggers) {
+                    do_ds_trig = true;
+                    dsl = ds_trig_left;
+                    dsr = ds_trig_right;
+                    pending_ds_triggers = false;
+                }
             }
 
             if (do_led) {
-                for (auto& s : slots) {
-                    if (s.pad && s.caps.has_led) {
-                        SDL_SetGamepadLED(s.pad, lr, lg, lb);
+                const DualSenseRGB next_led{lr, lg, lb};
+                if (!has_sent_led || !(next_led == last_sent_led)) {
+                    last_sent_led = next_led;
+                    has_sent_led = true;
+                    for (auto& s : slots) {
+                        if (s.pad && s.caps.has_led) {
+                            SDL_SetGamepadLED(s.pad, lr, lg, lb);
+                        }
+                    }
+                }
+            }
+            if (do_ds_trig) {
+                if (!has_sent_ds_triggers || !(dsl == last_sent_ds_left) || !(dsr == last_sent_ds_right)) {
+                    last_sent_ds_left = dsl;
+                    last_sent_ds_right = dsr;
+                    has_sent_ds_triggers = true;
+                    const auto pkt = build_ds5_effects_packet(dsl, dsr, false);
+                    for (auto& s : slots) {
+                        if (s.pad && s.caps.is_dualsense) {
+                            SDL_SendGamepadEffect(s.pad, pkt.data(), static_cast<int>(pkt.size()));
+                        }
                     }
                 }
             }
@@ -556,10 +591,18 @@ struct GamepadDriver::Impl {
             std::unique_lock<std::mutex> lk(state_mutex);
             worker_cv.wait_for(lk, wait_dur, [&]() {
                 return stop_requested.load(std::memory_order_acquire) ||
-                       pending_led || pending_rumble || pending_trig_rumble;
+                       pending_led || pending_rumble || pending_trig_rumble || pending_ds_triggers;
             });
         }
 
+        // Release adaptive trigger resistance cleanly on shutdown
+        for (auto& s : slots) {
+            if (s.pad && s.caps.is_dualsense) {
+                const auto off_pkt = build_ds5_effects_packet(
+                    DualSenseTriggerEffect::off(), DualSenseTriggerEffect::off(), false);
+                SDL_SendGamepadEffect(s.pad, off_pkt.data(), static_cast<int>(off_pkt.size()));
+            }
+        }
         close_all();
         SDL_QuitSubSystem(SDL_INIT_GAMEPAD | SDL_INIT_JOYSTICK);
 #endif
@@ -771,6 +814,21 @@ void GamepadDriver::set_trigger_rumble(float left, float right, uint32_t duratio
     m_impl->worker_cv.notify_one();
 #else
     (void)left; (void)right; (void)duration_ms;
+#endif
+}
+
+void GamepadDriver::set_dualsense_triggers(const DualSenseTriggerEffect& left,
+                                           const DualSenseTriggerEffect& right) {
+#if defined(LCS_HAS_SDL3)
+    {
+        std::lock_guard<std::mutex> lock(m_impl->state_mutex);
+        m_impl->ds_trig_left = left;
+        m_impl->ds_trig_right = right;
+        m_impl->pending_ds_triggers = true;
+    }
+    m_impl->worker_cv.notify_one();
+#else
+    (void)left; (void)right;
 #endif
 }
 

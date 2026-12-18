@@ -67,6 +67,11 @@ struct RuntimeSettings {
     int mouse_invert_y = 0;       // 0 = Normal, 1 = Inverted
     int ui_font_scale = 100;      // 90..140 (%) Menu font accessibility scale
     int pad_vibration = 100;      // 0..200%
+    int ds_triggers = 1;          // 0 = Off, 1 = On (DualSense adaptive triggers)
+    int ds_trigger_strength = 3;  // 0 = Off, 1 = Weak, 2 = Medium, 3 = Strong
+    int ds_lightbar = 0;          // 0 = Dynamic, 1 = Static, 2 = Off
+    int ds_haptics = 1;           // 0 = Off, 1 = On (DualSense USB 4-ch PadHaptics)
+    int ds_haptics_gain_db = 8;   // 0..14 dB (default +8 dB)
     int button_prompts = 1;       // 1 = Auto, 2 = PlayStation, 3 = Xbox, 4 = Keyboard
 
     // Enhancements

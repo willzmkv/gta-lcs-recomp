@@ -2616,6 +2616,25 @@ namespace ui
                 section("CONTROLE (XINPUT / DUALSENSE)");
                 sliderRow("##vib", "Vibração do controle", cfg.pad_vibration, 0, 200, 10, "%",
                           "VIBRAÇÃO", "Intensidade da vibração háptica em controles Xbox e DualSense.");
+                section("DUALSENSE (PS5)");
+                toggleRow("##dstrig", "Gatilhos adaptativos DualSense", cfg.ds_triggers,
+                          "GATILHOS ADAPTATIVOS", "Envia resistência de aceleração, freio ABS e recuo de armas para os gatilhos L2/R2 do DualSense (USB e Bluetooth).");
+                {
+                    static const char *kStr[] = {"Desligado", "Fraca", "Média", "Forte"};
+                    static const int kStrV[] = {0, 1, 2, 3};
+                    cycleRow("##dstrigstr", "Intensidade dos gatilhos", cfg.ds_trigger_strength, kStr, kStrV, 4,
+                             "INTENSIDADE DOS GATILHOS", "Escala ao vivo a força dos gatilhos adaptativos do DualSense.");
+                }
+                {
+                    static const char *kLed[] = {"Dinâmica", "Fixa", "Desligada"};
+                    static const int kLedV[] = {0, 1, 2};
+                    cycleRow("##dsled", "Barra de luz LED", cfg.ds_lightbar, kLed, kLedV, 3,
+                             "BARRA DE LUZ DUALSENSE", "Controla ao vivo a barra de luz LED: efeitos dinâmicos (polícia, dano, vida baixa, veículo), cor fixa ou desligada.");
+                }
+                toggleRow("##dshap", "Háptica USB PadHaptics", cfg.ds_haptics,
+                          "HÁPTICA USB DUALSENSE", "Envia a submixagem de graves do jogo para os atuadores de bobina de voz USB do DualSense (canais 3 e 4; alto-falante mudo).");
+                sliderRow("##dshapg", "Ganho háptico USB", cfg.ds_haptics_gain_db, 0, 14, 2, " dB",
+                          "GANHO HÁPTICO DUALSENSE", "Ganho da háptica USB PadHaptics do DualSense (padrão +8 dB).");
                 {
                     auto &kb = lcs::input::PCControls::instance().keybinds_mut();
                     section("TECLADO & MOUSE — A PÉ");

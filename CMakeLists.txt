@@ -67,6 +67,7 @@ set(SOURCES
 
     # Audio
     src/audio/audio_system.cpp
+    src/audio/dualsense_haptics.cpp
     src/audio/openal_bridge.cpp
 
     # VFS & Mod Loader

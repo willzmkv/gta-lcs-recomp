@@ -1,4 +1,5 @@
 #include "audio_system.h"
+#include "dualsense_haptics.h"
 #include "openal_bridge.h"
 
 #include <algorithm>
@@ -100,6 +101,7 @@ bool init_audio_system() {
                   << ") -> dst=(" << dst_spec.freq << " Hz, ch=" << dst_spec.channels
                   << ", fmt=0x" << std::hex << static_cast<int>(dst_spec.format) << std::dec << ")\n";
     }
+    DualSenseHaptics::instance().start();
     return true;
 #else
     std::cout << "[Audio] SDL3 not available. Audio output disabled.\n";
@@ -108,6 +110,7 @@ bool init_audio_system() {
 }
 
 void shutdown_audio_system() {
+    DualSenseHaptics::instance().stop();
 #if defined(LCS_HAS_SDL3)
     if (s_audio_stream) {
         SDL_DestroyAudioStream(s_audio_stream);

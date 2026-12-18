@@ -56,6 +56,7 @@
 #include "ui/global_menu.h"
 #include "ui/imgui_overlay.h"
 #include "audio/audio_system.h"
+#include "audio/dualsense_haptics.h"
 #include "audio/openal_bridge.h"
 #include "vfs/logical_fs.h"
 #include "vfs/mod_loader.h"
@@ -2539,6 +2540,61 @@ int main(int argc, char* argv[]) {
                     pc_controls.options().free_aim, want_free_aim,
                     pc_controls.in_menu(), s_in_cutscene_ctx, s_in_vehicle_ctx,
                     mouse_look_mode, look_turn, look_tilt, pad_rx, pad_ry, pad_l2, pad_r2, dt);
+
+                // DualSense (PS5) full live effects: Adaptive Triggers, Dynamic LED Lightbar, USB PadHaptics
+                {
+                    const auto& cfg = lcs::settings::get();
+                    auto& gp = lcs::input::GamepadDriver::instance();
+                    auto& ds_hap = lcs::audio::DualSenseHaptics::instance();
+                    const bool in_gp = lcs::game::LCSTrainer::instance().is_in_gameplay();
+                    const bool in_menu_ui = pc_controls.in_menu() || lcs::ui_overlay::is_blocking_game_input();
+
+                    ds_hap.set_enabled(cfg.ds_haptics != 0);
+                    ds_hap.set_gain_db(cfg.ds_haptics_gain_db);
+                    const float hap_scale = (in_gp && !in_menu_ui && !s_in_cutscene_ctx)
+                        ? (static_cast<float>(cfg.pad_vibration) / 100.0f) : 0.0f;
+                    ds_hap.set_master_scale(hap_scale);
+
+                    if (gp.is_connected()) {
+                        static float s_ds_prev_hp = 100.0f;
+                        static float s_ds_dmg_flash = 0.0f;
+                        static float s_ds_led_phase = 0.0f;
+
+                        lcs::input::DualSenseTelemetry tel{};
+                        tel.in_menu = in_menu_ui;
+                        tel.in_gameplay = in_gp;
+                        tel.in_vehicle = s_in_vehicle_ctx;
+                        tel.lt = pad_l2;
+                        tel.rt = pad_r2;
+                        tel.dt_sec = dt;
+
+                        if (in_gp) {
+                            lcs::game::LCSTrainer::instance().read_dualsense_telemetry(
+                                tel.health, tel.weapon_slot, tel.wanted_level, tel.vehicle_speed_kmh);
+                            if (tel.health < s_ds_prev_hp - 1.5f && tel.health > 0.0f) {
+                                s_ds_dmg_flash = 0.25f;
+                            }
+                            s_ds_prev_hp = tel.health;
+                        } else {
+                            s_ds_prev_hp = 100.0f;
+                        }
+                        if (s_ds_dmg_flash > 0.0f) {
+                            s_ds_dmg_flash = std::max(0.0f, s_ds_dmg_flash - dt);
+                        }
+                        tel.damage_flash_sec = s_ds_dmg_flash;
+
+                        const auto strength = static_cast<lcs::input::DualSenseTriggerStrength>(
+                            std::clamp(cfg.ds_trigger_strength, 0, 3));
+                        const auto trigs = lcs::input::compute_dualsense_triggers(
+                            tel, cfg.ds_triggers != 0, strength);
+                        gp.set_dualsense_triggers(trigs.left, trigs.right);
+
+                        const auto led_mode = static_cast<lcs::input::DualSenseLightbarMode>(
+                            std::clamp(cfg.ds_lightbar, 0, 2));
+                        const auto rgb = lcs::input::compute_dualsense_lightbar(tel, led_mode, s_ds_led_phase);
+                        gp.set_led_color(rgb.r, rgb.g, rgb.b);
+                    }
+                }
 
                 if (sym_prefs_invert_look) {
                     *reinterpret_cast<uint8_t*>(sym_prefs_invert_look) =

@@ -52,3 +52,7 @@ add_test(NAME jit_config COMMAND test_jit_config)
 add_executable(test_rain_droplets test_rain_droplets.cpp)
 target_include_directories(test_rain_droplets PRIVATE "${LCS_SRC_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}")
 add_test(NAME rain_droplets COMMAND test_rain_droplets)
+
+add_executable(test_dualsense test_dualsense.cpp)
+target_include_directories(test_dualsense PRIVATE "${LCS_SRC_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}")
+add_test(NAME dualsense COMMAND test_dualsense)

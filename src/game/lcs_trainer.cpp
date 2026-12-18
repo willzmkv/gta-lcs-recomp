@@ -467,6 +467,7 @@ void LCSTrainer::attach(const lcs::cpu::ElfImage& image_game, lcs::cpu::Dynarmic
     m_fn_set_model_deletable= image_game.find_symbol("_ZN10CStreaming19SetModelIsDeletableEi");
     m_fn_weapon_cheat3      = image_game.find_symbol("_Z12WeaponCheat3v");
     m_fn_set_wanted    = image_game.find_symbol("_ZN10CPlayerPed14SetWantedLevelEi");
+    m_fn_get_wanted    = image_game.find_symbol("_ZN10CPlayerPed14GetWantedLevelEv");
     m_fn_vehicle_cheat = image_game.find_symbol("_Z12VehicleCheati");
     m_fn_tank_cheat    = image_game.find_symbol("_Z9TankCheatv");
     m_fn_get_model_info = image_game.find_symbol("_ZN10CModelInfo12GetModelInfoEPKcPi");
@@ -636,6 +637,28 @@ DiagSnapshot LCSTrainer::read_diag() const {
     pool_use(0x7f9a38ULL, d.peds_used, d.peds_cap);      // CPools::ms_pPedPool
     pool_use(0x7f9720ULL, d.vehicles_used, d.vehicles_cap); // CPools::ms_pVehiclePool
     return d;
+}
+
+void LCSTrainer::read_dualsense_telemetry(float& health, int& weapon_slot, int& wanted_level, float& vehicle_speed_kmh) const {
+    health = 100.0f;
+    weapon_slot = 0;
+    wanted_level = 0;
+    vehicle_speed_kmh = 0.0f;
+    if (!m_attached || !is_in_gameplay()) return;
+    const uint64_t ped = get_player_ped();
+    if (!ped || !is_readable_ptr(ped + kPedHealthOffset, 4)) return;
+    health = *reinterpret_cast<const float*>(ped + kPedHealthOffset);
+    if (is_readable_ptr(ped + 0x7ccULL, 1)) {
+        weapon_slot = static_cast<int>(*reinterpret_cast<const int8_t*>(ped + 0x7ccULL));
+    }
+    if (const uint64_t veh = get_player_vehicle(); veh && is_readable_ptr(veh + kVehMoveSpeedOffset, 12)) {
+        const float* v = reinterpret_cast<const float*>(veh + kVehMoveSpeedOffset);
+        vehicle_speed_kmh = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]) * 50.0f * 3.6f;
+    }
+    if (m_cpu && m_fn_get_wanted) {
+        const uint64_t wl = call_guest(m_fn_get_wanted, {ped});
+        if (wl <= 6) wanted_level = static_cast<int>(wl);
+    }
 }
 
 GameSnapshot LCSTrainer::read_snapshot() const {

@@ -1,4 +1,5 @@
 #include "openal_bridge.h"
+#include "dualsense_haptics.h"
 #include "polyphase_sinc.h"
 #include <cstdlib>
 #include "cpu/callbacks.h"
@@ -894,6 +895,7 @@ void OpenALBridge::mix_samples(int16_t* out_interleaved, size_t frame_count, uin
         out_interleaved[i * 2]     = soft_limit(fl);
         out_interleaved[i * 2 + 1] = soft_limit(fr);
     }
+    DualSenseHaptics::instance().push_stereo_s16(out_interleaved, frame_count, out_rate);
 
     static size_t s_mix_diag = 0;
     if (max_pre_limit > 1.0f && s_mix_diag < 8) {
