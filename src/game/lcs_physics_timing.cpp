@@ -869,6 +869,53 @@ void install_physics_timing_hooks(const lcs::cpu::ElfImage& image_game, lcs::cpu
         }
     }
 
+    // Additional frame-rate independent 30 Hz GOT gates for per-frame logic functions with zero
+    // CTimer references and zero corona/render calls (audited in libGame.so):
+    //   - CUpsideDownCarCheck::UpdateTimers (0x805288): flipped mission car timer (4x too fast at 120 FPS)
+    //   - CSkidmarks::Update                (0x802bb8): tire skidmark fade-out (4x too fast at 120 FPS)
+    //   - CAntennas::Update                 (0x802bc0): car antenna whip/decay (4x too fast at 120 FPS)
+    //   - CMotionBlurStreaks::Update        (0x806ce8): nighttime taillight streak ring (4x too short at 120 FPS)
+    if (const char* e = std::getenv("LCS_EXTRA_30HZ"); !(e && e[0] == '0') && g_scrollbar_tick) {
+        struct Extra30HzGate {
+            uint64_t got_rva;
+            const char* sym;
+        };
+        static constexpr Extra30HzGate kExtraGates[] = {
+            {0x805288ULL, "_ZN19CUpsideDownCarCheck12UpdateTimersEv"},
+            {0x802bb8ULL, "_ZN10CSkidmarks6UpdateEv"},
+            {0x802bc0ULL, "_ZN9CAntennas6UpdateEv"},
+            {0x806ce8ULL, "_ZN18CMotionBlurStreaks6UpdateEv"},
+        };
+        const uint64_t load_bias = image_game.get_load_bias();
+        if (auto* page = alloc_stub_page()) {
+            const uint64_t page_va = reinterpret_cast<uint64_t>(page);
+            size_t installed = 0;
+            for (size_t i = 0; i < std::size(kExtraGates); ++i) {
+                const uint64_t slot_va = page_va + i * 0x40ULL;
+                uint8_t* slot_ptr = page + i * 0x40ULL;
+                const uint64_t orig = patch_got(cpu, load_bias, kExtraGates[i].got_rva, slot_va + 0x10ULL,
+                                                image_game, kExtraGates[i].sym);
+                if (!orig) continue;
+                *reinterpret_cast<uint64_t*>(slot_ptr) = orig;
+                *reinterpret_cast<uint64_t*>(slot_ptr + 8) = reinterpret_cast<uint64_t>(g_scrollbar_tick);
+                static constexpr uint32_t kStub[] = {
+                    0x10FFFF90u, // adr  x16, slot_ptr
+                    0xF9400611u, // ldr  x17, [x16, #8]   &tick flag
+                    0xB9400231u, // ldr  w17, [x17]
+                    0x34000071u, // cbz  w17, ret
+                    0xF9400210u, // ldr  x16, [x16]       original
+                    0xD61F0200u, // br   x16
+                    0xD65F03C0u, // ret
+                };
+                std::memcpy(slot_ptr + 0x10ULL, kStub, sizeof(kStub));
+                ++installed;
+            }
+            cpu.invalidate_cache(page_va, 0x200);
+            std::cout << "  - Applied 30 Hz logic gates (UpsideDownCar, Skidmarks, Antennas, TaillightStreaks): "
+                      << installed << "/" << std::size(kExtraGates) << ".\n";
+        }
+    }
+
     // Rain at high frame rates (LCS_RAIN_30HZ=0 disables):
     // - CWeather::AddRain (called by CWeather::Update through GOT 0x806fd0) spawns its splash and
     //   drop particles in a loop every frame: it now runs on the 30 Hz tick only, like CScrollBar.

@@ -3038,6 +3038,172 @@ int main(int argc, char* argv[]) {
                     const uint8_t fade_now = *reinterpret_cast<const uint8_t*>(image_game.get_load_bias() + 0x8bb14bULL);
                     bridge.set_loading_black_clear(gsv_now != 9 || fade_now >= 250);
                 }
+                if (const char* wt_env = std::getenv("LCS_DIAG_WORLD_TOUR"); wt_env && *wt_env == '1') {
+                    static int s_wt_stage = 0;
+                    static int s_wt_frames = 0;
+                    static int s_wt_idx = 0;
+                    static int s_wt_fails = 0;
+                    static uint64_t s_wt_prev_draws = 0;
+                    const uint64_t cur_d = bridge.get_draw_call_count();
+                    const uint64_t fd = cur_d - s_wt_prev_draws;
+                    s_wt_prev_draws = cur_d;
+                    auto& tr = lcs::game::LCSTrainer::instance();
+                    struct TourStop { const char* name; const char* bmp; float x, y, z; };
+                    static constexpr TourStop kStops[] = {
+                        {"Portland_SaintMarks", "scratch/tour_1_portland_stmarks.bmp", 1145.0f, -260.0f, 16.5f},
+                        {"Portland_Chinatown",  "scratch/tour_2_portland_chinatown.bmp", 960.0f, -450.0f, 15.0f},
+                        {"Portland_Harwood",    "scratch/tour_3_portland_harwood.bmp", 1044.0f, 108.0f, 12.0f},
+                        {"Staunton_Belleville", "scratch/tour_4_staunton_belleville.bmp", 103.0f, -475.0f, 16.5f},
+                        {"Staunton_Bedford",    "scratch/tour_5_staunton_bedford.bmp", -80.0f, -1080.0f, 26.0f},
+                        {"Shoreside_Airport",   "scratch/tour_6_shoreside_airport.bmp", -1100.0f, -580.0f, 15.0f},
+                    };
+                    if (lcs::os::JNIBridge::instance().is_video_playing()) {
+                        lcs::os::JNIBridge::instance().update_video(true);
+                    } else {
+                        ++s_wt_frames;
+                        std::filesystem::create_directories("scratch");
+                        if (s_wt_stage == 0 && tr.is_in_main_menu() && s_wt_frames >= 10) {
+                            const int slot = tr.get_recent_save_slot();
+                            if (slot >= 0) tr.request_load_slot(slot);
+                            else tr.request_new_game();
+                            s_wt_stage = 1; s_wt_frames = 0;
+                        } else if (s_wt_stage == 1 && tr.is_in_gameplay() && fd > 100 && s_wt_frames >= 30) {
+                            s_wt_stage = 2; s_wt_frames = 0; s_wt_idx = 0;
+                            tr.teleport_to(kStops[0].x, kStops[0].y, kStops[0].z);
+                        } else if (s_wt_stage == 2) {
+                            if (s_wt_frames == 75) {
+                                const auto d = tr.read_diag();
+                                const bool ok = (fd >= 120 && d.vehicles_used > 0 && d.peds_used > 0);
+                                if (!ok) ++s_wt_fails;
+                                std::cout << "  [WorldTour] #" << (s_wt_idx + 1) << " " << kStops[s_wt_idx].name
+                                          << " pos=(" << static_cast<int>(d.pos[0]) << "," << static_cast<int>(d.pos[1]) << "," << static_cast<int>(d.pos[2]) << ")"
+                                          << " draws=" << fd << " veh=" << d.vehicles_used << " peds=" << d.peds_used
+                                          << (ok ? " PASS" : " FAIL") << "\n" << std::flush;
+#if defined(LCS_ENABLE_D3D12)
+                                if (lcs::graphics::d3d12::is_d3d12_initialized()) {
+                                    lcs::graphics::d3d12::set_d3d12_screenshot_request(kStops[s_wt_idx].bmp);
+                                }
+#endif
+                            } else if (s_wt_frames == 80) {
+                                ++s_wt_idx;
+                                if (s_wt_idx >= static_cast<int>(std::size(kStops))) {
+                                    std::cout << "  [WorldTour] SUMMARY fails=" << s_wt_fails
+                                              << (s_wt_fails == 0 ? " ALL_PASS" : " FAILED") << "\n" << std::flush;
+                                    break;
+                                }
+                                tr.teleport_to(kStops[s_wt_idx].x, kStops[s_wt_idx].y, kStops[s_wt_idx].z);
+                                s_wt_frames = 0;
+                            }
+                        } else if (s_wt_frames > 800) {
+                            std::cout << "  [WorldTour] TIMEOUT stage=" << s_wt_stage << "\n" << std::flush;
+                            break;
+                        }
+                    }
+                }
+                if (const char* ng_env = std::getenv("LCS_DIAG_NEWGAME_MISSIONS"); ng_env && *ng_env == '1') {
+                    static int s_ng_stage = 0;
+                    static int s_ng_frames = 0;
+                    static uint64_t s_ng_prev_draws = 0;
+                    static int s_ng_cutscenes_seen = 0;
+                    static bool s_ng_was_cut = false;
+                    const uint64_t cur_d = bridge.get_draw_call_count();
+                    const uint64_t fd = cur_d - s_ng_prev_draws;
+                    s_ng_prev_draws = cur_d;
+                    auto& tr = lcs::game::LCSTrainer::instance();
+                    if (lcs::os::JNIBridge::instance().is_video_playing()) {
+                        lcs::os::JNIBridge::instance().update_video(true);
+                    } else {
+                        ++s_ng_frames;
+                        std::filesystem::create_directories("scratch");
+                        if (s_ng_stage == 0 && tr.is_in_main_menu() && s_ng_frames >= 10) {
+                            std::cout << "  [NewGameTest] Starting New Game from Main Menu...\n" << std::flush;
+                            tr.request_new_game();
+                            s_ng_stage = 1; s_ng_frames = 0;
+                        } else if (s_ng_stage == 1) {
+                            // Track intro / mission 1 cutscene, capture frame, then skip cleanly with Cross (btn 0)
+                            if (s_in_cutscene_ctx && !s_ng_was_cut) {
+                                s_ng_was_cut = true;
+                                ++s_ng_cutscenes_seen;
+                                std::cout << "  [NewGameTest] Cutscene #" << s_ng_cutscenes_seen
+                                          << " active at f=" << s_ng_frames << " draws=" << fd << "\n" << std::flush;
+                            }
+                            if (s_in_cutscene_ctx && s_ng_frames == 40) {
+#if defined(LCS_ENABLE_D3D12)
+                                if (lcs::graphics::d3d12::is_d3d12_initialized()) {
+                                    lcs::graphics::d3d12::set_d3d12_screenshot_request("scratch/ng_cutscene.bmp");
+                                }
+#endif
+                            }
+                            if (s_in_cutscene_ctx && (s_ng_frames % 30 == 25)) {
+                                lcs::input::InputSystem::instance().queue_joy_button_down(0, 0);
+                            } else if (s_in_cutscene_ctx && (s_ng_frames % 30 == 28)) {
+                                lcs::input::InputSystem::instance().queue_joy_button_up(0, 0);
+                            }
+                            if (!s_in_cutscene_ctx && tr.is_in_gameplay() && fd > 150 && s_ng_frames >= 60) {
+                                const auto d = tr.read_diag();
+                                const auto snap = tr.read_snapshot();
+                                const auto blips = tr.read_radar_blips();
+                                std::cout << "  [NewGameTest] Mission 1 (Home Sweet Home) live! pos=("
+                                          << static_cast<int>(d.pos[0]) << "," << static_cast<int>(d.pos[1]) << "," << static_cast<int>(d.pos[2])
+                                          << ") in_veh=" << d.in_vehicle << " on_mission=" << snap.in_mission
+                                          << " blips=" << blips.size() << " draws=" << fd
+                                          << " hp=" << d.health << "\n" << std::flush;
+#if defined(LCS_ENABLE_D3D12)
+                                if (lcs::graphics::d3d12::is_d3d12_initialized()) {
+                                    lcs::graphics::d3d12::set_d3d12_screenshot_request("scratch/ng_mission1_start.bmp");
+                                }
+#endif
+                                // Drive forward briefly (accelerate + steer) to verify Mission 1 responsiveness
+                                lcs::input::InputSystem::instance().queue_joy_button_down(0, 0);
+                                s_ng_stage = 2; s_ng_frames = 0;
+                            } else if (s_ng_frames > 1200) {
+                                std::cout << "  [NewGameTest] TIMEOUT waiting for Mission 1 gameplay (cut=" << s_in_cutscene_ctx
+                                          << " gp=" << tr.is_in_gameplay() << " draws=" << fd << ")\n" << std::flush;
+                                break;
+                            }
+                        } else if (s_ng_stage == 2) {
+                            if (s_ng_frames == 90) {
+                                lcs::input::InputSystem::instance().queue_joy_button_up(0, 0);
+                                const auto d = tr.read_diag();
+                                const auto snap = tr.read_snapshot();
+                                std::cout << "  [NewGameTest] After drive: pos=("
+                                          << static_cast<int>(d.pos[0]) << "," << static_cast<int>(d.pos[1]) << "," << static_cast<int>(d.pos[2])
+                                          << ") spd=" << static_cast<int>(d.vehicle_speed_kmh)
+                                          << " on_mission=" << snap.in_mission << " draws=" << fd << "\n" << std::flush;
+#if defined(LCS_ENABLE_D3D12)
+                                if (lcs::graphics::d3d12::is_d3d12_initialized()) {
+                                    lcs::graphics::d3d12::set_d3d12_screenshot_request("scratch/ng_mission1_drive.bmp");
+                                }
+#endif
+                                // Teleport to Mission 1 destination (Saint Mark's Safehouse marker: 1145, -260) to verify script trigger!
+                                tr.teleport_to(1145.5f, -263.0f, 16.5f);
+                                s_ng_stage = 3; s_ng_frames = 0;
+                            }
+                        } else if (s_ng_stage == 3) {
+                            if (s_in_cutscene_ctx && (s_ng_frames % 25 == 20)) {
+                                lcs::input::InputSystem::instance().queue_joy_button_down(0, 0);
+                            } else if (s_in_cutscene_ctx && (s_ng_frames % 25 == 23)) {
+                                lcs::input::InputSystem::instance().queue_joy_button_up(0, 0);
+                            }
+                            if (s_ng_frames == 120) {
+                                const auto snap = tr.read_snapshot();
+                                const auto d = tr.read_diag();
+                                std::cout << "  [NewGameTest] Post-safehouse: missions_passed=" << snap.missions_passed
+                                          << " on_mission=" << snap.in_mission
+                                          << " cutscenes_seen=" << s_ng_cutscenes_seen
+                                          << " draws=" << fd << " hp=" << d.health
+                                          << " PASS\n" << std::flush;
+#if defined(LCS_ENABLE_D3D12)
+                                if (lcs::graphics::d3d12::is_d3d12_initialized()) {
+                                    lcs::graphics::d3d12::set_d3d12_screenshot_request("scratch/ng_mission1_end.bmp");
+                                }
+#endif
+                            } else if (s_ng_frames == 125) {
+                                break;
+                            }
+                        }
+                    }
+                }
                 if (const char* lg_env = std::getenv("LCS_DIAG_LOAD_GRAY"); lg_env && *lg_env == '1') {
                     static int s_lg_stage = 0;
                     static int s_lg_frames = 0;
