@@ -60,9 +60,39 @@ LCS_TEST(adaptive_triggers_weapons_vehicles_and_strength_scaling) {
     tel.in_menu = false;
     tel.in_gameplay = true;
 
-    // Shotgun: heavy section break on R2, continuous aim tension on L2
+    // Handgun ammo-driven shot tracker: measures real 4 Hz fire cadence from ammo decrements
+    // and automatically returns to Section wall on reload/stop, or Off when empty.
+    DualSenseShotTracker tracker{};
+    tracker.update(3, 50, 0.016f);
+    // Simulate 2 shots spaced 250 ms apart (4 Hz)
+    EXPECT_TRUE(tracker.update(3, 49, 0.016f));
+    for (int i = 0; i < 14; ++i) tracker.update(3, 49, 0.016f);
+    EXPECT_TRUE(tracker.update(3, 48, 0.016f));
+
     tel.in_vehicle = false;
+    tel.weapon_slot = 3;
+    tel.ammo_total = 48;
+    tel.shot_kick_sec = tracker.kick_sec;
+    tel.measured_fire_hz = tracker.cadence_hz(0);
+    const auto hg_fire = compute_dualsense_triggers(tel, true, DualSenseTriggerStrength::Strong);
+    EXPECT_EQ(hg_fire.right.mode, DualSenseTriggerMode::Vibration);
+    EXPECT_TRUE(hg_fire.right.frequency >= 3 && hg_fire.right.frequency <= 5);
+
+    // After ammo stops dropping (reload / stopped firing), returns to crisp Section wall
+    for (int i = 0; i < 15; ++i) tracker.update(3, 48, 0.016f);
+    tel.shot_kick_sec = tracker.kick_sec;
+    const auto hg_idle = compute_dualsense_triggers(tel, true, DualSenseTriggerStrength::Strong);
+    EXPECT_EQ(hg_idle.right.mode, DualSenseTriggerMode::Section);
+
+    // Empty weapon (ammo == 0): R2 goes Off (dry trigger)
+    tel.ammo_total = 0;
+    const auto hg_empty = compute_dualsense_triggers(tel, true, DualSenseTriggerStrength::Strong);
+    EXPECT_EQ(hg_empty.right.mode, DualSenseTriggerMode::Off);
+
+    // Shotgun: heavy section break on R2, continuous aim tension on L2
     tel.weapon_slot = 4;
+    tel.ammo_total = 20;
+    tel.shot_kick_sec = 0.0f;
     const auto sg_strong = compute_dualsense_triggers(tel, true, DualSenseTriggerStrength::Strong);
     const auto sg_weak = compute_dualsense_triggers(tel, true, DualSenseTriggerStrength::Weak);
     EXPECT_EQ(sg_strong.right.mode, DualSenseTriggerMode::Section);
@@ -70,12 +100,18 @@ LCS_TEST(adaptive_triggers_weapons_vehicles_and_strength_scaling) {
     EXPECT_TRUE(sg_weak.right.force < sg_strong.right.force);
     EXPECT_TRUE(sg_weak.right.force > 0);
 
-    // SMG firing (rt > 0.45): engages vibration recoil
+    // SMG firing at ~16 Hz (62 ms between bullets): cadence matches real ammo decrement rate
+    DualSenseShotTracker smg_tracker{};
+    smg_tracker.update(5, 120, 0.016f);
+    smg_tracker.update(5, 119, 0.062f);
+    smg_tracker.update(5, 118, 0.062f);
     tel.weapon_slot = 5;
-    tel.rt = 0.8f;
+    tel.ammo_total = 118;
+    tel.shot_kick_sec = smg_tracker.kick_sec;
+    tel.measured_fire_hz = smg_tracker.cadence_hz(0);
     const auto smg_fire = compute_dualsense_triggers(tel, true, DualSenseTriggerStrength::Strong);
     EXPECT_EQ(smg_fire.right.mode, DualSenseTriggerMode::Vibration);
-    EXPECT_EQ(smg_fire.right.frequency, uint8_t(18u));
+    EXPECT_TRUE(smg_fire.right.frequency >= 14 && smg_fire.right.frequency <= 18);
 
     // Vehicle braking at any speed: smooth, firm continuous resistance (NEVER gun-like vibration!)
     tel.in_vehicle = true;

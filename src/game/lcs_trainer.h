@@ -197,7 +197,8 @@ public:
     std::vector<RealBriefEntry> read_real_briefs() const;
     std::vector<SaveSlotInfo> read_save_slots() const;
     // Fast per-frame telemetry read for DualSense adaptive triggers & dynamic light bar.
-    void read_dualsense_telemetry(float& health, int& weapon_slot, int& wanted_level, float& vehicle_speed_kmh) const;
+    void read_dualsense_telemetry(float& health, int& weapon_slot, int& ammo_total,
+                                  int& wanted_level, float& vehicle_speed_kmh) const;
     void request_refresh_save_slots();
     // from_save_pickup: opened by the save pickup's script, which keeps the on-mission flag raised
     // while its menu is up (it already decided the player may save), so that flag is not checked.

@@ -2559,6 +2559,7 @@ int main(int argc, char* argv[]) {
                         static float s_ds_prev_hp = 100.0f;
                         static float s_ds_dmg_flash = 0.0f;
                         static float s_ds_led_phase = 0.0f;
+                        static lcs::input::DualSenseShotTracker s_ds_shots{};
 
                         lcs::input::DualSenseTelemetry tel{};
                         tel.in_menu = in_menu_ui;
@@ -2570,13 +2571,23 @@ int main(int argc, char* argv[]) {
 
                         if (in_gp) {
                             lcs::game::LCSTrainer::instance().read_dualsense_telemetry(
-                                tel.health, tel.weapon_slot, tel.wanted_level, tel.vehicle_speed_kmh);
+                                tel.health, tel.weapon_slot, tel.ammo_total, tel.wanted_level, tel.vehicle_speed_kmh);
                             if (tel.health < s_ds_prev_hp - 1.5f && tel.health > 0.0f) {
                                 s_ds_dmg_flash = 0.25f;
                             }
                             s_ds_prev_hp = tel.health;
+                            const bool shot_fired = s_ds_shots.update(tel.weapon_slot, tel.ammo_total, dt);
+                            tel.shot_kick_sec = s_ds_shots.kick_sec;
+                            tel.measured_fire_hz = s_ds_shots.cadence_hz(0);
+                            if (shot_fired && !in_menu_ui && !s_in_vehicle_ctx && cfg.pad_vibration > 0 && gp.get_caps().has_rumble) {
+                                const float vib_s = std::clamp(static_cast<float>(cfg.pad_vibration) / 100.0f, 0.0f, 2.0f);
+                                const float kick_hi = (tel.weapon_slot == 4 || tel.weapon_slot >= 7) ? 0.70f : 0.42f;
+                                const float kick_lo = (tel.weapon_slot == 4 || tel.weapon_slot >= 7) ? 0.55f : 0.25f;
+                                gp.set_rumble(std::min(1.0f, kick_lo * vib_s), std::min(1.0f, kick_hi * vib_s), 55);
+                            }
                         } else {
                             s_ds_prev_hp = 100.0f;
+                            s_ds_shots.update(-1, -1, dt);
                         }
                         if (s_ds_dmg_flash > 0.0f) {
                             s_ds_dmg_flash = std::max(0.0f, s_ds_dmg_flash - dt);

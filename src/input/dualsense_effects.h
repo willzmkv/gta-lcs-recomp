@@ -65,11 +65,67 @@ struct DualSenseTelemetry {
     int wanted_level = 0;         // 0..6
     float health = 100.0f;        // 0..100+
     int weapon_slot = 0;          // 0=fists, 1=melee, 2=thrown, 3=handgun, 4=shotgun, 5=smg, 6=rifle, 7=heavy, 8=sniper
+    int ammo_total = -1;          // -1 = unknown/melee, >=0 = real ammo count in current weapon
+    float shot_kick_sec = 0.0f;   // >0 while bullets are actively leaving the weapon (ammo decrement)
+    uint8_t measured_fire_hz = 0; // real fire cadence (Hz) measured from ammo decrements
     float vehicle_speed_kmh = 0.0f;
     float lt = 0.0f;              // 0..1
     float rt = 0.0f;              // 0..1
     float damage_flash_sec = 0.0f;
     float dt_sec = 1.0f / 60.0f;
+};
+
+// Tracks real weapon shots directly from in-game ammo decrements so DualSense trigger kick
+// cadence matches the exact fire rate of every weapon and stops immediately on reload / empty clip.
+struct DualSenseShotTracker {
+    int prev_slot = -1;
+    int prev_ammo = -1;
+    float since_last_shot = 1.0f;
+    float kick_sec = 0.0f;
+    float smoothed_hz = 0.0f;
+
+    bool update(int weapon_slot, int ammo_total, float dt_sec) {
+        const float dt = std::clamp(dt_sec, 0.0f, 0.1f);
+        if (weapon_slot != prev_slot || ammo_total < 0) {
+            prev_slot = weapon_slot;
+            prev_ammo = ammo_total;
+            since_last_shot = 1.0f;
+            kick_sec = 0.0f;
+            smoothed_hz = 0.0f;
+            return false;
+        }
+        since_last_shot = std::min(since_last_shot + dt, 5.0f);
+        if (kick_sec > 0.0f) {
+            kick_sec = std::max(0.0f, kick_sec - dt);
+        }
+
+        bool fired = false;
+        if (prev_ammo >= 0 && ammo_total < prev_ammo) {
+            fired = true;
+            if (since_last_shot >= 0.025f && since_last_shot <= 0.90f) {
+                const float inst_hz = std::clamp(1.0f / since_last_shot, 2.0f, 30.0f);
+                smoothed_hz = (smoothed_hz > 0.5f) ? (smoothed_hz * 0.5f + inst_hz * 0.5f) : inst_hz;
+            }
+            since_last_shot = 0.0f;
+            // Keep trigger kick active slightly longer than the shot interval (clamped 85..140 ms)
+            // so rapid-fire weapons pulse smoothly and stop immediately when reloading or releasing R2.
+            const float hold = (smoothed_hz > 0.5f)
+                ? std::clamp(1.25f / smoothed_hz, 0.085f, 0.18f)
+                : 0.095f;
+            kick_sec = hold;
+        } else if (since_last_shot > 0.90f) {
+            smoothed_hz = 0.0f;
+        }
+        prev_ammo = ammo_total;
+        return fired;
+    }
+
+    uint8_t cadence_hz(uint8_t fallback_hz) const {
+        if (smoothed_hz >= 1.5f) {
+            return static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(smoothed_hz)), 2, 30));
+        }
+        return fallback_hz;
+    }
 };
 
 inline float trigger_strength_scale(DualSenseTriggerStrength s) {
@@ -166,43 +222,53 @@ inline DualSenseTriggerPair compute_dualsense_triggers(const DualSenseTelemetry&
     DualSenseTriggerEffect right = DualSenseTriggerEffect::off();
 
     if (t.in_vehicle) {
-        // Stable, smooth pedal resistance (no per-frame force jitter and no gun-like vibration on brake).
-        // L2 (brake): firm, progressive continuous resistance.
-        // R2 (gas): smooth, lighter continuous throttle resistance.
-        left  = DualSenseTriggerEffect::continuous(26, 155);
-        right = DualSenseTriggerEffect::continuous(34, 105);
+        // Light, comfortable throttle feel on R2; firm, smooth continuous brake resistance on L2.
+        left  = DualSenseTriggerEffect::continuous(30, 115);
+        right = DualSenseTriggerEffect::continuous(42, 48);
     } else {
-        // On-foot weapon profiles (LCS weapon slots 0..8)
+        // On-foot weapon profiles (LCS weapon slots 0..8), synced to real ammo decrements.
+        // Empty weapon (ammo_total == 0) leaves R2 slack for an authentic dry-click feel.
+        const bool has_ammo = (t.ammo_total != 0);
+        const bool firing = has_ammo && (t.shot_kick_sec > 0.0f);
+        auto fire_hz = [&](uint8_t fallback) -> uint8_t {
+            return (t.measured_fire_hz >= 2) ? t.measured_fire_hz : fallback;
+        };
         switch (t.weapon_slot) {
-            case 3: // Handgun (9mm / .357): crisp trigger wall
-                left  = DualSenseTriggerEffect::continuous(48, 70);
-                right = DualSenseTriggerEffect::section(46, 130, 155);
+            case 3: // Handgun (9mm / .357)
+                left  = DualSenseTriggerEffect::continuous(48, 65);
+                right = !has_ammo ? DualSenseTriggerEffect::off()
+                    : (firing ? DualSenseTriggerEffect::vibration(38, 175, fire_hz(4))
+                              : DualSenseTriggerEffect::section(44, 130, 155));
                 break;
-            case 4: // Shotgun: heavy crisp break wall
-                left  = DualSenseTriggerEffect::continuous(44, 85);
-                right = DualSenseTriggerEffect::section(40, 150, 215);
+            case 4: // Shotgun
+                left  = DualSenseTriggerEffect::continuous(44, 80);
+                right = !has_ammo ? DualSenseTriggerEffect::off()
+                    : (firing ? DualSenseTriggerEffect::vibration(34, 220, fire_hz(2))
+                              : DualSenseTriggerEffect::section(40, 150, 210));
                 break;
-            case 5: // SMG: light wall, rapid automatic vibration only while firing
+            case 5: // SMG
                 left  = DualSenseTriggerEffect::continuous(48, 75);
-                right = (t.rt > 0.45f)
-                    ? DualSenseTriggerEffect::vibration(44, 135, 18)
-                    : DualSenseTriggerEffect::section(44, 120, 135);
+                right = !has_ammo ? DualSenseTriggerEffect::off()
+                    : (firing ? DualSenseTriggerEffect::vibration(42, 145, fire_hz(16))
+                              : DualSenseTriggerEffect::section(44, 120, 135));
                 break;
-            case 6: // Assault Rifle (AK-47 / M4): firm wall, rhythmic automatic recoil while firing
+            case 6: // Assault Rifle (AK-47 / M4)
                 left  = DualSenseTriggerEffect::continuous(44, 85);
-                right = (t.rt > 0.45f)
-                    ? DualSenseTriggerEffect::vibration(40, 165, 13)
-                    : DualSenseTriggerEffect::section(40, 136, 175);
+                right = !has_ammo ? DualSenseTriggerEffect::off()
+                    : (firing ? DualSenseTriggerEffect::vibration(38, 175, fire_hz(12))
+                              : DualSenseTriggerEffect::section(40, 136, 175));
                 break;
             case 7: // Heavy (RPG / Minigun / Flamethrower)
                 left  = DualSenseTriggerEffect::continuous(40, 95);
-                right = (t.rt > 0.45f)
-                    ? DualSenseTriggerEffect::vibration(36, 190, 10)
-                    : DualSenseTriggerEffect::section(36, 152, 215);
+                right = !has_ammo ? DualSenseTriggerEffect::off()
+                    : (firing ? DualSenseTriggerEffect::vibration(34, 200, fire_hz(10))
+                              : DualSenseTriggerEffect::section(36, 152, 215));
                 break;
-            case 8: // Sniper Rifle: precision heavy break wall
+            case 8: // Sniper Rifle
                 left  = DualSenseTriggerEffect::continuous(40, 95);
-                right = DualSenseTriggerEffect::section(56, 168, 220);
+                right = !has_ammo ? DualSenseTriggerEffect::off()
+                    : (firing ? DualSenseTriggerEffect::vibration(36, 215, fire_hz(2))
+                              : DualSenseTriggerEffect::section(56, 168, 220));
                 break;
             default: // Fists / melee / thrown: keep triggers completely free
                 left  = DualSenseTriggerEffect::off();

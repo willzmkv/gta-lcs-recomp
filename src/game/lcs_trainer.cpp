@@ -639,9 +639,11 @@ DiagSnapshot LCSTrainer::read_diag() const {
     return d;
 }
 
-void LCSTrainer::read_dualsense_telemetry(float& health, int& weapon_slot, int& wanted_level, float& vehicle_speed_kmh) const {
+void LCSTrainer::read_dualsense_telemetry(float& health, int& weapon_slot, int& ammo_total,
+                                          int& wanted_level, float& vehicle_speed_kmh) const {
     health = 100.0f;
     weapon_slot = 0;
+    ammo_total = -1;
     wanted_level = 0;
     vehicle_speed_kmh = 0.0f;
     if (!m_attached || !is_in_gameplay()) return;
@@ -650,6 +652,12 @@ void LCSTrainer::read_dualsense_telemetry(float& health, int& weapon_slot, int& 
     health = *reinterpret_cast<const float*>(ped + kPedHealthOffset);
     if (is_readable_ptr(ped + 0x7ccULL, 1)) {
         weapon_slot = static_cast<int>(*reinterpret_cast<const int8_t*>(ped + 0x7ccULL));
+        if (weapon_slot >= 3 && weapon_slot <= 8) {
+            const uint64_t w = ped + kPedWeaponsOffset + static_cast<uint64_t>(weapon_slot) * kPedWeaponStride;
+            if (is_readable_ptr(w + 0x0cULL, 4)) {
+                ammo_total = *reinterpret_cast<const int32_t*>(w + 0x0cULL);
+            }
+        }
     }
     if (const uint64_t veh = get_player_vehicle(); veh && is_readable_ptr(veh + kVehMoveSpeedOffset, 12)) {
         const float* v = reinterpret_cast<const float*>(veh + kVehMoveSpeedOffset);
