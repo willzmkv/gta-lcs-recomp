@@ -176,6 +176,15 @@ target_include_directories(lcs PRIVATE
     third_party/imgui/backends
 )
 
+# Crash reports: the version, and a .pdb next to the executable in the build folder (keep the one of
+# every release: it turns the report's offsets and the minidump into source lines).
+file(STRINGS VERSION LCS_VERSION LIMIT_COUNT 1)
+set_source_files_properties(src/core/crash_handler.cpp PROPERTIES COMPILE_DEFINITIONS "LCS_VERSION=\"${LCS_VERSION}\"")
+if(MSVC)
+    target_compile_options(lcs PRIVATE $<$<CONFIG:Release>:/Z7>)
+    target_link_options(lcs PRIVATE $<$<CONFIG:Release>:/DEBUG /OPT:REF /OPT:ICF>)
+endif()
+
 # System libraries
 if(WIN32)
     target_link_libraries(lcs PRIVATE

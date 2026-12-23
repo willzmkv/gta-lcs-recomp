@@ -1,5 +1,6 @@
 #include "dynarmic_core.h"
 #include "jit_opt_config.h"
+#include "core/crash_handler.h"
 #include <cstdlib>
 #include <iostream>
 #include <cstring>
@@ -280,7 +281,15 @@ void DynarmicCore::profile_take(std::vector<uint64_t>& ns, std::vector<uint32_t>
 }
 
 void CoreCallbacks::CallSVC(std::uint32_t swi) {
+#if defined(LCS_PLATFORM_WINDOWS)
+    // Unwinding stops at the JIT's frames: a fault nobody handled up to here would end the process unseen.
+    __try {
+        m_parent->handle_svc(swi);
+    } __except (lcs::report_unhandled_native_fault(GetExceptionInformation())) {
+    }
+#else
     m_parent->handle_svc(swi);
+#endif
 }
 
 static void log_crash_guard(const char* op, std::size_t size, Dynarmic::A64::VAddr vaddr, DynarmicCore::Impl* impl) {

@@ -8,10 +8,12 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <ctime>
 #include <exception>
 #include <filesystem>
 #include <string>
+#include <system_error>
 
 #if defined(LCS_PLATFORM_WINDOWS)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -32,13 +34,22 @@ namespace {
 
 std::atomic<bool> g_reporting{false};
 
+// logs/ next to the game, or the temporary folder when the game's cannot be written to.
 std::string report_base() {
     std::error_code ec;
-    std::filesystem::create_directories("logs", ec);
+    std::filesystem::path dir = "logs";
+    std::filesystem::create_directories(dir, ec);
+    const std::filesystem::path probe = dir / "crash_probe.tmp";
+    if (std::FILE* f = std::fopen(probe.string().c_str(), "w")) {
+        std::fclose(f);
+        std::filesystem::remove(probe, ec);
+    } else {
+        dir = std::filesystem::temp_directory_path(ec);
+    }
     char stamp[32] = "unknown";
     const std::time_t now = std::time(nullptr);
     if (const std::tm* tm = std::localtime(&now)) std::strftime(stamp, sizeof(stamp), "%Y%m%d_%H%M%S", tm);
-    return std::string("logs/crash_") + stamp;
+    return (dir / (std::string("lcs_crash_") + stamp)).string();
 }
 
 void write_guest_state(std::FILE* f) {
@@ -61,22 +72,27 @@ void write_guest_state(std::FILE* f) {
     std::fprintf(f, "\n");
 }
 
+// Returns the path of the report, empty when it could not be written.
 template <class WriteDetails>
 std::string write_text_report(const std::string& base, const char* reason, WriteDetails&& details) {
     const std::string path = base + ".txt";
     std::FILE* f = std::fopen(path.c_str(), "w");
     for (std::FILE* out : {f, stderr}) {
         if (!out) continue;
-        std::fprintf(out, "[CRASH] %s\n", reason);
+        std::fprintf(out, "[CRASH] %s\nVersion %s\n", reason, LCS_VERSION);
         details(out);
         write_guest_state(out);
         std::fflush(out);
     }
     if (f) std::fclose(f);
-    return path;
+    return f ? path : std::string();
 }
 
 #if defined(LCS_PLATFORM_WINDOWS)
+
+constexpr DWORD kHeapCorruption = 0xC0000374; // STATUS_HEAP_CORRUPTION
+constexpr DWORD kFatalAppExit = 0x40000015;    // STATUS_FATAL_APP_EXIT
+constexpr DWORD kCppException = 0xE06D7363;
 
 bool is_fatal(DWORD code) {
     switch (code) {
@@ -87,6 +103,7 @@ bool is_fatal(DWORD code) {
         case EXCEPTION_STACK_OVERFLOW:
         case EXCEPTION_ARRAY_BOUNDS_EXCEEDED:
         case EXCEPTION_IN_PAGE_ERROR:
+        case kHeapCorruption:
             return true;
         default:
             return false;
@@ -108,6 +125,32 @@ Module module_at(const void* address) {
     return m;
 }
 
+// module+offset of each caller, for the .pdb of the same build (told apart by its link time).
+void write_native_stack(std::FILE* f, const CONTEXT& start) {
+    const auto* base = reinterpret_cast<const uint8_t*>(GetModuleHandleA(nullptr));
+    const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(base + reinterpret_cast<const IMAGE_DOS_HEADER*>(base)->e_lfanew);
+    std::fprintf(f, "Native stack (build %08lx):\n", nt->FileHeader.TimeDateStamp);
+    CONTEXT c = start;
+    for (int i = 0; i < 48 && c.Rip; ++i) {
+        const Module m = module_at(reinterpret_cast<const void*>(c.Rip));
+        const char* name = std::strrchr(m.path, '\\');
+        std::fprintf(f, "  %s+0x%llx\n", name ? name + 1 : m.path,
+                     static_cast<unsigned long long>(c.Rip - reinterpret_cast<uintptr_t>(m.handle)));
+        DWORD64 image = 0;
+        PRUNTIME_FUNCTION fn = RtlLookupFunctionEntry(c.Rip, &image, nullptr);
+        if (fn) {
+            void* handler_data = nullptr;
+            DWORD64 frame = 0;
+            RtlVirtualUnwind(UNW_FLAG_NHANDLER, image, c.Rip, fn, &c, &handler_data, &frame, nullptr);
+        } else { // a leaf function, or a jump to a bad address: the return address is on top of the stack
+            MEMORY_BASIC_INFORMATION mbi{};
+            if (!VirtualQuery(reinterpret_cast<const void*>(c.Rsp), &mbi, sizeof(mbi)) || mbi.State != MEM_COMMIT) break;
+            c.Rip = *reinterpret_cast<const DWORD64*>(c.Rsp);
+            c.Rsp += 8;
+        }
+    }
+}
+
 void write_minidump(const std::string& path, EXCEPTION_POINTERS* ep) {
     HMODULE dbghelp = LoadLibraryExA("dbghelp.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
     if (!dbghelp) return;
@@ -118,25 +161,32 @@ void write_minidump(const std::string& path, EXCEPTION_POINTERS* ep) {
     MINIDUMP_EXCEPTION_INFORMATION info{GetCurrentThreadId(), ep, FALSE};
     write(GetCurrentProcess(), GetCurrentProcessId(), file,
           static_cast<MINIDUMP_TYPE>(MiniDumpWithIndirectlyReferencedMemory | MiniDumpWithThreadInfo),
-          ep ? &info : nullptr, nullptr, nullptr);
+          &info, nullptr, nullptr);
     CloseHandle(file);
 }
 
 [[noreturn]] void finish(const std::string& report) {
-    // Automated runs (hidden window, benchmark) must never wait for a click.
-    if (!std::getenv("LCS_HIDDEN_WINDOW") && !std::getenv("LCS_DIAG_VERIFY")) {
-        const std::string text = "The game stopped because of an internal error.\n\nA report was saved to:\n" + report;
-        MessageBoxA(nullptr, text.c_str(), "GTA: Liberty City Stories", MB_ICONERROR | MB_OK | MB_SETFOREGROUND);
-    }
+    std::error_code ec;
+    std::string text = "The game stopped because of an internal error.";
+    if (!report.empty()) text += "\n\nA report was saved to:\n" + std::filesystem::absolute(report, ec).string();
+    show_fatal_message(text.c_str());
     TerminateProcess(GetCurrentProcess(), 1);
     std::abort();
 }
 
 [[noreturn]] void report_and_exit(EXCEPTION_POINTERS* ep, const char* reason) {
     if (g_reporting.exchange(true)) Sleep(INFINITE); // another thread is already reporting
+    CONTEXT here{};
+    EXCEPTION_RECORD record{};
+    EXCEPTION_POINTERS called{&record, &here};
+    if (!ep) { // abort() or std::terminate: the way here is what matters
+        RtlCaptureContext(&here);
+        record.ExceptionCode = kFatalAppExit;
+        record.ExceptionAddress = reinterpret_cast<void*>(here.Rip);
+        ep = &called;
+    }
     const std::string base = report_base();
     const std::string path = write_text_report(base, reason, [&](std::FILE* f) {
-        if (!ep) return;
         const EXCEPTION_RECORD& r = *ep->ExceptionRecord;
         const Module m = module_at(r.ExceptionAddress);
         std::fprintf(f, "Code 0x%08lx at %s+0x%llx, thread %lu\n", r.ExceptionCode, m.path,
@@ -151,23 +201,23 @@ void write_minidump(const std::string& path, EXCEPTION_POINTERS* ep) {
         const CONTEXT& c = *ep->ContextRecord;
         std::fprintf(f, "RIP=%llx RSP=%llx RAX=%llx RBX=%llx RCX=%llx RDX=%llx RSI=%llx RDI=%llx\n",
                      c.Rip, c.Rsp, c.Rax, c.Rbx, c.Rcx, c.Rdx, c.Rsi, c.Rdi);
+        write_native_stack(f, c);
     });
     write_minidump(base + ".dmp", ep);
     finish(path);
 }
 
-// Unwinding stops at the JIT's generated frames, so a fault below them (every HLE handler and memory
-// callback) never reaches the unhandled-exception filter: the process just disappears. A vectored
-// handler sees it first. It only claims faults raised by our own image or the C runtime: the JIT's own
-// faults (fastmem recovery) and those drivers handle internally are left alone.
+// Unwinding stops at the JIT's generated frames, so a fault below them never reaches the unhandled-exception
+// filter: the process just disappears. The faults of HLE handlers and of what they call end in
+// report_unhandled_native_fault; those of the memory callbacks are caught here, before any other handler, so
+// only what our own image raises is claimed (drivers handle some of their faults themselves, and so does the
+// JIT). A corrupted heap is never recovered from.
 LONG CALLBACK vectored_handler(EXCEPTION_POINTERS* ep) {
     if (!is_fatal(ep->ExceptionRecord->ExceptionCode)) return EXCEPTION_CONTINUE_SEARCH;
     static const HMODULE self = GetModuleHandleA(nullptr);
     const Module m = module_at(ep->ExceptionRecord->ExceptionAddress);
     if (!m.handle) return EXCEPTION_CONTINUE_SEARCH;
-    const bool ours = m.handle == self || m.handle == GetModuleHandleA("vcruntime140.dll") ||
-                      m.handle == GetModuleHandleA("ucrtbase.dll");
-    if (!ours) return EXCEPTION_CONTINUE_SEARCH;
+    if (m.handle != self && ep->ExceptionRecord->ExceptionCode != kHeapCorruption) return EXCEPTION_CONTINUE_SEARCH;
     report_and_exit(ep, "Fatal fault");
 }
 
@@ -223,6 +273,25 @@ void on_signal(int sig, siginfo_t* info, void*) {
 }
 
 } // namespace
+
+void show_fatal_message(const char* text) {
+    std::fprintf(stderr, "[FATAL] %s\n", text);
+    std::fflush(stderr);
+#if defined(LCS_PLATFORM_WINDOWS)
+    // Automated runs (hidden window, benchmark) must never wait for a click.
+    if (std::getenv("LCS_HIDDEN_WINDOW") || std::getenv("LCS_DIAG_VERIFY")) return;
+    MessageBoxA(nullptr, text, "GTA: Liberty City Stories", MB_ICONERROR | MB_OK | MB_SETFOREGROUND);
+#endif
+}
+
+#if defined(LCS_PLATFORM_WINDOWS)
+long report_unhandled_native_fault(void* exception_pointers) {
+    auto* ep = static_cast<EXCEPTION_POINTERS*>(exception_pointers);
+    const DWORD code = ep->ExceptionRecord->ExceptionCode;
+    if (!is_fatal(code) && code != kCppException) return EXCEPTION_CONTINUE_SEARCH;
+    report_and_exit(ep, code == kCppException ? "Uncaught C++ exception" : "Fatal fault");
+}
+#endif
 
 void install_crash_handler() {
     std::set_terminate(on_terminate);
