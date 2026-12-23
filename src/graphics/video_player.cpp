@@ -78,6 +78,14 @@ struct VideoPlayer::VideoPlayerImpl {
         loop = loop_;
         filepath = path;
 
+        // Windows N has no Media Foundation. lcs.exe loads it on first use (/DELAYLOAD), so a missing DLL is
+        // found here; the video is skipped.
+        if (!LoadLibraryExW(L"mfplat.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32) ||
+            !LoadLibraryExW(L"mfreadwrite.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32)) {
+            std::cerr << "[VideoPlayer] Windows has no Media Foundation (Media Feature Pack): video skipped\n";
+            return false;
+        }
+
         HRESULT com_hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
         if (SUCCEEDED(com_hr)) {
             com_initialized = true;

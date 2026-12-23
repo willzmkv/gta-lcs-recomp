@@ -1,5 +1,11 @@
 cmake_minimum_required(VERSION 3.25)
 
+# The C++ runtime is linked into lcs.exe (third-party libraries included): the player's PC may not have Microsoft's
+# redistributable. Before project() and every add_subdirectory; CMP0091 is what makes the setting count in libraries
+# written for an older CMake.
+set(CMAKE_POLICY_DEFAULT_CMP0091 NEW)
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+
 project(gta-lcs-recomp
     VERSION 0.1.0
     DESCRIPTION "Native PC port of GTA Liberty City Stories with Dynarmic ARM64 JIT, D3D12/Vulkan 1.4, and iPad Definitive Assets"
@@ -42,6 +48,12 @@ else()
     if(ENABLE_NATIVE_ARCH)
         add_compile_options(-march=native)
     endif()
+endif()
+
+# CMake writes the precompiled header's #include path in the Windows code page and /utf-8 has the compiler read it as
+# UTF-8: in a folder with an accent ("Área de Trabalho") it isn't found. Such folders build without them.
+if(MSVC AND "${CMAKE_SOURCE_DIR}${CMAKE_BINARY_DIR}" MATCHES "[^ -~]")
+    set(CMAKE_DISABLE_PRECOMPILE_HEADERS ON)
 endif()
 
 # Output directories
@@ -198,7 +210,12 @@ if(WIN32)
         mfplat
         mfreadwrite
         mfuuid
+        delayimp
     )
+    # Media Foundation is missing in Windows N: loaded only when a video plays (video_player.cpp checks for it first)
+    if(MSVC)
+        target_link_options(lcs PRIVATE /DELAYLOAD:mfplat.dll /DELAYLOAD:mfreadwrite.dll)
+    endif()
     if(ENABLE_D3D12)
         target_link_libraries(lcs PRIVATE d3d12 d3dcompiler)
     endif()
