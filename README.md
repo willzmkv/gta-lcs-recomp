@@ -1,6 +1,6 @@
 # gta-lcs-recomp — GTA: Liberty City Stories nativo para PC
 
-Port de *GTA: Liberty City Stories* para Windows (D3D12) que executa o `libGame.so` original
+Port de *GTA: Liberty City Stories* para Windows (Direct3D 12 ou Vulkan) e Linux (Vulkan) que executa o `libGame.so` original
 da versão Android num JIT ARM64 → x86-64 (Dynarmic), com assets Retina do iPad, efeitos do
 PS2, HD World (geometria detalhada até ~500 m), mira livre, legendas, menu global e launcher
 próprio. Versão: `0.1.0-alpha` (arquivo `VERSION`).
@@ -39,7 +39,7 @@ python tools/build.py --launcher  # LCSLauncher.exe
 ```
 
 Requer Visual Studio com C++ (MSVC/clang-cl), CMake e Python 3. Todas as bibliotecas
-(Dynarmic, Boost header-only, SDL3, ImGui, stb) estão em `third_party/` e são compiladas pelo
+(Dynarmic, Boost header-only, SDL3, ImGui, stb, glslang, volk, VMA, headers do Vulkan) estão em `third_party/` e são compiladas pelo
 próprio build — nenhuma pasta externa é necessária.
 
 ## Estrutura

@@ -7,6 +7,9 @@ o que está compilado agora, o que está aberto e a ordem recomendada para conti
 > timer das missões, buzina × sub-missões) está em [HANDOFF_RODADA4.md](HANDOFF_RODADA4.md),
 > com mudanças ainda sem commit no working tree.
 
+> **2026-12-23:** estado mais recente, Vulkan, bloqueios e plano de lançamento em
+> [AUDITORIA_LANCAMENTO_2026-12-23.md](AUDITORIA_LANCAMENTO_2026-12-23.md).
+
 Documentos relacionados:
 
 - [ARQUITETURA.md](ARQUITETURA.md) — como o executável funciona (ELF + Dynarmic + HLE + D3D12).
@@ -42,7 +45,7 @@ Documentos relacionados:
   o git nunca lê nem escreve através delas. Não remova essa marcação e não faça
   `git checkout`/`reset --hard` que toque nessas pastas.
 - **Dependências:** todas estão dentro do repositório (`third_party/`: Dynarmic, Boost
-  header-only, SDL3, ImGui, stb). Nunca aponte o CMake para pastas fora do repo.
+  header-only, SDL3, ImGui, stb, glslang, volk, VMA, headers do Vulkan). Nunca aponte o CMake para pastas fora do repo.
 - **Testes:** rode sempre com `LCS_HIDDEN_WINDOW=1` — o usuário não pode ver a janela
   (ver [DIAGNOSTICO.md](DIAGNOSTICO.md)).
 - **Commits:** o usuário autorizou (2026-11-25) commits locais etapa por etapa, conforme o trabalho
