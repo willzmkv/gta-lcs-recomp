@@ -28,6 +28,7 @@ void set_d3d12_viewport(float x, float y, float width, float height, float min_d
 void set_d3d12_scissor(int32_t x, int32_t y, uint32_t width, uint32_t height);
 void bind_d3d12_framebuffer(uint32_t fbo_id, uint32_t color_tex_id, uint32_t depth_tex_id,
                             uint32_t width, uint32_t height);
+void set_d3d12_exposure(float light);
 void set_d3d12_color_grading(float brightness_mul, float contrast_mul, float saturation_mul);
 // Stochastic (hex-tiling) sampling: per-texture tag and global mode (0 off, 1 linear blend as in
 // SkyGfx, 2 sharpened blend weights that keep more contrast).

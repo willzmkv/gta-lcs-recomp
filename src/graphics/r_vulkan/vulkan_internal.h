@@ -336,6 +336,7 @@ struct VulkanState {
     VulkanTexture scene_depth{};
     VulkanTexture scene_resolved{};      // one sample per pixel, still at the render scale
     VkPipeline pp_scene_downscale_pipe = VK_NULL_HANDLE;
+    VkPipeline pp_exposure_pipe = VK_NULL_HANDLE;
     bool scene_open = false;             // this frame still draws to it
     bool scene_cleared = false;
     bool main_depth_stale = false;       // the scene's depth stayed in its own target
@@ -422,6 +423,7 @@ struct VulkanState {
 
     // Color grading & global params
     float color_grade[4] = {1.0f, 1.0f, 1.0f, 0.0f};
+    float exposure = 1.0f;
     int stochastic_mode = 0;
     int max_anisotropy = 16;
 

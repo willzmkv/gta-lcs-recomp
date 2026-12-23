@@ -1093,6 +1093,8 @@ void bind_vulkan_framebuffer(uint32_t fbo_id, uint32_t color_tex_id, uint32_t de
     g_vk.bound_fbo_depth_tex = depth_tex_id;
 }
 
+void set_vulkan_exposure(float light) { g_vk.exposure = light; }
+
 void set_vulkan_color_grading(float brightness_mul, float contrast_mul, float saturation_mul) {
     g_vk.color_grade[0] = brightness_mul;
     g_vk.color_grade[1] = contrast_mul;

@@ -1174,7 +1174,23 @@ namespace screens
             toggle("#vsy", "Sincronização vertical (V-Sync)", "Vertical Sync (V-Sync)", s.display_vsync, "SINCRONIZAÇÃO VERTICAL",
                    "VERTICAL SYNC", "Sincroniza a apresentação de quadros com o monitor para evitar screen tearing.",
                    "Synchronizes frame presentation with your monitor to eliminate tearing.");
+            cycle("#time", "Ritmo do jogo", "Game Pace", s.display_timing,
+                  {{1, "Independente", "Independent"}, {0, "Original (30 FPS)", "Original (30 FPS)"}},
+                  "RITMO DO JOGO", "GAME PACE",
+                   "Independente: o jogo segue o limite de FPS. Original (30 FPS): roda a 30 quadros por segundo, como no PlayStation 2.",
+                   "Independent: the game follows the frame rate limit. Original (30 FPS): it runs at 30 frames per second, as on the PlayStation 2.");
+            toggle("#bars", "Barras pretas nas cutscenes", "Cutscene Black Bars", s.cutscene_bars, "BARRAS NAS CUTSCENES", "CUTSCENE BARS",
+                   "Mostra barras pretas em cima e embaixo durante as cutscenes, como no PlayStation 2.",
+                   "Shows black bars above and below during cutscenes, as on the PlayStation 2.");
+            cycle("#bg", "Jogo em segundo plano", "Game in the Background", s.background,
+                  {{0, "Continua", "Keeps running"}, {1, "Continua sem som", "Runs muted"}, {2, "Pausa", "Pauses"}},
+                  "JOGO EM SEGUNDO PLANO", "GAME IN THE BACKGROUND",
+                   "O que acontece quando você usa outra janela: o jogo continua, continua sem som ou pausa.",
+                   "What happens while you use another window: the game keeps running, keeps running without sound, or pauses.");
             section("CALIBRAGEM DE COR (IPAD RETINA)", "COLOR GRADING (IPAD RETINA)");
+            slider("#exp", "Exposição", "Exposure", s.exposure, 0, 200, 5, "%", "EXPOSIÇÃO", "EXPOSURE",
+                   "Quantidade de luz na imagem: 0% é metade, 100% é a do jogo e 200% é o dobro. Não depende do Color Grading.",
+                   "Amount of light in the picture: 0% is half, 100% is the game's own and 200% is twice. Does not depend on Color Grading.");
             toggle("#cg", "Color Grading iPad Retina", "iPad Retina Color Grading", s.color_grading, "COLOR GRADING IPAD",
                    "IPAD COLOR GRADING", "Aplica a calibração de contraste e cores aprimorada dos shaders de iPad.",
                    "Applies enhanced contrast and color grading tuned for iPad Retina assets.");
@@ -1411,6 +1427,11 @@ namespace screens
             slider("#sfx", "Efeitos sonoros", "Sound Effects (SFX)", s.audio_sfx, 0, 100, 5, "%", "EFEITOS SONOROS",
                    "SOUND EFFECTS", "Controla o volume de tiros, motores, sirenes e diálogos.",
                    "Controls volume for gunfire, engines, sirens and speech.");
+            cycle("#out", "Saída de som", "Sound Output", s.audio_output,
+                  {{0, "Estéreo", "Stereo"}, {1, "Mono", "Mono"}, {2, "Lados trocados", "Sides swapped"}},
+                  "SAÍDA DE SOM", "SOUND OUTPUT",
+                   "Estéreo, mono (o mesmo som nos dois lados) ou estéreo com os lados trocados.",
+                   "Stereo, mono (the same sound on both sides) or stereo with the sides swapped.");
             break;
         }
 

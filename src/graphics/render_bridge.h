@@ -157,6 +157,7 @@ public:
     void set_vsync_enabled(bool enabled);
     bool is_vsync_enabled() const { return m_vsync_enabled; }
     void set_color_grading(float brightness_mul, float contrast_mul, float saturation_mul);
+    void set_exposure(float light); // of the finished picture: 1 is the game's own, 2 is twice the light
     void set_texture_stochastic(uint32_t tex_id, bool enabled);
     // Textures the port reworks as they load, from the user's original data (nothing is shipped):
     // lcs_stochastic.cpp names the next upload right before the game's uploadPVRTexture, on the

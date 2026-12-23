@@ -27,6 +27,9 @@ constexpr Key kKeys[] = {
     {"display.scale", &RuntimeSettings::display_scale, 0, 4},
     {"display.msaa", &RuntimeSettings::display_msaa, 1, 8},
     {"display.fps", &RuntimeSettings::display_fps, 0, 500},
+    {"display.timing", &RuntimeSettings::display_timing, 0, 1},
+    {"display.cutscene_bars", &RuntimeSettings::cutscene_bars, 0, 1},
+    {"game.background", &RuntimeSettings::background, 0, 2},
     {"display.vsync", &RuntimeSettings::display_vsync, 0, 1},
     {"display.fps_counter", &RuntimeSettings::display_fps_counter, 0, 2},
     {"game.language", &RuntimeSettings::game_language, 0, 7},
@@ -40,6 +43,7 @@ constexpr Key kKeys[] = {
     {"display.aniso", &RuntimeSettings::display_aniso, 0, 16},
     {"graphics.ipad_shadows", &RuntimeSettings::ipad_shadows, 0, 1},
     {"graphics.stochastic_textures", &RuntimeSettings::stochastic_textures, 0, 2},
+    {"graphics.exposure", &RuntimeSettings::exposure, 0, 200},
     {"graphics.color_grading", &RuntimeSettings::color_grading, 0, 1},
     {"graphics.brightness", &RuntimeSettings::brightness, 0, 100},
     {"graphics.contrast", &RuntimeSettings::contrast, 0, 100},
@@ -67,6 +71,7 @@ constexpr Key kKeys[] = {
     {"audio.volume", &RuntimeSettings::audio_volume, 0, 100},
     {"audio.music_volume", &RuntimeSettings::audio_music, 0, 100},
     {"audio.sfx_volume", &RuntimeSettings::audio_sfx, 0, 100},
+    {"audio.output", &RuntimeSettings::audio_output, 0, 2},
     {"mouse.free_aim", &RuntimeSettings::mouse_free_aim, 0, 1},
     {"mouse.sensitivity", &RuntimeSettings::mouse_sensitivity, 10, 400},
     {"mouse.invert_y", &RuntimeSettings::mouse_invert_y, 0, 1},
@@ -118,9 +123,8 @@ const std::map<std::string, std::string>& aliases() {
 
 // The Vice City Stories launcher's settings (this launcher began as its copy): nothing in this game reads them.
 const std::set<std::string>& obsolete() {
-    static const std::set<std::string> k = {
-        "display.cutscene_bars", "display.timing", "graphics.exposure", "memory.streaming", "world.crowd_bands",
-        "world.fps_target", "world.distant_traffic", "world.distant_crowds", "audio.output", "game.background",
+    static const std::set<std::string> k = { "memory.streaming", "world.crowd_bands",
+        "world.fps_target", "world.distant_traffic", "world.distant_crowds",
         "enhance.prompt_style", "enhance.driveby_rate", "pad.ds_speaker",
     };
     return k;

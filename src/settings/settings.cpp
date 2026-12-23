@@ -1,11 +1,13 @@
 #include "settings/settings.h"
 #include "settings/settings_io.h"
+#include "audio/audio_system.h"
 #include "audio/dualsense_haptics.h"
 
 #include "core/config.h"
 #include "game/lcs_distance.h"
 #include "game/lcs_world_hd.h"
 #include "graphics/render_bridge.h"
+#include "graphics/scene_target.h"
 #include "graphics/window.h"
 #include "input/input_system.h"
 #include "input/mouse_aim.h"
@@ -59,11 +61,24 @@ bool save(const std::string& path) {
     return write_ini(path, g_settings);
 }
 
+void apply_color_grading() {
+    auto& bridge = lcs::graphics::RenderBridge::instance();
+    if (!g_settings.color_grading) {
+        bridge.set_color_grading(1.0f, 1.0f, 1.0f);
+        return;
+    }
+    // Brightness: 1 at the default 62%. Contrast and saturation: 1.12 and 1.24 at the default 50%.
+    bridge.set_color_grading(1.0f + static_cast<float>(g_settings.brightness - 62) * 0.0060f,
+                             0.80f + static_cast<float>(g_settings.contrast) * 0.0064f,
+                             0.60f + static_cast<float>(g_settings.saturation) * 0.0128f);
+}
+
 void apply_live() {
     // Sync to core g_config
     lcs::core::g_config.fullscreen = (g_settings.display_window == 0);
     lcs::core::g_config.vsync = (g_settings.display_vsync != 0);
     lcs::core::g_config.max_fps = g_settings.display_fps;
+    lcs::audio::set_output_mode(g_settings.audio_output);
     lcs::core::g_config.brightness = g_settings.brightness;
     lcs::core::g_config.contrast = g_settings.contrast;
     lcs::core::g_config.saturation = g_settings.saturation;
@@ -88,18 +103,8 @@ void apply_live() {
     if (const char* e = std::getenv("LCS_SCALE"); e && *e) scale = std::atoi(e); // A/B tests
     lcs::graphics::RenderBridge::instance().set_scene_quality(msaa, scale);
 
-    // Apply iPad Color Grading
-    if (g_settings.color_grading) {
-        const float bri_norm = static_cast<float>(g_settings.brightness) / 100.0f;
-        const float con_norm = static_cast<float>(g_settings.contrast) / 100.0f;
-        const float sat_norm = static_cast<float>(g_settings.saturation) / 100.0f;
-        const float bri_mul = 0.70f + bri_norm * 0.60f;
-        const float con_mul = 0.80f + con_norm * 0.64f;
-        const float sat_mul = 0.60f + sat_norm * 1.28f;
-        lcs::graphics::RenderBridge::instance().set_color_grading(bri_mul, con_mul, sat_mul);
-    } else {
-        lcs::graphics::RenderBridge::instance().set_color_grading(1.0f, 1.0f, 1.0f);
-    }
+    apply_color_grading();
+    lcs::graphics::RenderBridge::instance().set_exposure(lcs::graphics::gfx::exposure_from_setting(g_settings.exposure));
 
     // Apply Controls (Free Aim, Mouse Sensitivity, Invert Y, DualSense USB Haptics)
     lcs::input::PCControls::instance().options_mut().free_aim = (g_settings.mouse_free_aim != 0);

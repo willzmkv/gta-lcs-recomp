@@ -3,6 +3,12 @@
 
 using namespace lcs::graphics::gfx;
 
+LCS_TEST(exposure_from_the_setting) {
+    EXPECT_EQ(exposure_from_setting(100), 1.0f); // the pass does not run
+    EXPECT_EQ(exposure_from_setting(200), 2.0f);
+    EXPECT_EQ(exposure_from_setting(0), 0.5f);
+}
+
 LCS_TEST(quality_from_settings) {
     EXPECT_TRUE((scene_quality_from_settings(1, 0) == SceneQuality{1, 1}));
     EXPECT_TRUE(scene_quality_from_settings(1, 0).direct());

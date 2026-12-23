@@ -12,6 +12,9 @@ struct RuntimeSettings {
     int display_aspect = 0;       // 0 = Auto, 169 = 16:9, 219 = 21:9, 43 = 4:3
     int display_hud = 2;          // 0 = Stretched, 1 = Centered 4:3, 2 = Widescreen
     int display_fps = 0;          // 0 = Monitor V-Sync / Unlimited, 30, 60, 120, 144, 240
+    int display_timing = 1;       // 0 = Original: the game at 30 FPS, 1 = Independent: at the frame rate limit
+    int cutscene_bars = 0;        // 1 = black bars in the cutscenes, as on the PS2; the mobile game has none on a wide screen
+    int background = 0;           // Without focus: 0 = keep running, 1 = mute, 2 = pause
     int display_vsync = 1;        // 0 = Off, 1 = On
     int display_fps_counter = 0;  // 0 = Off, 1 = Simple, 2 = Detailed
     int game_language = 0;        // 0=EN, 1=FR, 2=DE, 3=IT, 4=ES, 5=RU, 6=JA, 7=PT-BR
@@ -29,6 +32,7 @@ struct RuntimeSettings {
     int display_aniso = 16;       // 0, 2, 4, 8, 16
     int ipad_shadows = 1;         // 0 = Off, 1 = Dynamic iPad Shadows (_SDWMAP)
     int stochastic_textures = 1;  // 0 = Off, 1 = SkyGfx (linear blend), 2 = Sharpened blend (more contrast)
+    int exposure = 100;           // 0..200 (100 = the game's own)
     int color_grading = 1;        // 0 = Off, 1 = iPad Retina Color Grading
     int brightness = 62;          // 0..100
     int contrast = 50;            // 0..100
@@ -60,6 +64,7 @@ struct RuntimeSettings {
     int audio_volume = 100;       // 0..100
     int audio_music = 100;        // 0..100
     int audio_sfx = 100;          // 0..100
+    int audio_output = 0;         // 0 = Stereo, 1 = Mono, 2 = Left and right swapped
 
     // Controls
     int mouse_free_aim = 1;       // 0 = Off, 1 = On (1:1 Free Aim)
@@ -96,6 +101,9 @@ struct RuntimeSettings {
 };
 
 RuntimeSettings& get();
+
+// The colour grading the settings ask of the renderer (tools/ipad_shaders.py: the world, models and water).
+void apply_color_grading();
 bool load(const std::string& path = "lcs.ini");
 bool save(const std::string& path = "lcs.ini");
 void apply_live();

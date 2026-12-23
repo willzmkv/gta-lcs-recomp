@@ -34,6 +34,7 @@ namespace {
 constexpr const char* kWindowClassName = "GTALCSNativeWindowClass";
 
 struct WindowState {
+    bool focused = true; // SDL windows; Windows is asked directly
 #if defined(LCS_PLATFORM_WINDOWS)
     HWND hwnd = nullptr;
     HINSTANCE hinstance = nullptr;
@@ -974,6 +975,12 @@ bool poll_window_events() {
                 }
                 break;
             }
+            case SDL_EVENT_WINDOW_FOCUS_GAINED:
+                g_win.focused = true;
+                break;
+            case SDL_EVENT_WINDOW_FOCUS_LOST:
+                g_win.focused = false;
+                break;
             case SDL_EVENT_KEY_DOWN:
             case SDL_EVENT_KEY_UP: {
                 const bool down = (ev.type == SDL_EVENT_KEY_DOWN);
@@ -1257,6 +1264,22 @@ bool get_pending_resize(uint32_t& out_w, uint32_t& out_h) {
 
 bool is_window_open() {
     return g_win.open;
+}
+
+bool is_window_in_background() {
+    // LCS_DIAG_BACKGROUND=from,to: in the background between those seconds of the run (tests)
+    static const char* s_diag = std::getenv("LCS_DIAG_BACKGROUND");
+    if (s_diag) {
+        static const auto s_start = std::chrono::steady_clock::now();
+        const double t = std::chrono::duration<double>(std::chrono::steady_clock::now() - s_start).count();
+        const char* comma = std::strchr(s_diag, ',');
+        return comma && t >= std::atof(s_diag) && t < std::atof(comma + 1);
+    }
+    if (hidden_window_mode() || !g_win.open) return false;
+#if defined(LCS_PLATFORM_WINDOWS)
+    if (g_win.hwnd) return GetForegroundWindow() != g_win.hwnd;
+#endif
+    return !g_win.focused;
 }
 
 void set_fullscreen(bool fullscreen) {

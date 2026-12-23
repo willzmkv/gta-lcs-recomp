@@ -1045,6 +1045,16 @@ void RenderBridge::set_vsync_enabled(bool enabled) {
     m_vsync_enabled = enabled;
 }
 
+void RenderBridge::set_exposure(float light) {
+#if defined(LCS_HAS_GPU_BACKEND)
+    if (m_backend == gfx::active_backend()) {
+        gfx::set_exposure(light);
+    }
+#else
+    (void)light;
+#endif
+}
+
 void RenderBridge::set_color_grading(float brightness_mul, float contrast_mul, float saturation_mul) {
 #if defined(LCS_HAS_GPU_BACKEND)
     if (m_backend == gfx::active_backend()) {

@@ -481,7 +481,7 @@ namespace launcher::perf
 
         bool sameWeight(const lcs::settings::RuntimeSettings &a, const lcs::settings::RuntimeSettings &b)
         {
-            return a.display_fps == b.display_fps && a.display_vsync == b.display_vsync && a.display_msaa == b.display_msaa &&
+            return a.display_timing == b.display_timing && a.display_fps == b.display_fps && a.display_vsync == b.display_vsync && a.display_msaa == b.display_msaa &&
                    a.display_scale == b.display_scale &&
                    a.world_hd_radius == b.world_hd_radius && a.view_distance == b.view_distance &&
                    a.detail_distance == b.detail_distance && a.population_distance == b.population_distance &&
@@ -511,7 +511,7 @@ namespace launcher::perf
         const Session &bench = benchResult(gameDir);
         const Session &last = lastSession(gameDir);
         // the frame-rate ceiling these settings set: the limit, or the screen's rate with V-Sync
-        float cap = s.display_fps > 0 ? float(s.display_fps) : 1e9f;
+        float cap = s.display_timing == 0 ? 30.0f : s.display_fps > 0 ? float(s.display_fps) : 1e9f;
         if (s.display_vsync)
             cap = std::min(cap, refreshHz > 1 ? refreshHz : 60.0f);
 
@@ -545,7 +545,8 @@ namespace launcher::perf
             e.measuredAt = bench.time;
             const float benchPixels = std::max(1.0f, float(bench.width) * float(bench.height));
             const float gpuBusy = bench.gpuPct >= 0 ? std::clamp(bench.gpuPct / 100.0f, 0.01f, 1.0f) : 0.1f;
-            float benchCap = bench.settings.display_fps > 0 ? float(bench.settings.display_fps) : 1e9f;
+            float benchCap = bench.settings.display_timing == 0 ? 30.0f
+                             : bench.settings.display_fps > 0 ? float(bench.settings.display_fps) : 1e9f;
             if (bench.settings.display_vsync)
                 benchCap = std::min(benchCap, refreshHz > 1 ? refreshHz : 60.0f);
             const bool benchCapped = bench.avgFps >= benchCap * 0.95f;

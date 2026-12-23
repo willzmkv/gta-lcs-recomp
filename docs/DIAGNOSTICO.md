@@ -50,6 +50,8 @@ Todas são lidas por `lcs.exe` (`src/core/main.cpp`, salvo indicação).
 | `LCS_HUD_TIMERS=0` | Mantém os timers/contadores na posição do mobile (à esquerda do HUD) em vez de abaixo dele |
 | `--width W --height H` | Argumentos do `lcs.exe`: tamanho da janela (útil no rig: `--width 3840 --height 1620` reproduz o 21:9 do usuário) |
 | `LCS_LARGE_OBJ_FAR=0` | Desliga a regra de objetos grandes (raio de colisão ≥ 15 m desenhados até 30× o raio, máx. 1500 m; `src/game/lcs_distance.cpp`, `large_object_far`) |
+| `LCS_SET="chave=valor;…"` | Opções do `lcs.ini` só nesta execução |
+| `LCS_DIAG_BACKGROUND=a,b` | Finge que outra janela está em uso entre os segundos `a` e `b` (`game.background`) |
 | `LCS_STOCHASTIC=0\|1\|2` | Sobrepõe `graphics.stochastic_textures` do `lcs.ini` (A/B): `0` desligado, `1` SkyGfx (mistura linear), `2` pesos aguçados (`w⁴`, mais contraste) |
 | `LCS_DIAG_TEXNAMES=1` | Loga cada textura enviada uma vez (`[TexName] Textures_ETC_LOD/<txd>/<nome>.pvr`, com `stochastic` se está na lista branca; `src/game/lcs_stochastic.cpp`) |
 | `LCS_SIREN_TAP_FIX=0` | Desliga a sirene/buzina por tempo (toque < 233 ms alterna a sirene, segurar toca a buzina; `src/game/lcs_physics_timing.cpp`) |

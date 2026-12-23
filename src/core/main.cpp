@@ -212,25 +212,11 @@ static void setup_pc_display_menu_options(const lcs::cpu::ElfImage& image_game,
     auto* sat_slider_ptr = reinterpret_cast<float*>(load_bias + 0x81fd04ULL);
     auto* bri_slider_ptr = reinterpret_cast<int32_t*>(bri_sym);
 
-    auto apply_color_grading_from_sliders = [bri_slider_ptr, con_slider_ptr, sat_slider_ptr]() {
-        const float bri_raw = static_cast<float>(std::clamp(*bri_slider_ptr, 51, 511));
-        const float con_norm = std::clamp(*con_slider_ptr, 0.0f, 1.0f);
-        const float sat_norm = std::clamp(*sat_slider_ptr, 0.0f, 1.0f);
-        // At default brightness 336 (62%), GPU brightness multiplier is 1.0f; range [51..511] maps smoothly to [0.68f..1.28f].
-        const float bri_mul = 1.0f + ((bri_raw - 336.0f) / 460.0f) * 0.60f;
-        // At default contrast 0.50 (50%), GPU contrast multiplier is 1.12f; range [0.0..1.0] maps to [0.80f..1.44f].
-        const float con_mul = 0.80f + con_norm * 0.64f;
-        // At default saturation 0.50 (50%), GPU saturation multiplier is 1.24f; range [0.0..1.0] maps to [0.60f..1.88f].
-        const float sat_mul = 0.60f + sat_norm * 1.28f;
-        lcs::graphics::RenderBridge::instance().set_color_grading(bri_mul, con_mul, sat_mul);
-    };
-
-    auto sync_color_sliders_from_config = [bri_slider_ptr, con_slider_ptr, sat_slider_ptr, apply_color_grading_from_sliders]() {
+    auto sync_color_sliders_from_config = [bri_slider_ptr, con_slider_ptr, sat_slider_ptr]() {
         const int bri_pct = std::clamp(lcs::core::g_config.brightness, 0, 100);
         *bri_slider_ptr = 51 + static_cast<int32_t>(std::lround((static_cast<float>(bri_pct) / 100.0f) * 460.0f));
         *con_slider_ptr = std::clamp(static_cast<float>(lcs::core::g_config.contrast) / 100.0f, 0.0f, 1.0f);
         *sat_slider_ptr = std::clamp(static_cast<float>(lcs::core::g_config.saturation) / 100.0f, 0.0f, 1.0f);
-        apply_color_grading_from_sliders();
     };
     sync_color_sliders_from_config();
 
@@ -2326,6 +2312,25 @@ int main(int argc, char* argv[]) {
                     break;
                 }
             }
+            // game.background: what the game does while another window has the focus. The videos only go silent.
+            if (!headless) {
+                bool closed = false;
+                bool background = lcs::graphics::is_window_in_background();
+                while (background && lcs::settings::get().background == 2 && !lcs::os::JNIBridge::instance().is_video_playing()) {
+                    lcs::audio::set_background_mode(lcs::audio::BackgroundMode::Paused);
+                    std::this_thread::sleep_for(std::chrono::milliseconds(30));
+                    if (!lcs::graphics::poll_window_events()) {
+                        closed = true;
+                        break;
+                    }
+                    background = lcs::graphics::is_window_in_background();
+                    last_time = std::chrono::steady_clock::now();
+                    next_frame_deadline = last_time;
+                }
+                if (closed) break;
+                lcs::audio::set_background_mode(background && lcs::settings::get().background != 0
+                                                    ? lcs::audio::BackgroundMode::Muted : lcs::audio::BackgroundMode::Normal);
+            }
             const auto frame_start = std::chrono::steady_clock::now();
             // Advance any active full-motion video playback and pass newly decoded frames to renderer.
             lcs::os::JNIBridge::instance().update_video(smoke_test);
@@ -2475,7 +2480,7 @@ int main(int argc, char* argv[]) {
                 const bool diag_verify = (std::getenv("LCS_DIAG_VERIFY") != nullptr);
                 const bool win_focused = diag_verify || (hwnd_focus && GetForegroundWindow() == hwnd_focus);
 #else
-                const bool win_focused = true;
+                const bool win_focused = !lcs::graphics::is_window_in_background();
 #endif
                 pc_controls.poll_frame(win_focused, blocking_ctrl_ctx);
                 if (pc_controls.consume_map_request() && lcs::game::LCSTrainer::instance().is_in_gameplay() &&
@@ -2850,7 +2855,7 @@ int main(int argc, char* argv[]) {
                     } else if (in_mm && !s_entered_mm) {
                         static int s_mm_wait = 0;
                         if (++s_mm_wait == 30) {
-                            lcs::graphics::capture_window_bmp("scratch/diag_mm.bmp");
+                            lcs::graphics::gfx::request_screenshot("scratch/diag_mm.bmp");
                         }
                         if (s_mm_wait >= 90) {
                             s_entered_mm = true;
@@ -2883,21 +2888,21 @@ int main(int argc, char* argv[]) {
                             } else if (s_cut_stage == 10 && s_stage_t >= 2.5f) {
                                 s_cut_stage = 11;
                                 dump_cut_objs("HOMSWET_2S");
-                                lcs::graphics::capture_window_bmp("scratch/diag_homswet_2s.bmp");
+                                lcs::graphics::gfx::request_screenshot("scratch/diag_homswet_2s.bmp");
                                 break;
                             }
                         } else if (s_cut_stage == 0 && s_stage_t >= 24.0f) {
                             s_cut_stage = 1;
                             dump_cut_objs("INTRO_24S");
-                            lcs::graphics::capture_window_bmp("scratch/diag_intro_24s.bmp");
+                            lcs::graphics::gfx::request_screenshot("scratch/diag_intro_24s.bmp");
                         } else if (s_cut_stage == 1 && s_stage_t >= 29.0f) {
                             s_cut_stage = 2;
                             dump_cut_objs("INTRO_29S");
-                            lcs::graphics::capture_window_bmp("scratch/diag_intro_29s.bmp");
+                            lcs::graphics::gfx::request_screenshot("scratch/diag_intro_29s.bmp");
                         } else if (s_cut_stage == 2 && s_stage_t >= 34.0f) {
                             s_cut_stage = 3;
                             dump_cut_objs("INTRO_34S");
-                            lcs::graphics::capture_window_bmp("scratch/diag_intro_34s.bmp");
+                            lcs::graphics::gfx::request_screenshot("scratch/diag_intro_34s.bmp");
                             lcs::input::InputSystem::instance().queue_joy_button_down(0, 0);
                         } else if (s_cut_stage == 3 && s_stage_t >= 34.25f) {
                             lcs::input::InputSystem::instance().queue_joy_button_up(0, 0);
@@ -2905,15 +2910,15 @@ int main(int argc, char* argv[]) {
                         } else if (s_cut_stage == 10 && s_stage_t >= 2.0f) {
                             s_cut_stage = 11;
                             dump_cut_objs("HOMSWET_2S");
-                            lcs::graphics::capture_window_bmp("scratch/diag_homswet_2s.bmp");
+                            lcs::graphics::gfx::request_screenshot("scratch/diag_homswet_2s.bmp");
                         } else if (s_cut_stage == 11 && s_stage_t >= 5.0f) {
                             s_cut_stage = 12;
                             dump_cut_objs("HOMSWET_5S");
-                            lcs::graphics::capture_window_bmp("scratch/diag_homswet_5s.bmp");
+                            lcs::graphics::gfx::request_screenshot("scratch/diag_homswet_5s.bmp");
                         } else if (s_cut_stage == 12 && s_stage_t >= 8.0f) {
                             s_cut_stage = 13;
                             dump_cut_objs("HOMSWET_8S");
-                            lcs::graphics::capture_window_bmp("scratch/diag_homswet_8s.bmp");
+                            lcs::graphics::gfx::request_screenshot("scratch/diag_homswet_8s.bmp");
                             lcs::input::InputSystem::instance().queue_joy_button_down(0, 0);
                         } else if (s_cut_stage == 13 && s_stage_t >= 8.25f) {
                             lcs::input::InputSystem::instance().queue_joy_button_up(0, 0);
@@ -2925,7 +2930,7 @@ int main(int argc, char* argv[]) {
                         if (s_stage_t >= 4.0f) {
                             s_cut_stage = 20;
                             std::cout << "  [DiagCutscene] Reached open gameplay! draws=" << bridge.get_draw_call_count() << "\n" << std::flush;
-                            lcs::graphics::capture_window_bmp("scratch/diag_gameplay.bmp");
+                            lcs::graphics::gfx::request_screenshot("scratch/diag_gameplay.bmp");
                             break;
                         }
                     }
@@ -5745,10 +5750,6 @@ int main(int argc, char* argv[]) {
                     s_last_bri = cur_bri;
                     s_last_con = cur_con;
                     s_last_sat = cur_sat;
-                    const float bri_mul = 1.0f + ((static_cast<float>(cur_bri) - 336.0f) / 460.0f) * 0.60f;
-                    const float con_mul = 0.80f + cur_con * 0.64f;
-                    const float sat_mul = 0.60f + cur_sat * 1.28f;
-                    bridge.set_color_grading(bri_mul, con_mul, sat_mul);
                     if (had_prev) {
                         const int bri_pct = std::clamp(static_cast<int>(std::lround(((static_cast<float>(cur_bri) - 51.0f) / 460.0f) * 100.0f)), 0, 100);
                         const int con_pct = std::clamp(static_cast<int>(std::lround(cur_con * 100.0f)), 0, 100);
@@ -5765,6 +5766,11 @@ int main(int argc, char* argv[]) {
                             lcs::core::g_config.saturation = sat_pct;
                             lcs::core::save_config_setting("gtalcs/lcs.conf", "saturation", std::to_string(sat_pct));
                         }
+                        auto& cs = lcs::settings::get();
+                        cs.brightness = bri_pct;
+                        cs.contrast = con_pct;
+                        cs.saturation = sat_pct;
+                        lcs::settings::apply_color_grading();
                     }
                 }
             }
@@ -5826,7 +5832,9 @@ int main(int argc, char* argv[]) {
                     s_prof_frames = 0;
                 }
             }
-            int active_cap_fps = lcs::core::g_config.max_fps;
+            // display.timing 0: the game's own pace, 30 frames a second, whatever the limit and the screen.
+            const bool original_pace = lcs::settings::get().display_timing == 0;
+            int active_cap_fps = original_pace ? 30 : lcs::core::g_config.max_fps;
             if (lcs::core::g_config.vsync && active_cap_fps > 0) {
                 static int s_cached_hz = 0;
                 static auto s_hz_checked = std::chrono::steady_clock::now() - std::chrono::seconds(10);
@@ -5842,7 +5850,7 @@ int main(int argc, char* argv[]) {
 #endif
                 }
                 // Let DXGI Present(1) pace cleanly to monitor VBlank unless cap is an intentional divisor (e.g. 30 on 60/75Hz)
-                if (s_cached_hz <= 0 || active_cap_fps > (s_cached_hz / 2) + 2) {
+                if (!original_pace && (s_cached_hz <= 0 || active_cap_fps > (s_cached_hz / 2) + 2)) {
                     active_cap_fps = 0;
                 }
             }

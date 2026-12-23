@@ -47,7 +47,7 @@ constexpr uint64_t kGotFontInitPerFrameRva = 0x802b60ULL; // CFont::InitPerFrame
 constexpr uint64_t kGotFontPrintStringRva  = 0x8030b8ULL; // CFont::PrintString(float, float, uint16_t*, int*)
 constexpr uint64_t kGotFontDetailsRva      = 0x7fbbd8ULL; // CFont::Details*
 constexpr uint64_t kGotDrawBordersRva      = 0x801d68ULL; // CCamera::DrawBordersForWideScreen()
-constexpr uint64_t kGotPrefsWideScreenRva  = 0x7f9698ULL; // CMenuManager::m_PrefsUseWideScreen*
+constexpr uint64_t kBordersWideCheckRva    = 0x327f88ULL; // DrawBordersForWideScreen: cbnz m_PrefsUseWideScreen -> no bars
 
 constexpr uint64_t kRaHudCutsceneSub  = 0x4818a4ULL; // CHud::Draw letterbox subtitle
 constexpr uint64_t kRaHudGameplaySub  = 0x4817ecULL; // CHud::Draw gameplay subtitle
@@ -175,10 +175,10 @@ bool is_russian_active() {
            (*reinterpret_cast<const uint8_t*>(g_using_russian_addr) != 0);
 }
 
+// Returns the camera for the game to draw its bars, or 0 not to (display.cutscene_bars).
 uint64_t handle_draw_borders(const uint64_t* args) {
-    if (!args || !args[0] || !g_load_bias) return 0;
-    const auto* ws_ptr = *reinterpret_cast<const uint8_t* const*>(g_load_bias + kGotPrefsWideScreenRva);
-    if (ws_ptr && *ws_ptr != 0) return 0;
+    if (!args || !args[0] || !g_load_bias) return args ? args[0] : 0;
+    if (!lcs::settings::get().cutscene_bars) return 0;
     const float red = *reinterpret_cast<const float*>(args[0] + 0x154ULL);
     // Exact formula from CCamera::DrawBordersForWideScreen (0x327ff4..0x32801c):
     // top_y_448 = (-red / 100.0f) * 224.0f + 448.0f - 46.0f
@@ -187,7 +187,7 @@ uint64_t handle_draw_borders(const uint64_t* args) {
     std::lock_guard<std::mutex> lk(g_sub_mutex);
     g_letterbox_active = true;
     g_letterbox_top_frac = top_frac;
-    return 0;
+    return args[0];
 }
 
 void patch_bytes(lcs::cpu::DynarmicCore& cpu, uint64_t guest_va, const void* src, size_t sz) {
@@ -922,14 +922,21 @@ void install_hooks(const lcs::cpu::ElfImage& image_game, lcs::cpu::DynarmicCore&
         0xf9000be0u, // 0x04: str x0, [sp, #16]
         0x58000110u, // 0x08: ldr x16, +0x20 -> 0x28 (hle_borders)
         0xd63f0200u, // 0x0c: blr x16
-        0xf9400be0u, // 0x10: ldr x0, [sp, #16]
-        0xa8c27bfdu, // 0x14: ldp x29, x30, [sp], #32
+        0xa8c27bfdu, // 0x10: ldp x29, x30, [sp], #32
+        0xb4000060u, // 0x14: cbz x0, +0xc -> 0x20 (no bars)
         0x580000d0u, // 0x18: ldr x16, +0x18 -> 0x30 (orig_borders)
         0xd61f0200u, // 0x1c: br  x16
-        0xd503201fu, // 0x20: nop
+        0xd65f03c0u, // 0x20: ret
         0xd503201fu, // 0x24: nop
     };
     std::memcpy(code + 0x200, stub_borders, sizeof(stub_borders));
+    // The mobile game leaves the bars out on a wide screen; here display.cutscene_bars decides, so its check goes.
+    if (const uint64_t check = load_bias + kBordersWideCheckRva; *reinterpret_cast<const uint32_t*>(check) == 0x35000668u) {
+        const uint32_t nop = 0xd503201fu;
+        patch_bytes(cpu, check, &nop, sizeof(nop));
+    } else {
+        std::cerr << "  [Subtitles] Unknown DrawBordersForWideScreen: no cutscene bars on a wide screen.\n";
+    }
     std::memcpy(code + 0x228, &hle_borders, sizeof(uint64_t));
     std::memcpy(code + 0x230, &orig_borders, sizeof(uint64_t));
 

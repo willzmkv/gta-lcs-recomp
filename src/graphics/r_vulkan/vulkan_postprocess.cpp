@@ -305,6 +305,7 @@ constexpr PostprocessPipeline kFullscreenPipelines[] = {
     {&VulkanState::pp_menu_blur_up_pipe, kMenuBlurUpPS, "pp_menu_blur_up"},
     {&VulkanState::pp_video_pipe, kVideoPS, "pp_video"},
     {&VulkanState::pp_scene_downscale_pipe, gfx::kSceneDownscalePS, "pp_scene_downscale"},
+    {&VulkanState::pp_exposure_pipe, gfx::kExposurePS, "pp_exposure"},
 };
 
 bool ensure_postprocess_pipelines(VkFormat format) {
@@ -518,6 +519,16 @@ void draw_rain_droplets() {
     draw_pass({main.view, g_vk.main_extent}, g_vk.pp_rain_droplet_pipe, cb_data, sizeof(cb_data),
               &g_vk.pp_scene_copy, nullptr, nullptr, true, &vb_slice, static_cast<uint32_t>(vert_count));
     g_vk.rain_droplets_drawn_this_frame = true;
+}
+
+void draw_exposure() {
+    if (g_vk.exposure == 1.0f || !scene_pass_allowed() || !ensure_postprocess_targets() || !g_vk.pp_exposure_pipe) return;
+    end_rendering_if_active();
+    const MainTarget main = main_target();
+    copy_main_to(g_vk.frames[g_vk.frame_idx].cmd, main, g_vk.pp_scene_copy);
+    begin_main_pass_target(main);
+    const float cb[4] = {g_vk.exposure, 0.0f, 0.0f, 0.0f};
+    draw_pass({main.view, g_vk.main_extent}, g_vk.pp_exposure_pipe, cb, sizeof(cb), &g_vk.pp_scene_copy, nullptr, nullptr, false);
 }
 
 void draw_menu_blur(float amount) {
@@ -758,6 +769,7 @@ void draw_frame_overlays() {
         return;
     }
     draw_rain_droplets(); // when the PS2 pass did not run this frame
+    draw_exposure();
     paint_content_bars();
     if (g_vk.pre_overlay_hook) g_vk.pre_overlay_hook();
     draw_menu_blur(lcs::ui_overlay::menu_backdrop_blur());

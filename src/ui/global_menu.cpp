@@ -2774,7 +2774,19 @@ namespace ui
                          "LIMITE DE FPS", "Define a taxa máxima de quadros por segundo do jogo em tempo real.");
                 toggleRow("##vsy", "Sincronização vertical (V-Sync)", cfg.display_vsync,
                           "SINCRONIZAÇÃO VERTICAL", "Sincroniza a apresentação de quadros com o monitor para evitar screen tearing.");
+                static const char *kTimeO[] = {"Independente", "Original (30 FPS)"};
+                static const int kTimeV[] = {1, 0};
+                cycleRow("##time", "Ritmo do jogo", cfg.display_timing, kTimeO, kTimeV, 2,
+                         "RITMO DO JOGO", "Independente: o jogo segue o limite de FPS. Original (30 FPS): roda a 30 quadros por segundo, como no PlayStation 2.");
+                toggleRow("##bars", "Barras pretas nas cutscenes", cfg.cutscene_bars,
+                          "BARRAS NAS CUTSCENES", "Mostra barras pretas em cima e embaixo durante as cutscenes, como no PlayStation 2.");
+                static const char *kBgO[] = {"Continua", "Continua sem som", "Pausa"};
+                static const int kBgV[] = {0, 1, 2};
+                cycleRow("##bg", "Jogo em segundo plano", cfg.background, kBgO, kBgV, 3,
+                         "JOGO EM SEGUNDO PLANO", "O que acontece quando você usa outra janela: o jogo continua, continua sem som ou pausa.");
                 section("CALIBRAGEM DE COR (IPAD RETINA)");
+                sliderRow("##exp", "Exposição", cfg.exposure, 0, 200, 5, "%",
+                          "EXPOSIÇÃO", "Quantidade de luz na imagem: 0% é metade, 100% é a do jogo e 200% é o dobro. Não depende do Color Grading.");
                 toggleRow("##cg", "Color Grading iPad Retina", cfg.color_grading,
                           "COLOR GRADING IPAD", "Aplica a calibração de contraste e cores aprimorada dos shaders de iPad.");
                 sliderRow("##bri", "Calibragem do brilho", cfg.brightness, 0, 100, 2, "%",
@@ -2967,6 +2979,12 @@ namespace ui
                           "MÚSICA E RÁDIO", "Controla o volume das rádios e cutscenes de data_music.wad.");
                 sliderRow("##sfx", "Efeitos sonoros", cfg.audio_sfx, 0, 100, 5, "%",
                           "EFEITOS SONOROS", "Controla o volume de tiros, motores, sirenes e diálogos.");
+                {
+                    static const char *kOutO[] = {"Estéreo", "Mono", "Lados trocados"};
+                    static const int kOutV[] = {0, 1, 2};
+                    cycleRow("##out", "Saída de som", cfg.audio_output, kOutO, kOutV, 3,
+                             "SAÍDA DE SOM", "Estéreo, mono (o mesmo som nos dois lados) ou estéreo com os lados trocados.");
+                }
                 break;
             }
 

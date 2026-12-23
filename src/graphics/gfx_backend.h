@@ -86,6 +86,7 @@ inline void set_color_grading(float brightness, float contrast, float saturation
     LCS_GFX_CALL(set_d3d12_color_grading(brightness, contrast, saturation),
                  set_vulkan_color_grading(brightness, contrast, saturation));
 }
+inline void set_exposure(float light) { LCS_GFX_CALL(set_d3d12_exposure(light), set_vulkan_exposure(light)); }
 inline void set_stochastic_mode(int mode) {
     LCS_GFX_CALL(set_d3d12_stochastic_mode(mode), set_vulkan_stochastic_mode(mode));
 }

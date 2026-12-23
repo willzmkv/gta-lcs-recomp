@@ -44,6 +44,9 @@ bool get_pending_resize(uint32_t& out_w, uint32_t& out_h);
 // Returns true if the window is currently alive and not closed.
 bool is_window_open();
 
+// Another window has the keyboard. Never for a hidden (test) window.
+bool is_window_in_background();
+
 // Switches between borderless fullscreen and windowed mode, invoking any registered callback.
 void set_fullscreen(bool fullscreen);
 bool is_fullscreen();

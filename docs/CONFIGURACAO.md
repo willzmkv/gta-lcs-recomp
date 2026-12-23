@@ -15,6 +15,9 @@ ser sobrescritos.
 | `display.window` | 0..1 | 0 = tela cheia sem bordas, 1 = janela |
 | `display.fps` | 0..500 | Limite de FPS (0 = sem limite / V-Sync) |
 | `display.vsync` | 0..1 | V-Sync |
+| `display.timing` | 0..1 | 1 = o jogo segue o limite de FPS (padrão); 0 = ritmo original, 30 quadros por segundo |
+| `display.cutscene_bars` | 0..1 | 1 = barras pretas nas cutscenes, como no PS2; 0 = sem barras, como no celular em tela larga (padrão) |
+| `game.background` | 0..2 | Com outra janela em uso: 0 continua (padrão), 1 continua sem som, 2 pausa. Os vídeos só ficam sem som |
 | `display.fps_counter` | 0..2 | Desligado, simples, detalhado |
 | `display.renderer` | 0..1 | 0 = Direct3D 12, 1 = Vulkan. Lido ao abrir o jogo; se a API escolhida não iniciar, o jogo usa a outra. `LCS_RENDERER=d3d12` ou `vulkan` vale por cima. No Linux só existe Vulkan |
 | `display.msaa` | 1, 2, 4, 8 | Antisserrilhamento da cena 3D (1 = desligado; padrão 4) |
@@ -30,7 +33,8 @@ ser sobrescritos.
 |---|---|---|
 | `graphics.ipad_shadows` | 0..1 | Sombras dinâmicas do iPad (o ajuste do próprio jogo, `m_PrefsDynamicShadows`) |
 | `graphics.color_grading` (alias `graphics.post_process`) | 0..1 | Color grading Retina do iPad |
-| `graphics.brightness` / `contrast` / `saturation` | 0..100 | Ajustes de imagem |
+| `graphics.brightness` / `contrast` / `saturation` | 0..100 | Ajustes de imagem do mundo, dos modelos e da água, nos shaders do iPad (`tools/ipad_shaders.py`) |
+| `graphics.exposure` | 0..200 | Luz da imagem pronta, com o HUD: 0 = metade, 100 = a do jogo (padrão, sem passe extra), 200 = o dobro |
 | `graphics.texture_replacements` | 0..1 | Texturas dos mods (só elas; os outros arquivos do mod continuam valendo) |
 | `ps2.pipeline` | 0..1 | Liga o pipeline de efeitos do PS2 |
 | `ps2.timecycle` | 0..2 | 0 = iPad/Recomp, 1 = PS2 original, 2 = híbrido |
@@ -60,6 +64,7 @@ e gravadas no perfil de controles `gtalcs/controls.ini` a cada troca.
 | Chave | Faixa | Significado |
 |---|---|---|
 | `audio.volume`, `audio.music_volume` (alias `movie_volume`), `audio.sfx_volume` | 0..100 | Volumes. Música e efeitos usam o mixer do jogo (100% = 102 de 127, o padrão dele); o geral vale sobre a mixagem pronta |
+| `audio.output` | 0..2 | 0 = estéreo, 1 = mono, 2 = lados trocados |
 | `mouse.free_aim` | 0..1 | Mira livre 1:1 |
 | `mouse.sensitivity` | 10..400 | % |
 | `mouse.invert_y` | 0..1 | Só o mouse; o controle tem `pad.invert_y` |

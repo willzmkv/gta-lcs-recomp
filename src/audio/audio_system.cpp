@@ -4,9 +4,11 @@
 #include "settings/settings.h"
 
 #include <algorithm>
+#include <atomic>
 #include <deque>
 #include <iostream>
 #include <mutex>
+#include <utility>
 #include <vector>
 
 #if defined(LCS_HAS_SDL3)
@@ -36,6 +38,22 @@ void clear_video_audio() {
     s_video_pcm_fifo.clear();
 }
 
+static std::atomic<int> s_output_mode{0};
+static std::atomic<BackgroundMode> s_background{BackgroundMode::Normal};
+
+void set_output_mode(int mode) { s_output_mode.store(mode, std::memory_order_relaxed); }
+void set_background_mode(BackgroundMode mode) { s_background.store(mode, std::memory_order_relaxed); }
+
+void apply_output_mode(int16_t* stereo, size_t frame_count, int mode) {
+    if (mode == 1) {
+        for (size_t i = 0; i < frame_count; ++i) {
+            stereo[i * 2] = stereo[i * 2 + 1] = static_cast<int16_t>((stereo[i * 2] + stereo[i * 2 + 1]) / 2);
+        }
+    } else if (mode == 2) {
+        for (size_t i = 0; i < frame_count; ++i) std::swap(stereo[i * 2], stereo[i * 2 + 1]);
+    }
+}
+
 #if defined(LCS_HAS_SDL3)
 static SDL_AudioStream* s_audio_stream = nullptr;
 
@@ -49,6 +67,13 @@ static void SDLCALL audio_stream_callback(void* userdata, SDL_AudioStream* strea
 
     static thread_local std::vector<int16_t> mix_buffer;
     mix_buffer.resize(frame_count * 2);
+
+    const BackgroundMode background = s_background.load(std::memory_order_relaxed);
+    if (background == BackgroundMode::Paused) { // nothing advances: the sounds go on from here
+        std::fill(mix_buffer.begin(), mix_buffer.end(), int16_t(0));
+        SDL_PutAudioStreamData(stream, mix_buffer.data(), static_cast<int>(frame_count * 2 * sizeof(int16_t)));
+        return;
+    }
 
     OpenALBridge::instance().mix_samples(mix_buffer.data(), frame_count, 44100);
 
@@ -73,7 +98,8 @@ static void SDLCALL audio_stream_callback(void* userdata, SDL_AudioStream* strea
         const char* e = std::getenv("LCS_BENCHMARK");
         return e && e[0] == '1';
     }();
-    if (s_silent) std::fill(mix_buffer.begin(), mix_buffer.end(), int16_t(0));
+    apply_output_mode(mix_buffer.data(), frame_count, s_output_mode.load(std::memory_order_relaxed));
+    if (s_silent || background == BackgroundMode::Muted) std::fill(mix_buffer.begin(), mix_buffer.end(), int16_t(0));
     SDL_PutAudioStreamData(stream, mix_buffer.data(), static_cast<int>(frame_count * 2 * sizeof(int16_t)));
 }
 #endif

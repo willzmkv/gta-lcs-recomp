@@ -29,6 +29,7 @@ void set_vulkan_viewport(float x, float y, float width, float height, float min_
 void set_vulkan_scissor(int32_t x, int32_t y, uint32_t width, uint32_t height);
 void bind_vulkan_framebuffer(uint32_t fbo_id, uint32_t color_tex_id, uint32_t depth_tex_id,
                              uint32_t width, uint32_t height);
+void set_vulkan_exposure(float light);
 void set_vulkan_color_grading(float brightness_mul, float contrast_mul, float saturation_mul);
 void set_vulkan_texture_stochastic(uint32_t tex_id, bool enabled);
 void set_vulkan_stochastic_mode(int mode);

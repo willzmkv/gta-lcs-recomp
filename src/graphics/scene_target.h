@@ -75,6 +75,21 @@ inline constexpr const char* kSceneDownscalePS = R"(
     }
 )";
 
+// Exposure (graphics.exposure) of the finished picture: game and HUD, not the port's menus. 0..200 is half the light to
+// twice; at 100 the pass does not run.
+inline float exposure_from_setting(int setting) { return std::exp2(static_cast<float>(std::clamp(setting, 0, 200) - 100) / 100.0f); }
+
+// t0 is the picture, exposure.x the light: a power of 1 / 2.2 of it on the values.
+inline constexpr const char* kExposurePS = R"(
+    cbuffer ExposureCB : register(b0) { float4 exposure; };
+    Texture2D scene_tex : register(t0);
+    struct VSOut { float4 pos : SV_POSITION; float2 uv : TEXCOORD0; };
+    float4 main(VSOut i) : SV_TARGET {
+        float3 c = scene_tex.Load(int3(int2(i.pos.xy), 0)).rgb;
+        return float4(saturate(c * pow(exposure.x, 1.0f / 2.2f)), 1.0f);
+    }
+)";
+
 struct PixelRect {
     int32_t x = 0, y = 0, w = 0, h = 0;
     bool operator==(const PixelRect&) const = default;
