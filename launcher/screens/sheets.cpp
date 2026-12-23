@@ -1294,6 +1294,12 @@ namespace screens
                    "DENSIDADE DE PEDESTRES", "PEDESTRIAN DENSITY",
                    "Ajusta a quantidade de pedestres caminhando pelas calçadas de Liberty City.",
                    "Adjusts the density of pedestrians walking along Liberty City sidewalks.");
+            slider("#dtr", "Trânsito distante", "Distant Traffic", s.distant_traffic, 0, 100, 5, "%", "TRÂNSITO DISTANTE",
+                   "DISTANT TRAFFIC",
+                   "Carros nas ruas ao longe, além do trânsito real, com faróis à noite. São só desenhados: seguem as vias, sem "
+                   "física nem IA. 0% desliga.",
+                   "Cars on far roads, beyond the real traffic, with their lights on at night. They are only drawn: they follow "
+                   "the roads, without physics or AI. 0% turns it off.");
             cycle("#ftgt", "Meta de quadros por segundo", "Frame-Rate Target", s.fps_target,
                   {{0, "Desligado", "Off"}, {30, "30 FPS", "30 FPS"}, {45, "45 FPS", "45 FPS"}, {60, "60 FPS", "60 FPS"},
                    {75, "75 FPS", "75 FPS"}, {90, "90 FPS", "90 FPS"}, {120, "120 FPS", "120 FPS"}, {144, "144 FPS", "144 FPS"}},

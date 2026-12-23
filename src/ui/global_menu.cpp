@@ -2865,6 +2865,8 @@ namespace ui
                           "DENSIDADE DE TRÁFEGO", "Ajusta a quantidade de carros e motos circulando pelas ruas de Liberty City.");
                 sliderRow("##pedd", "Densidade de pedestres", cfg.ped_density, 0, 100, 5, "%",
                           "DENSIDADE DE PEDESTRES", "Ajusta a quantidade de pedestres caminhando pelas calçadas de Liberty City.");
+                sliderRow("##dtr", "Trânsito distante", cfg.distant_traffic, 0, 100, 5, "%",
+                          "TRÂNSITO DISTANTE", "Carros nas ruas ao longe, além do trânsito real, com faróis à noite. São só desenhados: seguem as vias, sem física nem IA. 0% desliga.");
                 static const char *kFtO[] = {"Desligado", "30 FPS", "45 FPS", "60 FPS", "75 FPS", "90 FPS", "120 FPS", "144 FPS"};
                 static const int kFtV[] = {0, 30, 45, 60, 75, 90, 120, 144};
                 cycleRow("##ftgt", "Meta de quadros por segundo", cfg.fps_target, kFtO, kFtV, 8,

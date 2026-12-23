@@ -24,6 +24,8 @@ public:
     // limit), and whether the player is playing (no menu, cutscene or pause).
     void frame_time(double period_ms, int limit_fps, bool playing);
     float frame_budget() const;
+    // Where the game's own traffic ends: metres from the camera.
+    float traffic_outer_radius() const;
     void adjust_fog_parameters(float in_out[4]) const;
 
     float last_lod_scale() const { return m_last_lod_scale; }

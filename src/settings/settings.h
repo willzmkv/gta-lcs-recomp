@@ -45,6 +45,7 @@ struct RuntimeSettings {
     int population_distance = 50; // 0..100 (Ped & traffic spawn/cull radius)
     int traffic_density = 50;     // 0..100
     int ped_density = 50;         // 0..100
+    int distant_traffic = 0;      // 0..100: cars drawn on the roads beyond the traffic the game simulates
     int fps_target = 0;           // 0 = off, else distances and population give way below this frame rate
     int streaming_memory = 128;   // 64..512 MiB (retained Rsl/world cache)
 

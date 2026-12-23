@@ -57,6 +57,7 @@
 #include "game/lcs_subtitles.h"
 #include "game/lcs_prompts.h"
 #include "game/lcs_driveby.h"
+#include "game/lcs_distant.h"
 #include "game/lcs_police_radio.h"
 #include "game/lcs_rain_droplets.h"
 #include "game/lcs_ps2_effects.h"
@@ -2021,6 +2022,7 @@ int main(int argc, char* argv[]) {
     lcs::game::free_camera::install(image_game, cpu);
     lcs::game::install_stochastic_texture_hooks(image_game, cpu);
     lcs::game::install_driveby_rate(image_game, cpu);
+    lcs::game::install_distant_life(image_game, cpu);
     lcs::game::save_thumbs::install(image_game, cpu);  // after physics timing: wraps its CHud::Draw wrapper
     lcs::subtitles::install_hooks(image_game, cpu);
     lcs::game::LCSTrainer::instance().install_brief_hooks(image_game, cpu);
