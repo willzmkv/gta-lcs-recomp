@@ -56,6 +56,7 @@ constexpr Key kKeys[] = {
     {"world.population_distance", &RuntimeSettings::population_distance, 0, 100},
     {"world.traffic_density", &RuntimeSettings::traffic_density, 0, 100},
     {"world.ped_density", &RuntimeSettings::ped_density, 0, 100},
+    {"world.fps_target", &RuntimeSettings::fps_target, 0, 240},
     {"world.streaming_memory", &RuntimeSettings::streaming_memory, 64, 512},
     {"ps2.pipeline", &RuntimeSettings::ps2_pipeline, 0, 1},
     {"ps2.timecycle", &RuntimeSettings::ps2_timecycle, 0, 2},
@@ -127,7 +128,7 @@ const std::map<std::string, std::string>& aliases() {
 // The Vice City Stories launcher's settings (this launcher began as its copy): nothing in this game reads them.
 const std::set<std::string>& obsolete() {
     static const std::set<std::string> k = { "memory.streaming", "world.crowd_bands",
-        "world.fps_target", "world.distant_traffic", "world.distant_crowds",
+        "world.distant_traffic", "world.distant_crowds",
     };
     return k;
 }

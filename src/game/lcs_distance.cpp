@@ -1,4 +1,5 @@
 #include "game/lcs_distance.h"
+#include "game/frame_budget.h"
 #include "game/vehicle_despawn_policy.h"
 #include "game/lcs_world_hd.h"
 
@@ -167,12 +168,25 @@ float map_slider_curve(int val, float min_s, float mid_s, float max_s) {
     return mid_s + (max_s - mid_s) * ((t - 50.0f) / 50.0f);
 }
 
+// world.fps_target. The budget changes only values the game reads as data; what is written into its code
+// (update_330m_patches) keeps the player's own values, because each new patch makes the JIT compile that code again.
+FrameBudget g_frame_budget;
+thread_local bool t_players_values = false;
+
+int budgeted_setting(int value, int floor) {
+    return t_players_values ? value : budgeted(value, floor, g_frame_budget.value());
+}
+int view_distance_now()   { return budgeted_setting(lcs::settings::get().view_distance, 35); }
+int detail_distance_now() { return budgeted_setting(lcs::settings::get().detail_distance, 30); }
+int traffic_density_now() { return budgeted_setting(lcs::settings::get().traffic_density, 25); }
+int ped_density_now()     { return budgeted_setting(lcs::settings::get().ped_density, 25); }
+
 float compute_view_scale() {
-    return map_slider_curve(lcs::settings::get().view_distance, 0.55f, 1.35f, 3.60f);
+    return map_slider_curve(view_distance_now(), 0.55f, 1.35f, 3.60f);
 }
 
 float compute_detail_scale() {
-    return map_slider_curve(lcs::settings::get().detail_distance, 0.50f, 1.15f, 3.25f);
+    return map_slider_curve(detail_distance_now(), 0.50f, 1.15f, 3.25f);
 }
 
 float compute_pop_dist_scale() {
@@ -180,11 +194,11 @@ float compute_pop_dist_scale() {
 }
 
 float compute_traffic_scale() {
-    return map_slider_curve(lcs::settings::get().traffic_density, 0.35f, 1.10f, 2.25f);
+    return map_slider_curve(traffic_density_now(), 0.35f, 1.10f, 2.25f);
 }
 
 float compute_ped_scale() {
-    return map_slider_curve(lcs::settings::get().ped_density, 0.35f, 1.10f, 2.20f);
+    return map_slider_curve(ped_density_now(), 0.35f, 1.10f, 2.20f);
 }
 
 template <typename T>
@@ -196,7 +210,7 @@ T* deref_got(uint64_t load_bias, uint64_t got_rva) {
 // Compute consistent effective draw distance for props, storefronts, fences, trees and small
 // buildings across [12m .. 300m) given their uncorrupted base LOD distance and detail_scale.
 float compute_prop_effective_dist(float raw_largest, float detail_scale) {
-    const int detail_dist = lcs::settings::get().detail_distance;
+    const int detail_dist = detail_distance_now();
     const float scaled = raw_largest * detail_scale;
     if (detail_dist >= 30 && raw_largest >= 12.0f && raw_largest < 300.0f) {
         const float prop_floor = map_slider_curve(detail_dist, 55.0f, 160.0f, 550.0f);
@@ -1430,7 +1444,7 @@ void LcsDistance::install(const lcs::cpu::ElfImage& image_game, lcs::cpu::Dynarm
 
     cpu.invalidate_cache(base_va, 0x4000);
     m_installed = true;
-    update_330m_patches(compute_view_scale());
+    update_330m_patches();
     sync_spawn_distances();
     apply_cull_fade_overrides(m_load_bias, compute_detail_scale(), lcs::settings::get().detail_distance);
     std::cout << "  [Distance] Installed view/detail/population/pool hooks (330m & 100m dyn clamps lifted, CullFade unlocked).\n";
@@ -1559,6 +1573,13 @@ void LcsDistance::on_get_lod_settings_post(uint64_t orig_ret_ptr) {
     sync_settings_now();
 }
 
+void LcsDistance::frame_time(double period_ms, int limit_fps, bool playing) {
+    if (playing) g_frame_budget.step(period_ms, lcs::settings::get().fps_target, limit_fps);
+    else g_frame_budget.skip();
+}
+
+float LcsDistance::frame_budget() const { return g_frame_budget.value(); }
+
 void LcsDistance::sync_settings_now() {
     if (!m_installed) return;
 
@@ -1569,7 +1590,7 @@ void LcsDistance::sync_settings_now() {
     const float ped_scale     = compute_ped_scale();
 
     {
-        const int detail_dist = lcs::settings::get().detail_distance;
+        const int detail_dist = detail_distance_now();
         auto* sp = reinterpret_cast<float*>(m_va_inv_detail_scale);
         sp[0] = 1.0f / std::max(0.1f, detail_scale);
         sp[1] = detail_scale;
@@ -1578,7 +1599,7 @@ void LcsDistance::sync_settings_now() {
         sp[4] = 300.0f;
         sp[5] = 0.1f;
     }
-    update_330m_patches(view_scale);
+    update_330m_patches();
     sync_spawn_distances();
     apply_cull_fade_overrides(m_load_bias, detail_scale, lcs::settings::get().detail_distance);
 
@@ -2008,7 +2029,12 @@ void LcsDistance::sync_spawn_distances() {
     }
 }
 
-void LcsDistance::update_330m_patches(float view_scale) {
+void LcsDistance::update_330m_patches() {
+    struct PlayersValues {
+        PlayersValues() { t_players_values = true; }
+        ~PlayersValues() { t_players_values = false; }
+    } players_values;
+    const float view_scale = compute_view_scale();
     auto* cur_cpu = lcs::cpu::DynarmicCore::current();
     auto* cpu = cur_cpu ? cur_cpu : m_cpu;
     if (!cpu) return;

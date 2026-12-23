@@ -1132,6 +1132,26 @@ void get_window_size(uint32_t& width, uint32_t& height) {
     height = g_win.height;
 }
 
+int get_refresh_rate() {
+#if defined(LCS_PLATFORM_WINDOWS)
+    MONITORINFOEXW mi{};
+    mi.cbSize = sizeof(mi);
+    DEVMODEW dm{};
+    dm.dmSize = sizeof(dm);
+    if (g_win.hwnd && GetMonitorInfoW(MonitorFromWindow(g_win.hwnd, MONITOR_DEFAULTTONEAREST), &mi) &&
+        EnumDisplaySettingsW(mi.szDevice, ENUM_CURRENT_SETTINGS, &dm) && dm.dmDisplayFrequency >= 24) {
+        return static_cast<int>(dm.dmDisplayFrequency);
+    }
+#else
+    if (g_win.sdl_window) {
+        if (const SDL_DisplayMode* dm = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(g_win.sdl_window))) {
+            return static_cast<int>(std::lround(dm->refresh_rate));
+        }
+    }
+#endif
+    return 0;
+}
+
 void get_desktop_resolution(uint32_t& width, uint32_t& height) {
 #if defined(LCS_PLATFORM_WINDOWS)
     ensure_dpi_awareness();

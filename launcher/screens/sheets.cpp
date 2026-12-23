@@ -1294,6 +1294,14 @@ namespace screens
                    "DENSIDADE DE PEDESTRES", "PEDESTRIAN DENSITY",
                    "Ajusta a quantidade de pedestres caminhando pelas calçadas de Liberty City.",
                    "Adjusts the density of pedestrians walking along Liberty City sidewalks.");
+            cycle("#ftgt", "Meta de quadros por segundo", "Frame-Rate Target", s.fps_target,
+                  {{0, "Desligado", "Off"}, {30, "30 FPS", "30 FPS"}, {45, "45 FPS", "45 FPS"}, {60, "60 FPS", "60 FPS"},
+                   {75, "75 FPS", "75 FPS"}, {90, "90 FPS", "90 FPS"}, {120, "120 FPS", "120 FPS"}, {144, "144 FPS", "144 FPS"}},
+                  "META DE QUADROS POR SEGUNDO", "FRAME-RATE TARGET",
+                  "Abaixo desta taxa, o jogo reduz aos poucos a distância de visão, o detalhe, o tráfego e os pedestres; com "
+                  "folga, devolve os valores escolhidos acima.",
+                  "Below this rate the game slowly lowers draw distance, detail, traffic and pedestrians; with time to spare "
+                  "it goes back to the values chosen above.");
             cycle("#smem", "Memória de streaming", "Streaming Memory Budget", s.streaming_memory,
                   {{64, "64 MB (Mobile)", "64 MB (Mobile)"},
                    {128, "128 MB (PC Padrão)", "128 MB (PC Default)"},

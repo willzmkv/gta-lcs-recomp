@@ -2865,6 +2865,10 @@ namespace ui
                           "DENSIDADE DE TRÁFEGO", "Ajusta a quantidade de carros e motos circulando pelas ruas de Liberty City.");
                 sliderRow("##pedd", "Densidade de pedestres", cfg.ped_density, 0, 100, 5, "%",
                           "DENSIDADE DE PEDESTRES", "Ajusta a quantidade de pedestres caminhando pelas calçadas de Liberty City.");
+                static const char *kFtO[] = {"Desligado", "30 FPS", "45 FPS", "60 FPS", "75 FPS", "90 FPS", "120 FPS", "144 FPS"};
+                static const int kFtV[] = {0, 30, 45, 60, 75, 90, 120, 144};
+                cycleRow("##ftgt", "Meta de quadros por segundo", cfg.fps_target, kFtO, kFtV, 8,
+                         "META DE QUADROS POR SEGUNDO", "Abaixo desta taxa, o jogo reduz aos poucos a distância de visão, o detalhe, o tráfego e os pedestres; com folga, devolve os valores escolhidos acima.");
                 static const char *kSmemO[] = {
                     "64 MB (Mobile)",
                     "128 MB (PC Padrão)",

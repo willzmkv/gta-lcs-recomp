@@ -55,6 +55,7 @@ e gravadas no perfil de controles `gtalcs/controls.ini` a cada troca.
 | `world.population_distance` | 0..100 | Raio de spawn/remoção de peds e carros |
 | `world.traffic_density` (alias `vehicle_density`) | 0..100 | Densidade de trânsito |
 | `world.ped_density` (alias `pedestrian_density`) | 0..100 | Densidade de pedestres |
+| `world.fps_target` | 0..240 | Meta de FPS (0 = desligado, padrão). Abaixo dela, reduz distância de visão, detalhe, tráfego e pedestres até o piso; com folga, volta aos valores escolhidos. Nunca passa do limite de FPS nem da tela; desligado no teste de desempenho |
 | `world.streaming_memory` | 64..512 | MiB retidos pelo streaming |
 | `fog.distance` | 10..100 | Fim da neblina (% do far clip base) |
 | `fog.start` | 0..300 | Início da neblina (%) |

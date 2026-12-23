@@ -20,6 +20,10 @@ public:
 
     void install(const lcs::cpu::ElfImage& image_game, lcs::cpu::DynarmicCore& cpu);
     void sync_settings_now();
+    // world.fps_target: the time between two frames, the most frames a second the limit and the screen allow (0 = no
+    // limit), and whether the player is playing (no menu, cutscene or pause).
+    void frame_time(double period_ms, int limit_fps, bool playing);
+    float frame_budget() const;
     void adjust_fog_parameters(float in_out[4]) const;
 
     float last_lod_scale() const { return m_last_lod_scale; }
@@ -46,7 +50,7 @@ private:
     uint64_t on_get_largest_lod_post(uint64_t model_info, uint32_t orig_ret_bits);
     void on_scan_world_pre();
     void on_scan_world_post();
-    void update_330m_patches(float view_scale);
+    void update_330m_patches();
     void sync_spawn_distances();
 
     lcs::cpu::DynarmicCore* m_cpu = nullptr;

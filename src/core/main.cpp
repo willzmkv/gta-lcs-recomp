@@ -5845,6 +5845,12 @@ int main(int argc, char* argv[]) {
             // display.timing 0: the game's own pace, 30 frames a second, whatever the limit and the screen.
             const bool original_pace = lcs::settings::get().display_timing == 0;
             int active_cap_fps = original_pace ? 30 : lcs::core::g_config.max_fps;
+            int pace_limit_fps = active_cap_fps; // the most frames a second there can be, for world.fps_target
+            if (lcs::core::g_config.vsync && lcs::settings::get().fps_target > 0) {
+                static int s_screen_hz = 0, s_hz_age = 0;
+                if (s_hz_age++ % 300 == 0) s_screen_hz = lcs::graphics::get_refresh_rate();
+                if (s_screen_hz > 0) pace_limit_fps = active_cap_fps > 0 ? std::min(active_cap_fps, s_screen_hz) : s_screen_hz;
+            }
             if (lcs::core::g_config.vsync && active_cap_fps > 0) {
                 static int s_cached_hz = 0;
                 static auto s_hz_checked = std::chrono::steady_clock::now() - std::chrono::seconds(10);
@@ -5897,6 +5903,23 @@ int main(int argc, char* argv[]) {
 #endif
                 while (std::chrono::steady_clock::now() < next_frame_deadline) {
                     std::this_thread::yield();
+                }
+            }
+            {
+                static const bool s_benchmark = std::getenv("LCS_BENCHMARK") != nullptr; // it measures the player's own values
+                static auto s_last_frame = std::chrono::steady_clock::now();
+                const auto now_frame = std::chrono::steady_clock::now();
+                const double period_ms = std::chrono::duration<double, std::milli>(now_frame - s_last_frame).count();
+                s_last_frame = now_frame;
+                lcs::game::LcsDistance::instance().frame_time(period_ms, pace_limit_fps,
+                    !s_benchmark && lcs::game::LCSTrainer::instance().is_in_gameplay() && !ui::globalMenuOpen() &&
+                    !lcs::input::PCControls::instance().in_menu() && !lcs::input::PCControls::instance().in_cutscene());
+                static const bool s_log = std::getenv("LCS_DIAG_FPS_TARGET") != nullptr;
+                static float s_logged = 1.0f;
+                if (const float b = lcs::game::LcsDistance::instance().frame_budget(); s_log && b != s_logged) {
+                    s_logged = b;
+                    std::printf("[FpsTarget] budget %.2f after a frame of %.1f ms, limit %d, far clip %.0f m\n", b, period_ms,
+                                pace_limit_fps, lcs::game::LcsDistance::instance().last_far_clip());
                 }
             }
 

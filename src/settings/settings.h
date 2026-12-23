@@ -45,6 +45,7 @@ struct RuntimeSettings {
     int population_distance = 50; // 0..100 (Ped & traffic spawn/cull radius)
     int traffic_density = 50;     // 0..100
     int ped_density = 50;         // 0..100
+    int fps_target = 0;           // 0 = off, else distances and population give way below this frame rate
     int streaming_memory = 128;   // 64..512 MiB (retained Rsl/world cache)
 
     // PS2 Graphical Effects Pipeline (SLUS_214.23 + GAME.DTZ combined with Recomp)

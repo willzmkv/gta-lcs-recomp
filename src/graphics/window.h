@@ -31,6 +31,7 @@ void set_window_size(uint32_t width, uint32_t height);
 
 // Retrieves the primary/current monitor resolution in physical pixels.
 void get_desktop_resolution(uint32_t& width, uint32_t& height);
+int get_refresh_rate(); // frames a second of the screen the window is on, 0 when unknown
 
 // Registers a callback invoked when the client area is resized (excluding minimized state).
 void set_window_resize_callback(ResizeCallback cb);
