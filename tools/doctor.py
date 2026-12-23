@@ -1,281 +1,245 @@
 #!/usr/bin/env python3
-"""GTA: Liberty City Stories Native PC Port - Doctor Tool
-Checks hardware, compiler toolchain, Python version, build status, and Frankenstein game files (Android + iPad).
+"""Checks this PC and this folder: space, memory, processor, compiler, the player's game files, the built game.
+Changes nothing. Standard library only.
 
-Usage:
-    python tools/doctor.py
-    python tools/doctor.py --json
+    python tools/doctor.py          readable
+    python tools/doctor.py --json   for the launcher
 """
 import argparse
-import ctypes
 import json
 import os
 import platform
 import shutil
-import struct
-import subprocess
 import sys
 import zipfile
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-GB = 1 << 30
-NEED_FREE_GB = 4
-NEED_RAM_GB = 8
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import build as builder  # noqa: E402
+import common as c  # noqa: E402
+from common import tr  # noqa: E402
+
+NEED_BUILD = 2 * c.GB   # the compiler's files (681 MB with Visual Studio 2022) and the program
+NEED_FILES = 4 * c.GB   # the game's files copied from the .apk and the .ipa (3.2 GB)
+NEED_RAM = 8 * c.GB
+MAX_PATH_LENGTH = 130   # of this folder: the deepest build file is 121 characters below it, Windows stops at 260
+
+LIBS = os.path.join(c.ROOT, "gtalcs", "gamefiles", "android-libs")
+WADS = os.path.join(c.ROOT, "gtalcs", "gamefiles", "assets")
+IPAD = os.path.join(c.ROOT, "assets", "ipad")
 
 
-def check_folder():
-    total, used, free = shutil.disk_usage(ROOT)
+def writable(path):
+    """Can files be made in this folder? Tried for real; folders made for the test are removed."""
+    made = []
+    probe = os.path.abspath(path)
+    while not os.path.exists(probe):
+        made.append(probe)
+        probe = os.path.dirname(probe)
+    try:
+        os.makedirs(path, exist_ok=True)
+        test = os.path.join(path, ".lcs-write-test")
+        with open(test, "w", encoding="utf-8") as f:
+            f.write("x")
+        os.remove(test)
+        return True
+    except OSError:
+        return False
+    finally:
+        for folder in made:
+            try:
+                os.rmdir(folder)
+            except OSError:
+                pass
+
+
+def place_warnings(path):
+    """What makes a folder a poor place for the game or its build: [{code, message}]."""
     warnings = []
-    low = ROOT.lower()
+
+    def warn(code, message):
+        warnings.append({"code": code, "message": message})
+
+    low = os.path.abspath(path).lower()
     for var in ("ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"):
         base = os.environ.get(var)
         if base and low.startswith(base.lower().rstrip("\\") + "\\"):
-            warnings.append("Project is inside Program Files. Move to e.g. D:\\Games\\LibertyStories to avoid permission issues.")
+            warn("program_files", tr("A pasta fica em Arquivos de Programas, onde o Windows não deixa gravar. Mova-a, por exemplo "
+                                     "para C:\\Games\\LCS.", "The folder is in Program Files, where Windows doesn't let it write. "
+                                     "Move it, for example to C:\\Games\\LCS."))
             break
-    return {
-        "path": ROOT,
-        "free_gb": round(free / GB, 2),
-        "free_bytes": free,
-        "ok": free >= NEED_FREE_GB * GB,
-        "warnings": warnings,
-    }
+    synced = [os.environ.get(v) for v in ("OneDrive", "OneDriveConsumer", "OneDriveCommercial")]
+    if any(s and low.startswith(s.lower().rstrip("\\") + "\\") for s in synced) or any(
+            "\\" + name + "\\" in low + "\\" for name in ("onedrive", "dropbox", "google drive", "icloud drive", "iclouddrive")):
+        warn("synced", tr("A pasta é sincronizada com a nuvem (OneDrive, Dropbox...): são gigabytes de arquivos, e a sincronização "
+                          "pode travar a compilação. Mova-a, por exemplo para C:\\Games\\LCS.",
+                          "The folder is synced to the cloud (OneDrive, Dropbox...): it holds gigabytes, and syncing can lock files "
+                          "during the build. Move it, for example to C:\\Games\\LCS."))
+    if c.IS_WINDOWS:
+        import ctypes
+        if low.startswith("\\\\") or ctypes.windll.kernel32.GetDriveTypeW(os.path.splitdrive(low)[0] + "\\") == 4:
+            warn("network", tr("A pasta fica na rede: use um disco deste PC.", "The folder is on the network: use a drive of this PC."))
+        if len(os.path.abspath(path)) > MAX_PATH_LENGTH:
+            warn("long_path", tr("O caminho da pasta tem %d letras, e o Windows limita o total a 260. Use um mais curto, por exemplo "
+                                 "C:\\Games\\LCS.", "The folder's path is %d characters long, and Windows stops at 260 in all. Use a "
+                                 "shorter one, for example C:\\Games\\LCS.") % len(os.path.abspath(path)))
+    if not writable(path):
+        warn("read_only", tr("Não é permitido gravar nesta pasta. Mova-a, por exemplo para C:\\Games\\LCS.",
+                             "This folder can't be written to. Move it, for example to C:\\Games\\LCS."))
+    return warnings
+
+
+def check_folder(files, built):
+    warnings = place_warnings(c.ROOT)
+    if not c.same_path(c.BUILD, c.DEFAULT_BUILD):
+        warnings += [w for w in place_warnings(c.BUILD) if w["code"] not in [x["code"] for x in warnings]]
+    need_files = 0 if files["ok"] else NEED_FILES
+    need_build = 0 if built else NEED_BUILD
+    free = shutil.disk_usage(c.existing(c.BUILD)).free
+    free_root = shutil.disk_usage(c.existing(c.ROOT)).free
+    same_drive = os.path.splitdrive(c.BUILD)[0].lower() == os.path.splitdrive(c.ROOT)[0].lower()
+    need = need_build + (need_files if same_drive else 0)
+    ok = free >= need and free_root >= need_files
+    if not ok:
+        warnings.append({"code": "disk_full", "message": tr(
+            "Faltam %.1f GB livres: os arquivos do jogo e a compilação precisam de cerca de %.0f GB.",
+            "%.1f GB more free space is needed: the game's files and the build take about %.0f GB.")
+            % (max(need - free, need_files - free_root) / c.GB, (need_files + need_build) / c.GB)})
+    return {"path": c.ROOT, "build": c.BUILD, "free_gb": round(free / c.GB, 2), "free_bytes": free, "need_bytes": need,
+            "ok": ok, "warnings": warnings}
 
 
 def check_memory():
-    if sys.platform == "win32":
-        class MEMORYSTATUSEX(ctypes.Structure):
-            _fields_ = [
-                ("dwLength", ctypes.c_ulong),
-                ("dwMemoryLoad", ctypes.c_ulong),
-                ("ullTotalPhys", ctypes.c_ulonglong),
-                ("ullAvailPhys", ctypes.c_ulonglong),
-                ("ullTotalPageFile", ctypes.c_ulonglong),
-                ("ullAvailPageFile", ctypes.c_ulonglong),
-                ("ullTotalVirtual", ctypes.c_ulonglong),
-                ("ullAvailVirtual", ctypes.c_ulonglong),
-                ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
-            ]
-        stat = MEMORYSTATUSEX()
-        stat.dwLength = ctypes.sizeof(MEMORYSTATUSEX)
-        ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(stat))
-        ram_gb = round(stat.ullTotalPhys / GB, 1)
-        ok = stat.ullTotalPhys >= NEED_RAM_GB * GB
-        return {"total_gb": ram_gb, "ok": ok, "message": f"{ram_gb} GB RAM"}
-    else:
-        try:
-            with open("/proc/meminfo") as f:
-                for line in f:
-                    if line.startswith("MemTotal:"):
-                        kb = int(line.split()[1])
-                        ram_gb = round((kb * 1024) / GB, 1)
-                        ok = (kb * 1024) >= NEED_RAM_GB * GB
-                        return {"total_gb": ram_gb, "ok": ok, "message": f"{ram_gb} GB RAM"}
-        except Exception:
-            pass
-        return {"total_gb": 0, "ok": True, "message": "Unknown RAM"}
+    total = c.memory_bytes()
+    return {"total_gb": round(total / c.GB, 1), "ok": not total or total >= NEED_RAM * 0.9,  # what is left of 8 GB
+            "message": "%.0f GB" % (total / c.GB) if total else "?"}
 
 
 def check_cpu():
-    proc = platform.processor() or platform.machine() or "x64 CPU"
-    return {"ok": True, "message": proc}
-
-
-def check_compiler():
-    if sys.platform == "win32":
-        vswhere = os.path.expandvars(r"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe")
-        if os.path.exists(vswhere):
-            cmd = [vswhere, "-latest", "-requires", "Microsoft.VisualStudio.Component.VC.Tools.x86.x64", "-property", "installationPath"]
-            try:
-                out = subprocess.check_output(cmd, text=True, stderr=subprocess.DEVNULL).strip()
-                if out:
-                    return {
-                        "compiler": "Visual Studio (MSVC / clang-cl)",
-                        "toolchain": "msvc",
-                        "path": out,
-                        "ok": True,
-                        "code": "ok",
-                        "message": "Visual Studio C++ tools found",
-                    }
-            except Exception:
-                pass
-        return {
-            "compiler": "MSVC / Clang",
-            "toolchain": "msvc",
-            "path": None,
-            "ok": False,
-            "code": "no_vs",
-            "message": "Visual Studio C++ build tools not found",
-        }
+    name, ok = platform.processor() or platform.machine(), True
+    if c.IS_WINDOWS:
+        import ctypes
+        import winreg
+        try:
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"HARDWARE\DESCRIPTION\System\CentralProcessor\0") as key:
+                name = winreg.QueryValueEx(key, "ProcessorNameString")[0].strip()
+        except OSError:
+            pass
+        ok = bool(ctypes.windll.kernel32.IsProcessorFeaturePresent(38))  # PF_SSE4_2
     else:
-        clang = shutil.which("clang++")
-        gcc = shutil.which("g++")
-        if clang:
-            return {"compiler": "Clang", "toolchain": "clang", "path": clang, "ok": True, "code": "ok", "message": clang}
-        elif gcc:
-            return {"compiler": "GCC", "toolchain": "gcc", "path": gcc, "ok": True, "code": "ok", "message": gcc}
-        return {"compiler": "Clang/GCC", "toolchain": "clang", "path": None, "ok": False, "code": "missing_packages", "message": "No C++ compiler found"}
+        try:
+            with open("/proc/cpuinfo", encoding="utf-8", errors="replace") as f:
+                text = f.read()
+            name = next((line.split(":", 1)[1].strip() for line in text.splitlines() if line.startswith("model name")), name)
+            ok = "sse4_2" in text
+        except OSError:
+            pass
+    return {"ok": ok, "message": name}
 
 
-def validate_libgame_elf(path):
-    if not path or not os.path.isfile(path):
-        return False
+def ipad_complete():
+    """tools/extract_assets.py writes this shader last, with the port's edits in it."""
     try:
-        with open(path, "rb") as f:
-            hdr = f.read(20)
-        return len(hdr) >= 20 and hdr[0:4] == b"\x7fELF" and hdr[4] == 2 and struct.unpack_from("<H", hdr, 18)[0] == 183
-    except Exception:
+        with open(os.path.join(IPAD, "WorldPs.glsl"), encoding="utf-8", errors="replace") as f:
+            return "pc_color_grade" in f.read()
+    except OSError:
         return False
 
 
-def validate_ipa_zip(path):
-    if not path or not os.path.isfile(path):
-        return False
-    try:
-        with zipfile.ZipFile(path, "r") as zf:
-            names = [n.lower() for n in zf.namelist()]
-            return any(n.endswith("worldps.glsl") for n in names)
-    except Exception:
-        return False
+def find_package(folder, extension, member):
+    for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
+        path = os.path.join(folder, name)
+        if name.lower().endswith(extension) and os.path.isfile(path):
+            try:
+                with zipfile.ZipFile(path) as z:
+                    if any(n.lower().endswith(member) for n in z.namelist()):
+                        return path
+            except (OSError, zipfile.BadZipFile):
+                pass
+    return None
 
 
 def check_game_files():
-    files = {
-        "ipa_source": None,
-        "ipad_extracted": None,
-        "apk_source": None,
-        "libgame": None,
-        "data_main": None,
-        "data_music": None,
-    }
-    for name in os.listdir(ROOT):
-        if name.lower().endswith(".ipa"):
-            cand = os.path.join(ROOT, name)
-            if validate_ipa_zip(cand):
-                files["ipa_source"] = cand
-                break
-
-    ipad_dir = os.path.join(ROOT, "assets", "ipad")
-    if os.path.isfile(os.path.join(ipad_dir, "WorldPs.glsl")):
-        files["ipad_extracted"] = ipad_dir
-
-    gamedata = os.path.join(ROOT, "gtalcs", "gamedata")
-    if os.path.isdir(gamedata):
-        for name in os.listdir(gamedata):
-            if name.lower().endswith(".apk"):
-                files["apk_source"] = os.path.join(gamedata, name)
-                break
-
-    lib_candidate = os.path.join(ROOT, "gtalcs", "gamefiles", "android-libs", "libGame.so")
-    if validate_libgame_elf(lib_candidate):
-        files["libgame"] = lib_candidate
-
-    main_candidate = os.path.join(ROOT, "gtalcs", "gamefiles", "assets", "data_main.wad")
-    if os.path.isfile(main_candidate):
-        files["data_main"] = main_candidate
-
-    music_candidate = os.path.join(ROOT, "gtalcs", "gamefiles", "assets", "data_music.wad")
-    if os.path.isfile(music_candidate):
-        files["data_music"] = music_candidate
-
-    android_ok = bool(files["libgame"] and files["data_main"])
-    ipad_ok = bool(files["ipa_source"] or files["ipad_extracted"])
-    has_all = android_ok and ipad_ok
-    return {"files": files, "android_ok": android_ok, "ipad_ok": ipad_ok, "ok": has_all}
+    main, music = os.path.join(WADS, "data_main.wad"), os.path.join(WADS, "data_music.wad")
+    problems, missing = {}, []
+    for name in c.ANDROID_LIBS:
+        path = os.path.join(LIBS, name)
+        if not os.path.isfile(path):
+            missing.append(name)
+            continue
+        with open(path, "rb") as f:
+            problem = c.android_lib_problem(name, f.read())
+        if problem:
+            problems[name] = problem
+    files = {"libgame": os.path.join(LIBS, "libGame.so") if "libGame.so" not in missing and not problems else None,
+             "data_main": main if os.path.isfile(main) else None,
+             "data_music": music if os.path.isfile(music) else None,
+             "ipad_extracted": IPAD if ipad_complete() else None,
+             "ipa_source": find_package(c.ROOT, ".ipa", ".app/worldps.glsl"),
+             "apk_source": find_package(os.path.join(c.ROOT, "gtalcs", "gamedata"), ".apk", "arm64-v8a/libgame.so")}
+    android_ok = not missing and not problems and bool(files["data_main"])
+    ipad_ok = bool(files["ipad_extracted"])
+    return {"files": files, "android_ok": android_ok, "ipad_ok": ipad_ok, "ok": android_ok and ipad_ok,
+            "problem": next(iter(problems.values()), "")}
 
 
 def check_build():
-    exe_name = "lcs.exe" if sys.platform == "win32" else "lcs"
-    root_exe = os.path.join(ROOT, exe_name)
-    build_exe = os.path.join(ROOT, "build", "bin", "Release", exe_name)
-    built = os.path.isfile(root_exe) or os.path.isfile(build_exe)
-    exe_path = root_exe if os.path.isfile(root_exe) else (build_exe if os.path.isfile(build_exe) else "")
-    mtime = os.path.getmtime(exe_path) if exe_path else 0
-    return {
-        "built": built,
-        "current": built,
-        "exe": exe_path,
-        "info": {"opt": "Standard", "time": mtime, "cpu": platform.machine()},
-    }
+    exe, info, reasons = c.built_game(), builder.read_info(c.BUILD), []
+    if exe:
+        if not info:
+            reasons.append(tr("compilado por uma versão antiga do launcher", "built by an older launcher"))
+        elif info.get("source") != builder.source_hash():
+            reasons.append(tr("o código do port (compilado: %s, aqui: %s)", "the port's code (built: %s, here: %s)")
+                           % (info.get("version", "?"), c.version_text()))
+    return {"built": bool(exe), "current": bool(exe) and not reasons, "reasons": reasons, "exe": exe,
+            "info": {"opt": info.get("opt", ""), "time": info.get("time") or (os.path.getmtime(exe) if exe else 0),
+                     "version": info.get("version", ""), "compiler": info.get("compiler", "")}}
 
 
 def run_doctor():
-    folder = check_folder()
-    memory = check_memory()
-    cpu = check_cpu()
-    compiler = check_compiler()
-    game_files = check_game_files()
-    build = check_build()
-    downloads = {"ok": True, "bundled": True, "message": "Local toolchain ready"}
-    py_info = {
-        "version": f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}",
-        "bundled": False,
-    }
-
-    overall_ok = folder["ok"] and compiler["ok"] and game_files["ok"]
-    if not game_files["ok"]:
-        next_step = "disc"
-    elif not compiler["ok"]:
-        next_step = "tools"
-    elif not build["built"]:
-        next_step = "build"
-    else:
-        next_step = "play"
-
-    return {
-        "folder": folder,
-        "memory": memory,
-        "cpu": cpu,
-        "compiler": compiler,
-        "downloads": downloads,
-        "python": py_info,
-        "game_files": game_files,
-        "build": build,
-        "next": next_step,
-        "overall_ok": overall_ok,
-    }
+    game_files, build, compiler = check_game_files(), check_build(), c.toolchain()
+    if not c.IS_WINDOWS:
+        missing = builder.linux_missing()
+        if missing:
+            compiler.update(ok=False, code="missing_packages", missing=[m[0] for m in missing],
+                            packages=[m[1] for m in missing], command=" ".join(builder.packages_command(missing, "sudo")),
+                            message=tr("Faltam: ", "Missing: ") + ", ".join(m[0] for m in missing))
+    # a built game needs no compiler to be played
+    step = "disc" if not game_files["ok"] else "play" if build["built"] else "tools" if not compiler["ok"] else "build"
+    folder = check_folder(game_files, build["built"])
+    return {"folder": folder, "memory": check_memory(), "cpu": check_cpu(), "compiler": compiler,
+            "downloads": {"ok": True, "bundled": True, "message": "third_party/"},
+            "python": {"version": platform.python_version(),
+                       "bundled": os.path.normcase(sys.executable).startswith(os.path.normcase(os.path.join(c.ROOT, "python") + os.sep))},
+            "game_files": game_files, "build": build, "next": step,
+            "overall_ok": folder["ok"] and game_files["ok"] and (compiler["ok"] or build["built"])}
 
 
-def print_report(rep):
-    def tag(ok):
-        return "[OK]" if ok else "[!!]"
+def print_report(report):
+    def line(ok, name, text):
+        print("%s %-14s %s" % ("[OK]" if ok else "[!!]", name, text))
 
-    print("=" * 60)
-    print(" GTA: Liberty City Stories Native PC Port - System Doctor")
-    print("=" * 60)
-    print(f"Project Root: {rep['folder']['path']}")
-    print(f"{tag(rep['folder']['ok'])} Disk Space:     {rep['folder']['free_gb']} GB free")
-    for w in rep["folder"]["warnings"]:
-        print(f"       Warning: {w}")
-    print(f"{tag(rep['memory']['ok'])} System Memory:  {rep['memory']['total_gb']} GB RAM")
-
-    comp = rep["compiler"]
-    print(f"{tag(comp['ok'])} Compiler:       {comp['compiler']} ({comp.get('path') or comp.get('message')})")
-
-    gf = rep["game_files"]
-    print(f"{tag(gf['ok'])} Frankenstein Game Files (Android + iPad):")
-    print(f"       - Android Binary (libGame.so ARM64): {'FOUND' if gf['files']['libgame'] else 'MISSING'}")
-    print(f"       - Android Data (data_main.wad):      {'FOUND' if gf['files']['data_main'] else 'MISSING'}")
-    print(f"       - Android Music (data_music.wad):    {'FOUND' if gf['files']['data_music'] else 'OPTIONAL'}")
-    print(f"       - iPad Definitive IPA / Shaders:     {'FOUND' if gf['ipad_ok'] else 'MISSING'}")
-
-    print("-" * 60)
-    if rep["overall_ok"]:
-        print(f"Status: READY (next: {rep['next']}).")
-    else:
-        print(f"Status: ACTION REQUIRED (next: {rep['next']}).")
-    print("=" * 60)
+    files = report["game_files"]
+    print("GTA: Liberty City Stories PC port - " + report["folder"]["path"])
+    line(report["folder"]["ok"], "Free space", "%.1f GB" % report["folder"]["free_gb"])
+    for w in report["folder"]["warnings"]:
+        print("       " + w["message"])
+    line(report["memory"]["ok"], "Memory", report["memory"]["message"])
+    line(report["cpu"]["ok"], "Processor", report["cpu"]["message"])
+    line(report["compiler"]["ok"], "Compiler", report["compiler"]["message"])
+    line(files["android_ok"], "Android files", files["problem"] or ("version %s" % c.GAME_VERSION if files["android_ok"] else "missing"))
+    line(files["files"]["data_music"], "Android music", "data_music.wad" if files["files"]["data_music"] else "missing: no radio")
+    line(files["ipad_ok"], "iPad files", "complete" if files["ipad_ok"] else "missing or incomplete")
+    line(report["build"]["current"], "Game", report["build"]["exe"] or "not built")
+    for reason in report["build"]["reasons"]:
+        print("       changed: " + reason)
+    print("next: " + report["next"])
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Environment diagnostic tool for gta-lcs-recomp")
-    parser.add_argument("--json", action="store_true", help="Print diagnostic output as JSON")
-    args = parser.parse_args()
-
-    report = run_doctor()
-    if args.json:
-        print(json.dumps(report))
-    else:
-        print_report(report)
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--json", action="store_true")
+    report, as_json = run_doctor(), ap.parse_args().json
+    print(json.dumps(report)) if as_json else print_report(report)
 
 
 if __name__ == "__main__":

@@ -4,10 +4,12 @@ Standard library only.
 The launcher runs the tools with LCS_PROGRESS=json and reads the lines that start with "@lcs " (JSON):
 stage/title, progress/total/eta/note, error/message/log, result. LCS_LANG=pt makes the titles Portuguese.
 """
+import hashlib
 import json
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import time
@@ -22,8 +24,14 @@ PORTUGUESE = os.environ.get("LCS_LANG", "").lower().startswith("pt")
 JSON_PROGRESS = os.environ.get("LCS_PROGRESS", "") == "json"
 
 # the one version of the game this port works with: Android 2.4.379, arm64-v8a
-LIBGAME_VERSION = "2.4.379"
-LIBGAME_SHA256 = "d581f68eaa8c6831c3796e241e11deea2be32f442b4e587f85dc34bd2cd856ab"
+GAME_VERSION = "2.4.379"
+LIBGAME_BUILD_ID = "abcc6e2504b75b83b676f4dd5f1fde3233ef7107"
+# the APK's libraries the game runs (libopenal.so also holds the C++ library libGame.so needs), by SHA-256
+ANDROID_LIBS = {
+    "libGame.so": "d581f68eaa8c6831c3796e241e11deea2be32f442b4e587f85dc34bd2cd856ab",
+    "libopenal.so": "2cb52c89b85e8ba1e397068e43fdc80ec5694e06600522c74e9fb51aaf598583",
+    "libVendor_mpg123.so": "92d407574a05e30c34644c6fe649b20345f1e6833608733e699f79d5865ad80a",
+}
 
 for _stream in (sys.stdout, sys.stderr):
     if hasattr(_stream, "reconfigure"):
@@ -103,6 +111,43 @@ def same_path(a, b):
     return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
 
 
+def is_arm64_elf(head):
+    return len(head) >= 20 and head[:4] == b"\x7fELF" and head[4] == 2 and struct.unpack_from("<H", head, 18)[0] == 183
+
+
+def build_id(data):
+    """The GNU build ID of a 64-bit ELF file ("" when it has none): which compilation of the program it is."""
+    try:
+        table, count = struct.unpack_from("<Q", data, 32)[0], struct.unpack_from("<H", data, 56)[0]
+        for i in range(count):
+            kind, _, offset, _, _, size = struct.unpack_from("<IIQQQQ", data, table + 56 * i)
+            end = offset + size
+            while kind == 4 and offset + 12 <= end:  # PT_NOTE
+                name_size, value_size, note = struct.unpack_from("<III", data, offset)
+                value = offset + 12 + (name_size + 3 & ~3)
+                if note == 3 and data[offset + 12:offset + 16] == b"GNU\0":
+                    return data[value:value + value_size].hex()
+                offset = value + (value_size + 3 & ~3)
+    except struct.error:
+        pass
+    return ""
+
+
+def android_lib_problem(name, data):
+    """Why the port can't run this library ("" when it can): it changes libGame.so at fixed addresses, so only one
+    version works. The same compilation with other bytes (a modified APK) is let through."""
+    if not is_arm64_elf(data):
+        return tr("%s é de 32 bits (ou está danificado). É preciso o APK de 64 bits (arm64-v8a).",
+                  "%s is 32-bit (or damaged). The 64-bit APK (arm64-v8a) is needed.") % name
+    if hashlib.sha256(data).hexdigest() == ANDROID_LIBS[name]:
+        return ""
+    if name == "libGame.so" and build_id(data) != LIBGAME_BUILD_ID:
+        return tr("Esta não é a versão %s do jogo para Android (arm64-v8a), a única que funciona com este port.",
+                  "This isn't version %s of the Android game (arm64-v8a), the only one this port works with.") % GAME_VERSION
+    print("[files] note: %s is a modified copy of the known version" % name, file=sys.stderr, flush=True)
+    return ""
+
+
 def version_text():
     try:
         with open(os.path.join(ROOT, "VERSION"), encoding="utf-8") as f:
@@ -126,6 +171,31 @@ def game_running():
     out = subprocess.run(["tasklist", "/FI", "IMAGENAME eq " + GAME_EXE, "/NH"], capture_output=True, text=True,
                          errors="replace").stdout
     return GAME_EXE in out.lower()
+
+
+def memory_bytes():
+    """The PC's memory (0 when unknown)."""
+    if not IS_WINDOWS:
+        try:
+            return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
+        except (OSError, ValueError):
+            return 0
+    import ctypes
+
+    class MemoryStatus(ctypes.Structure):
+        _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong)] + \
+                   [(n, ctypes.c_ulonglong) for n in ("total", "available", "total_page", "available_page", "total_virtual",
+                                                      "available_virtual", "available_extended")]
+    status = MemoryStatus(dwLength=ctypes.sizeof(MemoryStatus))
+    return status.total if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)) else 0
+
+
+def compile_jobs():
+    """Compilers to run at once: one per processor, fewer when memory is short (each takes up to about 1 GB; 3 GB is
+    left to Windows and to the game's link)."""
+    memory = memory_bytes() // GB
+    jobs = os.cpu_count() or 2
+    return max(1, min(jobs, memory - 3)) if memory else jobs
 
 
 # ---- downloads -----------------------------------------------------------------------------------------------------

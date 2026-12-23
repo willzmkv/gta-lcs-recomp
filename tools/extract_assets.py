@@ -6,7 +6,7 @@
     --force                                          write files again even when they are already there
 
 Android 2.4.379, arm64-v8a:
-  libGame.so, data_main.wad, data_music.wad -> gtalcs/gamefiles/
+  libGame.so, libopenal.so, libVendor_mpg123.so, data_main.wad, data_music.wad -> gtalcs/gamefiles/
 iPad:
   models, textures, map and weather data, splash screens, shaders -> assets/ipad/
   the bank of menu sounds, which the launcher plays (AUDIO/NonPedBank*) -> assets/ipad/AUDIO/
@@ -19,10 +19,8 @@ done; assets/ipad/WorldPs.glsl is written last, and having it (with this port's 
 says the iPad's files are all there.
 """
 import argparse
-import hashlib
 import os
 import shutil
-import struct
 import sys
 import tempfile
 import zipfile
@@ -42,21 +40,11 @@ BUNDLES = (".apks", ".apkm", ".xapk", ".zip")
 CHUNK = 1 << 20
 
 
-def is_arm64_elf(head):
-    return len(head) >= 20 and head[:4] == b"\x7fELF" and head[4] == 2 and struct.unpack_from("<H", head, 18)[0] == 183
-
-
-def check_libgame(path):
-    """Stops when the program isn't Android 2.4.379's: the port patches it at fixed addresses."""
+def check_library(path, name):
     with open(path, "rb") as f:
-        data = f.read()
-    if not is_arm64_elf(data):
-        c.fail(tr("Este APK tem a versão de 32 bits do jogo. É preciso a de 64 bits (arm64-v8a).",
-                  "This APK holds the 32-bit version of the game. The 64-bit one (arm64-v8a) is needed."), "wrong_android")
-    if hashlib.sha256(data).hexdigest() != c.LIBGAME_SHA256:
-        c.fail(tr("Esta não é a versão %s do jogo para Android (arm64-v8a), a única que funciona com este port.",
-                  "This isn't version %s of the Android game (arm64-v8a), the only one this port works with.")
-               % c.LIBGAME_VERSION, "wrong_android")
+        problem = c.android_lib_problem(name, f.read())
+    if problem:
+        c.fail(problem, "wrong_android")
 
 
 class Job:
@@ -102,9 +90,9 @@ class Job:
                         dst.write(block)
                         done += len(block)
                         progress.update(done >> 20)
-            if os.path.basename(target) == "libGame.so":
+            if os.path.basename(target) in c.ANDROID_LIBS:
                 try:
-                    check_libgame(part)
+                    check_library(part, os.path.basename(target))
                 except SystemExit:
                     os.remove(part)
                     raise
@@ -117,8 +105,9 @@ class Job:
 def android_target(name):
     low = name.lower().replace("\\", "/")
     base = low.rsplit("/", 1)[-1]
-    if low == "libgame.so" or low.endswith("arm64-v8a/libgame.so"):
-        return os.path.join(LIBS, "libGame.so")
+    for lib in c.ANDROID_LIBS:
+        if low == lib.lower() or low.endswith("arm64-v8a/" + lib.lower()):
+            return os.path.join(LIBS, lib)
     if base in ("data_main.wad", "data_music.wad"):
         return os.path.join(WADS, base)
     return None
@@ -208,7 +197,7 @@ def extract(path, force):
         if c.same_path(path, target):
             return
         if ext == ".so":
-            check_libgame(path)
+            check_library(path, os.path.basename(target))
         os.makedirs(os.path.dirname(target), exist_ok=True)
         c.stage("android", tr("Copiando os arquivos do Android", "Copying the Android files"))
         shutil.copyfile(path, target + ".part")
