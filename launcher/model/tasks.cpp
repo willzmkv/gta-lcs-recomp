@@ -271,6 +271,10 @@ namespace launcher
             // an update replaces the running launcher by renaming it (tools/update.py set_aside): gone now
             std::error_code ec;
             fs::remove(root / (std::string(os::kLauncherExe) + ".old"), ec);
+            if (std::error_code none; fs::is_directory(root / "python", none))
+                for (const auto &file : fs::directory_iterator(root / "python", none))
+                    if (file.path().extension() == ".old") // the one update.py ran with
+                        fs::remove(file.path(), ec);
         }
 
         // a release's own python\ first; else the PC's, each tried (a py.exe can exist with no Python behind it, and

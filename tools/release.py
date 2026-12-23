@@ -212,9 +212,9 @@ def main():
     if c.IS_WINDOWS:
         bundle_python(stage)
     licenses(stage)
+    listed = sorted(stage_files(stage) + ["RELEASE.json"])
     with open(os.path.join(stage, "RELEASE.json"), "w", encoding="utf-8") as f:
-        json.dump({"version": version, "repository": REPOSITORY, "commit": commit,
-                   "files": sorted(stage_files(stage) + ["RELEASE.json"])}, f, indent=0)
+        json.dump({"version": version, "repository": REPOSITORY, "commit": commit, "files": listed}, f, indent=0)
     guard(stage)
     self_test(stage)
     files = stage_files(stage)
