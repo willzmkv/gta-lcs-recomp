@@ -7,6 +7,7 @@ Android e de iPad, e o launcher monta o jogo no seu computador.
 O QUE VOCÊ PRECISA
 
 - Windows 10 ou 11 de 64 bits.
+- Processador de 64 bits com SSE4.
 - Placa de vídeo com Direct3D 12 ou Vulkan 1.3, com o driver em dia.
 - 8 GB de memória.
 - Cerca de 6 GB livres no disco do jogo e mais 8 GB no disco do Windows se o compilador da Microsoft

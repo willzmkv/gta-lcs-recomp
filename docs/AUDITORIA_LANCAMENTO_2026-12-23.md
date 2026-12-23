@@ -117,6 +117,8 @@ carregamento, e a parada 5 do benchmark, que ficava dentro da água.
 - Vídeos dependem do `ffmpeg` instalado (`tools/build.py --check-deps` avisa).
 - Estouro de pilha fora da thread principal não gera relatório.
 - `tools/build_appimage.py` ainda empacota um `lcs` pronto, contra a decisão acima: refazer ou remover na fase do Linux.
+- No AppImage, o launcher chama `update.py install` (`launcher/model/tasks.cpp`), comando que o `update.py` não tem.
+- O launcher não foi compilado no Linux depois das mudanças de 23/12.
 - O trabalho do notebook segue **sem commit** (47 entradas no `git status`): se o disco falhar, some.
 
 ### 4.4 Manutenção

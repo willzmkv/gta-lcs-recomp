@@ -7,6 +7,7 @@ iPad versions, and the launcher puts the game together on your computer.
 WHAT YOU NEED
 
 - Windows 10 or 11, 64-bit.
+- A 64-bit processor with SSE4.
 - A graphics card with Direct3D 12 or Vulkan 1.3, and an up-to-date driver.
 - 8 GB of memory.
 - About 6 GB free on the game's drive, and 8 GB more on the Windows drive if Microsoft's compiler isn't
