@@ -2637,7 +2637,7 @@ namespace ui
                     playMenuSfx(lcs::game::MenuSfx::Confirm);
                 }
                 const bool waiting = (g_bindCapture == &bind);
-                const std::string txt = waiting ? std::string(ui::loc::tx("PRESSIONE UMA TECLA...")) : vkDisplayName(bind);
+                const std::string txt = waiting ? std::string(ui::loc::tx("PRESSIONE UMA TECLA...")) : std::string(ui::loc::tx(vkDisplayName(bind).c_str()));
                 ImGui::PushFont(fontSemibold(), L.uf(20.0f));
                 const ImVec2 ts = ImGui::CalcTextSize(txt.c_str());
                 childDl->AddText(ImVec2(p1.x - L.u(18.0f) - ts.x, p0.y + (rowH - ts.y) * 0.5f),
