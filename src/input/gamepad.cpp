@@ -1,5 +1,6 @@
 #include "gamepad.h"
 #include "input_system.h"
+#include "stick_math.h"
 #include "game/lcs_prompts.h"
 
 #include <iostream>
@@ -26,18 +27,10 @@ float norm_s16_raw(int16_t raw) {
     return std::clamp(static_cast<float>(raw) / 32767.0f, -1.0f, 1.0f);
 }
 
-// Smooth scaled radial deadzone preserves 360-degree analog walking/turning without cardinal snapping.
-void apply_radial_deadzone(float& x, float& y, float deadzone) {
-    const float mag = std::hypot(x, y);
-    if (mag <= deadzone || mag < 1e-6f) {
-        x = 0.0f;
-        y = 0.0f;
-        return;
-    }
-    const float scaled = std::clamp((mag - deadzone) / (1.0f - deadzone), 0.0f, 1.0f);
-    const float k = scaled / mag;
-    x *= k;
-    y *= k;
+void apply_stick_deadzones(float& lx, float& ly, float& rx, float& ry) {
+    const StickTuning& t = stick_tuning();
+    apply_radial_deadzone(lx, ly, t.deadzone_left.load(std::memory_order_relaxed));
+    apply_radial_deadzone(rx, ry, t.deadzone_right.load(std::memory_order_relaxed));
 }
 
 float norm_trigger(int16_t raw) {
@@ -328,8 +321,7 @@ struct GamepadDriver::Impl {
                 float ly = norm_s16_raw(SDL_GetGamepadAxis(s.pad, SDL_GAMEPAD_AXIS_LEFTY));
                 float rx = norm_s16_raw(SDL_GetGamepadAxis(s.pad, SDL_GAMEPAD_AXIS_RIGHTX));
                 float ry = norm_s16_raw(SDL_GetGamepadAxis(s.pad, SDL_GAMEPAD_AXIS_RIGHTY));
-                apply_radial_deadzone(lx, ly, 0.14f);
-                apply_radial_deadzone(rx, ry, 0.14f);
+                apply_stick_deadzones(lx, ly, rx, ry);
                 float pad_axes[6] = {
                     lx,
                     ly,
@@ -371,8 +363,7 @@ struct GamepadDriver::Impl {
                     float ly = norm_s16_raw(SDL_GetJoystickAxis(s.joy, 1));
                     float rx = norm_s16_raw(SDL_GetJoystickAxis(s.joy, 2));
                     float ry = norm_s16_raw(SDL_GetJoystickAxis(s.joy, 5));
-                    apply_radial_deadzone(lx, ly, 0.14f);
-                    apply_radial_deadzone(rx, ry, 0.14f);
+                    apply_stick_deadzones(lx, ly, rx, ry);
                     float lt = std::clamp((static_cast<float>(SDL_GetJoystickAxis(s.joy, 3)) + 32768.0f) / 65535.0f, 0.0f, 1.0f);
                     float rt = std::clamp((static_cast<float>(SDL_GetJoystickAxis(s.joy, 4)) + 32768.0f) / 65535.0f, 0.0f, 1.0f);
                     if (std::abs(lx) > 0.25f || std::abs(ly) > 0.25f || std::abs(rx) > 0.25f ||
@@ -391,8 +382,7 @@ struct GamepadDriver::Impl {
                         float ly = norm_s16_raw(SDL_GetJoystickAxis(s.joy, 1));
                         float rx = norm_s16_raw(SDL_GetJoystickAxis(s.joy, 2));
                         float ry = norm_s16_raw(SDL_GetJoystickAxis(s.joy, 3));
-                        apply_radial_deadzone(lx, ly, 0.14f);
-                        apply_radial_deadzone(rx, ry, 0.14f);
+                        apply_stick_deadzones(lx, ly, rx, ry);
                         if (std::abs(lx) > 0.25f || std::abs(ly) > 0.25f || std::abs(rx) > 0.25f || std::abs(ry) > 0.25f) {
                             slot_active = true;
                         }

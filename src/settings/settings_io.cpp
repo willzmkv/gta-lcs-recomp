@@ -70,11 +70,23 @@ constexpr Key kKeys[] = {
     {"mouse.free_aim", &RuntimeSettings::mouse_free_aim, 0, 1},
     {"mouse.sensitivity", &RuntimeSettings::mouse_sensitivity, 10, 400},
     {"mouse.invert_y", &RuntimeSettings::mouse_invert_y, 0, 1},
+    {"mouse.camera", &RuntimeSettings::mouse_camera, 0, 1},
+    {"mouse.wheel", &RuntimeSettings::mouse_wheel, 0, 1},
     {"ui.font_scale", &RuntimeSettings::ui_font_scale, 90, 140},
+    {"pad.preset", &RuntimeSettings::pad_preset, 0, 2},
+    {"pad.trigger_drive", &RuntimeSettings::pad_trigger_drive, 0, 1},
+    {"pad.trigger_shoot", &RuntimeSettings::pad_trigger_shoot, 0, 1},
+    {"pad.free_aim", &RuntimeSettings::pad_free_aim, 0, 1},
+    {"pad.aim_assist", &RuntimeSettings::pad_aim_assist, 0, 1},
+    {"pad.deadzone_left", &RuntimeSettings::pad_deadzone_left, 0, 40},
+    {"pad.deadzone_right", &RuntimeSettings::pad_deadzone_right, 0, 40},
+    {"pad.camera_speed", &RuntimeSettings::pad_camera_speed, 10, 400},
+    {"pad.invert_y", &RuntimeSettings::pad_invert_y, 0, 1},
     {"pad.vibration", &RuntimeSettings::pad_vibration, 0, 200},
     {"pad.ds_triggers", &RuntimeSettings::ds_triggers, 0, 1},
     {"pad.ds_trigger_strength", &RuntimeSettings::ds_trigger_strength, 0, 3},
     {"pad.ds_lightbar", &RuntimeSettings::ds_lightbar, 0, 2},
+    {"pad.ds_police", &RuntimeSettings::ds_police, 0, 1},
     {"pad.ds_haptics", &RuntimeSettings::ds_haptics, 0, 1},
     {"pad.ds_haptics_gain_db", &RuntimeSettings::ds_haptics_gain_db, 0, 14},
     {"enhance.prompts", &RuntimeSettings::button_prompts, 1, 4},
@@ -109,10 +121,7 @@ const std::set<std::string>& obsolete() {
     static const std::set<std::string> k = {
         "display.cutscene_bars", "display.timing", "graphics.exposure", "memory.streaming", "world.crowd_bands",
         "world.fps_target", "world.distant_traffic", "world.distant_crowds", "audio.output", "game.background",
-        "enhance.prompt_style", "enhance.driveby_rate", "pad.preset", "pad.trigger_drive", "pad.trigger_shoot",
-        "pad.free_aim", "pad.aim_assist", "pad.deadzone_left", "pad.deadzone_right", "pad.camera_speed",
-        "pad.invert_y", "pad.ds_police", "pad.ds_speaker", "mouse.camera",
-        "mouse.wheel",
+        "enhance.prompt_style", "enhance.driveby_rate", "pad.ds_speaker",
     };
     return k;
 }
@@ -140,6 +149,27 @@ bool parse_int(const std::string& s, int& out) {
 
 } // namespace
 
+void apply_pad_preset(RuntimeSettings& s, int preset) {
+    s.pad_preset = preset;
+    if (preset == kPadPresetCustom) return;
+    const int modern = (preset == kPadPresetModern) ? 1 : 0;
+    s.pad_trigger_drive = s.pad_trigger_shoot = s.pad_free_aim = modern;
+    s.pad_aim_assist = 0;
+}
+
+int matching_pad_preset(const RuntimeSettings& s) {
+    // Without free aim everything locks on: the assist makes no difference there.
+    if (!s.pad_trigger_drive && !s.pad_trigger_shoot && !s.pad_free_aim) return kPadPresetOriginal;
+    if (s.pad_trigger_drive && s.pad_trigger_shoot && s.pad_free_aim && !s.pad_aim_assist) return kPadPresetModern;
+    return kPadPresetCustom;
+}
+
+void settle_pad_preset(RuntimeSettings& s, int before) {
+    if (s.pad_preset == before) s.pad_preset = matching_pad_preset(s);
+    else if (s.pad_preset != kPadPresetCustom) apply_pad_preset(s, s.pad_preset);
+    else apply_pad_preset(s, before == kPadPresetOriginal ? kPadPresetModern : kPadPresetOriginal);
+}
+
 bool set_key(RuntimeSettings& s, const std::string& key, const std::string& value) {
     std::string name = trim(key);
     if (auto a = aliases().find(name); a != aliases().end()) name = a->second;
@@ -147,6 +177,8 @@ bool set_key(RuntimeSettings& s, const std::string& key, const std::string& valu
     int v = 0;
     if (!k || !parse_int(trim(value), v)) return false;
     s.*(k->field) = std::clamp(v, k->min, k->max);
+    if (k->field == &RuntimeSettings::pad_preset) apply_pad_preset(s, s.pad_preset);
+    else s.pad_preset = matching_pad_preset(s);
     return true;
 }
 
@@ -154,6 +186,7 @@ bool read_ini(const std::filesystem::path& path, RuntimeSettings& s, int* keys_r
     std::ifstream in(path);
     if (!in.is_open()) return false;
     int count = 0;
+    std::set<std::string> seen;
     std::string line;
     while (std::getline(in, line)) {
         line = trim(line);
@@ -166,8 +199,17 @@ bool read_ini(const std::filesystem::path& path, RuntimeSettings& s, int* keys_r
         int v = 0;
         if (!k || !parse_int(trim(line.substr(eq + 1)), v)) continue;
         s.*(k->field) = std::clamp(v, k->min, k->max);
+        seen.insert(name);
         ++count;
     }
+    // Files from before the controller had settings of its own: the mouse's two were for both.
+    if (!seen.count("pad.free_aim") && seen.count("mouse.free_aim")) s.pad_free_aim = s.mouse_free_aim;
+    if (!seen.count("pad.invert_y") && seen.count("mouse.invert_y")) s.pad_invert_y = s.mouse_invert_y;
+    // The four settings say what the preset is; a file with only the preset gets its four.
+    if (seen.count("pad.preset") && !seen.count("pad.trigger_drive") && !seen.count("pad.trigger_shoot") &&
+        !seen.count("pad.free_aim") && !seen.count("pad.aim_assist"))
+        apply_pad_preset(s, s.pad_preset);
+    s.pad_preset = matching_pad_preset(s);
     if (keys_read) *keys_read = count;
     return true;
 }

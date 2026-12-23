@@ -63,9 +63,10 @@ public:
     bool is_joy_button_held(int joy_id, int button) const;
     float get_joy_axis(int joy_id, int axis) const;
     float get_pad_axis(int joy_id, int axis) const;
-    // Classic PS2 scheme sends L2/R2 controller triggers to CPad look axes (4/5); modern Xbox/PS5/Switch schemes do not.
-    void set_classic_ps2_triggers(bool classic) { m_classic_ps2_triggers = classic; }
-    bool classic_ps2_triggers() const { return m_classic_ps2_triggers; }
+    // What the controller's triggers do (pad.trigger_drive, pad.trigger_shoot): accelerate / brake in a vehicle, fire
+    // / aim on foot. Off, they are the PS2's L2 / R2: the game's look axes (4 / 5).
+    void set_trigger_layout(bool drive, bool shoot) { m_trigger_drive = drive; m_trigger_shoot = shoot; }
+    bool modern_triggers(bool in_vehicle) const { return in_vehicle ? m_trigger_drive : m_trigger_shoot; }
     // Context fix-ups for the physical controller's war-button mask (bit n = button n), applied by the
     // SDL3 and XInput paths before their presses are queued; keyboard and scripted presses never pass
     // through here. In gameplay L3 is the vehicle horn (D-pad down in the game's table); the modern
@@ -104,7 +105,8 @@ private:
     bool m_joysticks_enabled = false;
     bool m_suppress_right_stick = false;
     bool m_block_guest_presses = false;
-    bool m_classic_ps2_triggers = false;
+    bool m_trigger_drive = true;
+    bool m_trigger_shoot = true;
     std::atomic<bool> m_pad_look_behind{false};
     std::atomic<bool> m_pad_look_left{false};
     std::atomic<bool> m_pad_look_right{false};

@@ -840,6 +840,22 @@ namespace screens
             }
         };
 
+        auto toggle = [&](const char *id, const char *lPt, const char *lEn, int &v, const char *tPt, const char *tEn,
+                          const char *dPt, const char *dEn) {
+            bool hov = false;
+            changed |= ui::vcToggleRow(id, {tableR.x, y, tableR.w, rowH}, rowIdx++, tr(lPt, lEn), v, &hov, editable);
+            describe(hov, tPt, tEn, dPt, dEn);
+            y += rowH;
+        };
+        auto slider = [&](const char *id, const char *lPt, const char *lEn, int &v, int mn, int mx, int step,
+                          const char *suffix, const char *tPt, const char *tEn, const char *dPt, const char *dEn) {
+            bool hov = false;
+            changed |= ui::vcSliderRow(id, {tableR.x, y, tableR.w, rowH}, rowIdx++, tr(lPt, lEn), v, mn, mx, step, suffix,
+                                       &hov, editable);
+            describe(hov, tPt, tEn, dPt, dEn);
+            y += rowH;
+        };
+
         section("SENSIBILIDADE DE MIRA E VISÃO", "AIM & CAMERA SENSITIVITY");
         {
             bool hov = false;
@@ -859,7 +875,55 @@ namespace screens
                      "Inverts vertical camera movement when looking up and down.");
             y += rowH;
         }
+        toggle("#camera", "Mover a câmera com o mouse", "Mouse Camera", s.mouse_camera, "MOVER A CÂMERA COM O MOUSE", "MOUSE CAMERA",
+               "Ligado: o mouse gira a câmera em volta do personagem e do veículo. Desligado: a câmera segue o personagem como no jogo original, e o mouse só mira.",
+               "On: the mouse turns the camera around the character and the vehicle. Off: the camera follows the character as in the original game, and the mouse only aims.");
+        toggle("#wheel", "Roda do mouse troca arma e rádio", "Mouse Wheel Changes Weapon & Radio", s.mouse_wheel, "RODA DO MOUSE", "MOUSE WHEEL",
+               "A roda troca de arma a pé e de estação de rádio no veículo. Desligada, ela só muda o zoom das miras telescópicas.",
+               "The wheel changes weapon on foot and radio station in a vehicle. Off, it only zooms scoped weapons.");
         section("CONTROLE (XINPUT / DUALSENSE)", "CONTROLLER (XINPUT / DUALSENSE)");
+        {
+            const int before = s.pad_preset;
+            bool hov = false;
+            const std::vector<std::string> opts = {tr("Personalizado", "Custom"), tr("Original (PS2)", "Original (PS2)"),
+                                                   tr("Moderno", "Modern")};
+            int sel = std::clamp(s.pad_preset, 0, 2);
+            if (ui::vcCycleRow("#preset", {tableR.x, y, tableR.w, rowH}, rowIdx++, tr("Esquema do controle", "Controller Layout"),
+                               opts, sel, &hov, editable))
+            {
+                s.pad_preset = sel;
+                changed = true;
+            }
+            describe(hov, "ESQUEMA DO CONTROLE", "CONTROLLER LAYOUT",
+                     "Moderno: gatilhos para dirigir e atirar, com mira livre. Original: os botões do PlayStation 2, com mira travada no alvo. Mudar uma das opções abaixo torna o esquema personalizado.",
+                     "Modern: triggers to drive and shoot, with free aim. Original: the PlayStation 2 buttons, with lock-on aiming. Changing one of the options below makes the layout custom.");
+            y += rowH;
+            toggle("#tdrive", "Gatilhos aceleram e freiam", "Triggers Accelerate & Brake", s.pad_trigger_drive, "GATILHOS AO DIRIGIR", "TRIGGERS WHEN DRIVING",
+                   "Ligado: R2 acelera e L2 freia. Desligado: Cruz acelera e Quadrado freia (A e X no Xbox), e os gatilhos olham para os lados.",
+                   "On: R2 accelerates and L2 brakes. Off: Cross accelerates and Square brakes (A and X on Xbox), and the triggers look to the sides.");
+            toggle("#tshoot", "Gatilhos atiram e miram", "Triggers Fire & Aim", s.pad_trigger_shoot, "GATILHOS AO ATIRAR", "TRIGGERS WHEN SHOOTING",
+                   "Ligado: a pé, R2 atira e L2 mira. Desligado: Círculo atira e R1 mira (B e RB no Xbox).",
+                   "On: on foot, R2 fires and L2 aims. Off: Circle fires and R1 aims (B and RB on Xbox).");
+            toggle("#pfa", "Mira livre no controle", "Controller Free Aim", s.pad_free_aim, "MIRA LIVRE NO CONTROLE", "CONTROLLER FREE AIM",
+                   "Ligada: o analógico direito move a mira para qualquer lugar. Desligada: a mira trava no alvo mais próximo.",
+                   "On: the right stick moves the aim anywhere. Off: the aim locks on to the nearest target.");
+            toggle("#assist", "Assistência de mira", "Aim Assist", s.pad_aim_assist, "ASSISTÊNCIA DE MIRA", "AIM ASSIST",
+                   "Com a mira livre ligada: a mira primeiro trava no alvo, e mover o analógico direito a solta até você parar de mirar.",
+                   "With free aim on: the aim locks on to the target first, and moving the right stick frees it until you stop aiming.");
+            lcs::settings::settle_pad_preset(s, before);
+        }
+        slider("#pspd", "Velocidade da câmera no controle", "Controller Camera Speed", s.pad_camera_speed, 10, 400, 5, "%", "VELOCIDADE DA CÂMERA NO CONTROLE", "CONTROLLER CAMERA SPEED",
+               "Velocidade da câmera e da mira com o analógico direito.",
+               "Camera and aim speed with the right stick.");
+        toggle("#pinv", "Inverter eixo Y do controle", "Invert Controller Y-Axis", s.pad_invert_y, "INVERTER EIXO Y DO CONTROLE", "INVERT CONTROLLER Y-AXIS",
+               "Inverte o movimento vertical do analógico direito ao olhar e mirar.",
+               "Inverts the right stick's vertical movement when looking and aiming.");
+        slider("#dzl", "Zona morta do analógico esquerdo", "Left Stick Deadzone", s.pad_deadzone_left, 0, 40, 1, "%", "ZONA MORTA ESQUERDA", "LEFT DEADZONE",
+               "Quanto o analógico esquerdo precisa sair do centro para valer. Aumente se o personagem andar sozinho.",
+               "How far the left stick has to leave its centre to count. Raise it if the character walks alone.");
+        slider("#dzr", "Zona morta do analógico direito", "Right Stick Deadzone", s.pad_deadzone_right, 0, 40, 1, "%", "ZONA MORTA DIREITA", "RIGHT DEADZONE",
+               "Quanto o analógico direito precisa sair do centro para valer. Aumente se a câmera girar sozinha.",
+               "How far the right stick has to leave its centre to count. Raise it if the camera turns alone.");
         {
             bool hov = false;
             changed |= ui::vcSliderRow("#vib", {tableR.x, y, tableR.w, rowH}, rowIdx++,
@@ -914,6 +978,9 @@ namespace screens
                      "Controls the DualSense LED light bar live: dynamic game effects, static color or off.");
             y += rowH;
         }
+        toggle("#pol", "Luzes da polícia na barra de luz", "Police Lights on the Light Bar", s.ds_police, "LUZES DA POLÍCIA", "POLICE LIGHTS",
+               "Com a barra de luz dinâmica: ela pisca em vermelho e azul enquanto você é procurado.",
+               "With the dynamic light bar: it flashes red and blue while you are wanted.");
         {
             bool hov = false;
             changed |= ui::vcToggleRow("#dshap", {tableR.x, y, tableR.w, rowH}, rowIdx++,

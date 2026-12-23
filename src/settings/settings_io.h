@@ -17,6 +17,17 @@ bool read_ini(const std::filesystem::path& path, RuntimeSettings& s, int* keys_r
 // One setting by its lcs.ini key ("display.msaa", "4"), clamped as when read; false for a key it doesn't know.
 bool set_key(RuntimeSettings& s, const std::string& key, const std::string& value);
 
+// pad.preset: what the triggers, free aim and its assist are set to. Whoever changes one of those four sets
+// pad_preset to what they match.
+inline constexpr int kPadPresetCustom = 0;
+inline constexpr int kPadPresetOriginal = 1; // the PS2's layout: Cross / Square drive, Circle / R1 shoot and lock on
+inline constexpr int kPadPresetModern = 2;   // R2 / L2 drive and shoot, free aim on the right stick (the default)
+void apply_pad_preset(RuntimeSettings& s, int preset);
+int matching_pad_preset(const RuntimeSettings& s);
+// After a page with the preset and its four settings: `before` is the preset the page started with. "Custom" is only
+// ever a result, so stepping on to it goes to the next preset.
+void settle_pad_preset(RuntimeSettings& s, int before);
+
 // Rewrites path: each setting in place (or appended), every other line kept as it was (the launcher's own keys,
 // mods.<name>), and the keys this file no longer uses dropped: the old spellings read above as aliases and the
 // Vice City Stories launcher's settings, which this game never had.

@@ -1,5 +1,6 @@
 #include "input_system.h"
 #include "pad_remap.h"
+#include "stick_math.h"
 #include "gamepad.h"
 #include "pc_controls.h"
 #include "cpu/dynarmic_core.h"
@@ -152,7 +153,7 @@ uint32_t InputSystem::remap_physical_pad(uint32_t war_mask) {
         .in_menu = pcc.in_menu(),
         .in_cutscene = pcc.in_cutscene(),
         .in_vehicle = pcc.in_vehicle(),
-        .modern_layout = !m_classic_ps2_triggers,
+        .modern_layout = modern_triggers(pcc.in_vehicle()),
     };
     const PadRemapResult res = remap_physical_pad_mask(war_mask, ctx);
     m_pad_look_behind.store(res.look_behind, std::memory_order_relaxed);
@@ -250,25 +251,13 @@ void InputSystem::poll_gamepad() {
     auto norm_thumb = [](SHORT val) -> float {
         return std::clamp(static_cast<float>(val) / 32767.0f, -1.0f, 1.0f);
     };
-    auto apply_radial_dz = [](float& x, float& y, float deadzone) {
-        const float mag = std::hypot(x, y);
-        if (mag <= deadzone || mag < 1e-6f) {
-            x = 0.0f;
-            y = 0.0f;
-            return;
-        }
-        const float scaled = std::clamp((mag - deadzone) / (1.0f - deadzone), 0.0f, 1.0f);
-        const float k = scaled / mag;
-        x *= k;
-        y *= k;
-    };
 
     float lx = norm_thumb(state.Gamepad.sThumbLX);
     float ly = -norm_thumb(state.Gamepad.sThumbLY);
     float rx = norm_thumb(state.Gamepad.sThumbRX);
     float ry = -norm_thumb(state.Gamepad.sThumbRY);
-    apply_radial_dz(lx, ly, 0.14f);
-    apply_radial_dz(rx, ry, 0.14f);
+    apply_radial_deadzone(lx, ly, stick_tuning().deadzone_left.load(std::memory_order_relaxed));
+    apply_radial_deadzone(rx, ry, stick_tuning().deadzone_right.load(std::memory_order_relaxed));
     float lt = static_cast<float>(state.Gamepad.bLeftTrigger) / 255.0f;
     float rt = static_cast<float>(state.Gamepad.bRightTrigger) / 255.0f;
     if (lt < 0.04f) lt = 0.0f;
@@ -303,12 +292,14 @@ void InputSystem::dispatch_events(lcs::cpu::DynarmicCore& cpu, uint64_t env_addr
         if (!m_block_guest_presses) {
             want_axes[0] = (std::abs(m_kb_axes[0]) > 0.001f) ? m_kb_axes[0] : m_pad_axes[0];
             want_axes[1] = (std::abs(m_kb_axes[1]) > 0.001f) ? m_kb_axes[1] : m_pad_axes[1];
-            want_axes[2] = m_suppress_right_stick ? 0.0f : m_pad_axes[2];
-            want_axes[3] = m_suppress_right_stick ? 0.0f : m_pad_axes[3];
-            // Only forward controller triggers to guest Look axes (4, 5) in Classic PS2 mode.
-            // In modern schemes (Xbox / PS5 / Switch), only keyboard look (Q/E/MMB) writes axes 4/5.
-            want_axes[4] = m_classic_ps2_triggers ? std::max(m_kb_axes[4], m_pad_axes[4]) : m_kb_axes[4];
-            want_axes[5] = m_classic_ps2_triggers ? std::max(m_kb_axes[5], m_pad_axes[5]) : m_kb_axes[5];
+            const float speed = stick_tuning().camera_speed.load(std::memory_order_relaxed);
+            want_axes[2] = m_suppress_right_stick ? 0.0f : camera_stick_axis(m_pad_axes[2], speed);
+            want_axes[3] = m_suppress_right_stick ? 0.0f : camera_stick_axis(m_pad_axes[3], speed);
+            // The controller's triggers are the game's look axes (4, 5) only where they do not drive / shoot;
+            // elsewhere only the keyboard's look keys (Q / E / MMB) write them.
+            const bool look_triggers = !modern_triggers(PCControls::instance().in_vehicle());
+            want_axes[4] = look_triggers ? std::max(m_kb_axes[4], m_pad_axes[4]) : m_kb_axes[4];
+            want_axes[5] = look_triggers ? std::max(m_kb_axes[5], m_pad_axes[5]) : m_kb_axes[5];
         }
     }
     if (m_fn_joy_axis) {

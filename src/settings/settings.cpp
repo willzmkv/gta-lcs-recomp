@@ -7,11 +7,15 @@
 #include "game/lcs_world_hd.h"
 #include "graphics/render_bridge.h"
 #include "graphics/window.h"
+#include "input/input_system.h"
 #include "input/mouse_aim.h"
 #include "input/pc_controls.h"
+#include "input/stick_math.h"
 
 #include <algorithm>
 #include <cstdlib>
+#include <iostream>
+#include <sstream>
 #include <string>
 
 namespace lcs::settings {
@@ -24,8 +28,21 @@ RuntimeSettings& get() {
     return g_settings;
 }
 
+// LCS_SET="pad.preset=1;display.msaa=1": settings of one run, over the file (tests).
+static void apply_environment() {
+    const char* e = std::getenv("LCS_SET");
+    if (!e) return;
+    std::stringstream list(e);
+    for (std::string item; std::getline(list, item, ';');) {
+        const size_t eq = item.find('=');
+        const bool ok = eq != std::string::npos && set_key(g_settings, item.substr(0, eq), item.substr(eq + 1));
+        if (!item.empty()) std::cout << "[Settings] LCS_SET " << item << (ok ? "" : ": unknown") << "\n";
+    }
+}
+
 bool load(const std::string& path) {
-    if (!read_ini(path, g_settings)) {
+    const bool found = read_ini(path, g_settings);
+    if (!found) {
         // Initialize from g_config defaults if lcs.ini does not exist yet
         g_settings.display_window = lcs::core::g_config.fullscreen ? 0 : 1;
         g_settings.display_vsync = lcs::core::g_config.vsync ? 1 : 0;
@@ -33,9 +50,9 @@ bool load(const std::string& path) {
         g_settings.brightness = lcs::core::g_config.brightness;
         g_settings.contrast = lcs::core::g_config.contrast;
         g_settings.saturation = lcs::core::g_config.saturation;
-        return false;
     }
-    return true;
+    apply_environment();
+    return found;
 }
 
 bool save(const std::string& path) {
@@ -89,6 +106,12 @@ void apply_live() {
     auto& mouseCfg = lcs::input::MouseAim::instance().config();
     mouseCfg.sensitivity = static_cast<float>(g_settings.mouse_sensitivity) / 100.0f;
     mouseCfg.invert_y = (g_settings.mouse_invert_y != 0);
+    lcs::input::InputSystem::instance().set_trigger_layout(g_settings.pad_trigger_drive != 0,
+                                                           g_settings.pad_trigger_shoot != 0);
+    auto& sticks = lcs::input::stick_tuning();
+    sticks.deadzone_left.store(static_cast<float>(g_settings.pad_deadzone_left) / 100.0f, std::memory_order_relaxed);
+    sticks.deadzone_right.store(static_cast<float>(g_settings.pad_deadzone_right) / 100.0f, std::memory_order_relaxed);
+    sticks.camera_speed.store(static_cast<float>(g_settings.pad_camera_speed) / 100.0f, std::memory_order_relaxed);
     auto& dsHap = lcs::audio::DualSenseHaptics::instance();
     dsHap.set_enabled(g_settings.ds_haptics != 0);
     dsHap.set_gain_db(g_settings.ds_haptics_gain_db);

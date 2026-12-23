@@ -2,6 +2,7 @@
 #include "mouse_aim.h"
 #include "input_system.h"
 #include "game/lcs_prompts.h"
+#include "settings/settings.h"
 
 #include <algorithm>
 #include <cctype>
@@ -526,6 +527,7 @@ void PCControls::on_mouse_wheel(int wheel_delta) {
         return;
     }
 
+    if (!lcs::settings::get().mouse_wheel) return;
     const bool allow = m_in_vehicle || m_options.cycle_weapon_wheel;
     if (allow) {
         pulse_btn(wheel_delta > 0 ? 11 : 10, 2);

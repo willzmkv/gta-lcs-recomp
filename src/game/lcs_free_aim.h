@@ -42,7 +42,11 @@ public:
         m_kb_look_right = right;
         m_kb_look_behind = behind;
     }
-    void set_classic_ps2_triggers(bool classic) { m_classic_ps2_triggers = classic; }
+    // The controller's camera speed and invert, for the aim the right stick moves.
+    void set_stick_tuning(float speed, bool invert_y) {
+        m_stick_speed = speed;
+        m_stick_invert_y = invert_y;
+    }
 
     // Exposed for telemetry/testing.
     float yaw() const { return m_yaw; }
@@ -66,7 +70,8 @@ private:
     bool m_kb_look_left = false;
     bool m_kb_look_right = false;
     bool m_kb_look_behind = false;
-    bool m_classic_ps2_triggers = false;
+    bool m_stick_invert_y = false;
+    float m_stick_speed = 1.0f;
     int16_t m_saved_pad_lx = 0;
     int16_t m_saved_pad_ly = 0;
 

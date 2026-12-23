@@ -1413,7 +1413,8 @@ std::string promptKeyForToken(int platformPreset, const char* token) {
         lcs::input::PadPromptContext{
             .in_menu = menu,
             .in_vehicle = veh,
-            .classic_ps2_triggers = lcs::input::InputSystem::instance().classic_ps2_triggers(),
+            .trigger_drive = lcs::input::InputSystem::instance().modern_triggers(true),
+            .trigger_shoot = lcs::input::InputSystem::instance().modern_triggers(false),
         });
 }
 

@@ -10,6 +10,7 @@
 #include "input/mouse_aim.h"
 #include "input/pc_controls.h"
 #include "settings/settings.h"
+#include "settings/settings_io.h"
 #include "ui/ui_assets.h"
 #include "ui/ui_loc.h"
 #include "ui/ui_theme.h"
@@ -532,13 +533,20 @@ namespace ui
             }
         }
 
-        int promptDeviceToSchemeIndex(lcs::game::PromptDevice dev, int currentScheme)
+        // The PS2's scheme is the triggers looking around instead of driving and shooting.
+        bool triggersAsPs2()
+        {
+            const auto &s = lcs::settings::get();
+            return !s.pad_trigger_drive && !s.pad_trigger_shoot;
+        }
+
+        int promptDeviceToSchemeIndex(lcs::game::PromptDevice dev)
         {
             using PD = lcs::game::PromptDevice;
             switch (dev)
             {
             case PD::Xbox: return 0;
-            case PD::PlayStation: return (currentScheme == 2) ? 2 : 1;
+            case PD::PlayStation: return triggersAsPs2() ? 2 : 1;
             case PD::Switch: return 3;
             case PD::KeyboardMouse:
             default: return 4;
@@ -575,19 +583,34 @@ namespace ui
                 }
                 g_promptDevSyncedOnce = true;
                 g_lastSyncedPromptDev = dev;
-                g_schemePreset = promptDeviceToSchemeIndex(dev, g_schemePreset);
-                lcs::input::InputSystem::instance().set_classic_ps2_triggers(g_schemePreset == 2);
+                g_schemePreset = promptDeviceToSchemeIndex(dev);
             }
         }
 
         void applyManualSchemePreset(int newScheme)
         {
-            g_schemePreset = ((newScheme % 5) + 5) % 5;
+            // Choosing the PS2's scheme takes its triggers; leaving it gives back the ones from before.
+            static int s_driveBefore = 1, s_shootBefore = 1;
+            auto &s = lcs::settings::get();
+            newScheme = ((newScheme % 5) + 5) % 5;
+            if (newScheme == 2 && !triggersAsPs2())
+            {
+                s_driveBefore = s.pad_trigger_drive;
+                s_shootBefore = s.pad_trigger_shoot;
+                s.pad_trigger_drive = s.pad_trigger_shoot = 0;
+            }
+            else if (g_schemePreset == 2 && newScheme != 2 && triggersAsPs2())
+            {
+                s.pad_trigger_drive = s_driveBefore;
+                s.pad_trigger_shoot = s_shootBefore;
+            }
+            s.pad_preset = lcs::settings::matching_pad_preset(s);
+            lcs::settings::apply_live();
+            g_schemePreset = newScheme;
             const auto newDev = schemeIndexToPromptDevice(g_schemePreset);
             lcs::game::LCSPrompts::instance().set_active_device(newDev);
             g_lastSyncedPromptDev = newDev;
             g_promptDevSyncedOnce = true;
-            lcs::input::InputSystem::instance().set_classic_ps2_triggers(g_schemePreset == 2);
         }
 
         inline bool isControllerPromptPreset(int platPreset) { return platPreset != 3; }
@@ -2199,6 +2222,7 @@ namespace ui
                     schemeIdx != g_schemePreset)
                 {
                     applyManualSchemePreset(schemeIdx);
+                    persistAllSettings();
                     playMenuSfx(lcs::game::MenuSfx::Move);
                 }
 
@@ -2297,7 +2321,25 @@ namespace ui
                      "S", "W", "SPACE", "H", "Q / E", "V",
                      "LMB", "H"},
                 };
-                const PlatformKeys &pk = kPlat[std::clamp(g_schemePreset, 0, 4)];
+                PlatformKeys pk = kPlat[std::clamp(g_schemePreset, 0, 4)];
+                if (g_schemePreset != 4)
+                {
+                    // the layout of the triggers in use (pad.trigger_drive, pad.trigger_shoot) on this controller
+                    static constexpr struct { const char *l2, *r2, *both, *l1r1, *r1, *south, *west, *east; } kBtn[4] = {
+                        {"LT", "RT", "LT / RT", "LB / RB", "RB", "A", "X", "B"},
+                        {"L2", "R2", "L2 / R2", "L1 / R1", "R1", "X", "SQUARE", "CIRCLE"},
+                        {"L2", "R2", "L2 / R2", "L1 / R1", "R1", "X", "SQUARE", "CIRCLE"},
+                        {"ZL", "ZR", "ZL / ZR", "L / R", "R", "B", "Y", "A"},
+                    };
+                    const auto &b = kBtn[std::clamp(g_schemePreset, 0, 3)];
+                    const auto &s = lcs::settings::get();
+                    pk.accel = s.pad_trigger_drive ? b.r2 : b.south;
+                    pk.brake = s.pad_trigger_drive ? b.l2 : b.west;
+                    pk.handbrake = s.pad_trigger_drive ? b.south : b.r1;
+                    pk.drivebyL = s.pad_trigger_drive ? b.l1r1 : b.both;
+                    pk.shoot = s.pad_trigger_shoot ? b.r2 : b.east;
+                    pk.aim = s.pad_trigger_shoot ? b.l2 : b.r1;
+                }
                 const int calloutPlat = schemeIndexToPromptPreset(g_schemePreset);
                 // On foot: the keyboard has a map key; on a controller that row shows the camera instead.
                 const Callout mapOrCamera = pk.map ? Callout{"MAPA", pk.map} : Callout{"CÂMERA", pk.camera};
@@ -2613,7 +2655,37 @@ namespace ui
                           "SENSIBILIDADE DO MOUSE", "Velocidade da câmera e mira 1:1 ao mover o mouse.");
                 toggleRow("##minv", "Inverter eixo Y do mouse", cfg.mouse_invert_y,
                           "INVERTER EIXO Y", "Inverte o movimento vertical da câmera ao olhar para cima e para baixo.");
+                toggleRow("##camera", "Mover a câmera com o mouse", cfg.mouse_camera,
+                          "MOVER A CÂMERA COM O MOUSE", "Ligado: o mouse gira a câmera em volta do personagem e do veículo. Desligado: a câmera segue o personagem como no jogo original, e o mouse só mira.");
+                toggleRow("##wheel", "Roda do mouse troca arma e rádio", cfg.mouse_wheel,
+                          "RODA DO MOUSE", "A roda troca de arma a pé e de estação de rádio no veículo. Desligada, ela só muda o zoom das miras telescópicas.");
                 section("CONTROLE (XINPUT / DUALSENSE)");
+                {
+                    static const char *kPre[] = {"Personalizado", "Original (PS2)", "Moderno"};
+                    static const int kPreV[] = {0, 1, 2};
+                    const int before = cfg.pad_preset;
+                    cycleRow("##preset", "Esquema do controle", cfg.pad_preset, kPre, kPreV, 3,
+                             "ESQUEMA DO CONTROLE", "Moderno: gatilhos para dirigir e atirar, com mira livre. Original: os botões do PlayStation 2, com mira travada no alvo. Mudar uma das opções abaixo torna o esquema personalizado.");
+                    toggleRow("##tdrive", "Gatilhos aceleram e freiam", cfg.pad_trigger_drive,
+                              "GATILHOS AO DIRIGIR", "Ligado: R2 acelera e L2 freia. Desligado: Cruz acelera e Quadrado freia (A e X no Xbox), e os gatilhos olham para os lados.");
+                    toggleRow("##tshoot", "Gatilhos atiram e miram", cfg.pad_trigger_shoot,
+                              "GATILHOS AO ATIRAR", "Ligado: a pé, R2 atira e L2 mira. Desligado: Círculo atira e R1 mira (B e RB no Xbox).");
+                    toggleRow("##pfa", "Mira livre no controle", cfg.pad_free_aim,
+                              "MIRA LIVRE NO CONTROLE", "Ligada: o analógico direito move a mira para qualquer lugar. Desligada: a mira trava no alvo mais próximo.");
+                    toggleRow("##assist", "Assistência de mira", cfg.pad_aim_assist,
+                              "ASSISTÊNCIA DE MIRA", "Com a mira livre ligada: a mira primeiro trava no alvo, e mover o analógico direito a solta até você parar de mirar.");
+                    lcs::settings::settle_pad_preset(cfg, before);
+                    if (g_schemePreset == 1 || g_schemePreset == 2)
+                        g_schemePreset = triggersAsPs2() ? 2 : 1;
+                }
+                sliderRow("##pspd", "Velocidade da câmera no controle", cfg.pad_camera_speed, 10, 400, 5, "%",
+                          "VELOCIDADE DA CÂMERA NO CONTROLE", "Velocidade da câmera e da mira com o analógico direito.");
+                toggleRow("##pinv", "Inverter eixo Y do controle", cfg.pad_invert_y,
+                          "INVERTER EIXO Y DO CONTROLE", "Inverte o movimento vertical do analógico direito ao olhar e mirar.");
+                sliderRow("##dzl", "Zona morta do analógico esquerdo", cfg.pad_deadzone_left, 0, 40, 1, "%",
+                          "ZONA MORTA ESQUERDA", "Quanto o analógico esquerdo precisa sair do centro para valer. Aumente se o personagem andar sozinho.");
+                sliderRow("##dzr", "Zona morta do analógico direito", cfg.pad_deadzone_right, 0, 40, 1, "%",
+                          "ZONA MORTA DIREITA", "Quanto o analógico direito precisa sair do centro para valer. Aumente se a câmera girar sozinha.");
                 sliderRow("##vib", "Vibração do controle", cfg.pad_vibration, 0, 200, 10, "%",
                           "VIBRAÇÃO", "Intensidade da vibração háptica em controles Xbox e DualSense.");
                 section("DUALSENSE (PS5)");
@@ -2631,6 +2703,8 @@ namespace ui
                     cycleRow("##dsled", "Barra de luz LED", cfg.ds_lightbar, kLed, kLedV, 3,
                              "BARRA DE LUZ DUALSENSE", "Controla ao vivo a barra de luz LED: efeitos dinâmicos (polícia, dano, vida baixa, veículo), cor fixa ou desligada.");
                 }
+                toggleRow("##pol", "Luzes da polícia na barra de luz", cfg.ds_police,
+                          "LUZES DA POLÍCIA", "Com a barra de luz dinâmica: ela pisca em vermelho e azul enquanto você é procurado.");
                 toggleRow("##dshap", "Háptica USB PadHaptics", cfg.ds_haptics,
                           "HÁPTICA USB DUALSENSE", "Envia a submixagem de graves do jogo para os atuadores de bobina de voz USB do DualSense (canais 3 e 4; alto-falante mudo).");
                 sliderRow("##dshapg", "Ganho háptico USB", cfg.ds_haptics_gain_db, 0, 14, 2, " dB",

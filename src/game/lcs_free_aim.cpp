@@ -418,8 +418,9 @@ bool LCSFreeAim::install(const lcs::cpu::ElfImage& image_game, lcs::cpu::Dynarmi
             m_handback_frames = 0;
         }
 
-        const float turn = m_pending_turn - (m_stick_rx * kStickRateRadPerSec * m_dt_sec);
-        const float tilt = m_pending_tilt - (m_stick_ry * kStickRateRadPerSec * m_dt_sec);
+        const float stick_step = kStickRateRadPerSec * m_stick_speed * m_dt_sec;
+        const float turn = m_pending_turn - m_stick_rx * stick_step;
+        const float tilt = m_pending_tilt - (m_stick_invert_y ? -m_stick_ry : m_stick_ry) * stick_step;
         m_pending_turn = 0.0f;
         m_pending_tilt = 0.0f;
 
@@ -1184,7 +1185,7 @@ bool LCSFreeAim::install(const lcs::cpu::ElfImage& image_game, lcs::cpu::Dynarmi
 
     // 9. CPad::UpdatePads() post-hook:
     //    - Enforce modern trigger isolation: controller L2/R2 NEVER write CPad LeftShoulder2 (+0x0c)
-    //      or RightShoulder2 (+0x10) (LookLeft / LookRight / LookBehind) unless PS2 classic is selected.
+    //      or RightShoulder2 (+0x10) (LookLeft / LookRight / LookBehind) where they drive or shoot.
     //      Keyboard Q / E / LookBehind keep +0x0c / +0x10 working cleanly.
     //    - Map modern LT/RT (L2/R2) to R1/Target (+0x0e) & Circle/Fire (+0x2c) on foot,
     //      and Cross/Accelerate (+0x2a) & Square/Brake (+0x26) in vehicles.
@@ -1194,7 +1195,8 @@ bool LCSFreeAim::install(const lcs::cpu::ElfImage& image_game, lcs::cpu::Dynarmi
             "__pad_trig_post",
             [this, pad0_addr](const uint64_t*) -> uint64_t {
                 const uint16_t disabled = *reinterpret_cast<const uint16_t*>(pad0_addr + 0xa2ULL);
-                if (!m_classic_ps2_triggers) {
+                const bool modern = lcs::input::InputSystem::instance().modern_triggers(m_in_vehicle);
+                if (modern) {
                     const bool allow = (!m_in_menu && !m_in_cutscene && disabled == 0);
                     // Look behind (keyboard, or R3 on the controller): R2 alone on foot
                     // (GetLookBehindForPed), L2 + R2 in a vehicle (GetLookBehindForCar).
@@ -1209,8 +1211,8 @@ bool LCSFreeAim::install(const lcs::cpu::ElfImage& image_game, lcs::cpu::Dynarmi
                     *reinterpret_cast<uint16_t*>(pad0_addr + 0x10ULL) = r2_val;
                 }
                 if (m_in_menu || m_in_cutscene || disabled != 0) return 0;
-                if (m_classic_ps2_triggers) {
-                    // The PS2 preset sends the triggers to L2/R2 itself; R3 still looks behind.
+                if (!modern) {
+                    // The PS2 layout sends the triggers to L2/R2 itself; R3 still looks behind.
                     if (lcs::input::InputSystem::instance().pad_look_behind()) {
                         *reinterpret_cast<uint16_t*>(pad0_addr + 0x10ULL) = 0xffu;
                         if (m_in_vehicle) *reinterpret_cast<uint16_t*>(pad0_addr + 0x0cULL) = 0xffu;

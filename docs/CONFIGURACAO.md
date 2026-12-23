@@ -62,8 +62,19 @@ e gravadas no perfil de controles `gtalcs/controls.ini` a cada troca.
 | `audio.volume`, `audio.music_volume` (alias `movie_volume`), `audio.sfx_volume` | 0..100 | Volumes. Música e efeitos usam o mixer do jogo (100% = 102 de 127, o padrão dele); o geral vale sobre a mixagem pronta |
 | `mouse.free_aim` | 0..1 | Mira livre 1:1 |
 | `mouse.sensitivity` | 10..400 | % |
-| `mouse.invert_y` | 0..1 | |
+| `mouse.invert_y` | 0..1 | Só o mouse; o controle tem `pad.invert_y` |
+| `mouse.camera` | 0..1 | 0 = o mouse só mira e a câmera segue o personagem como no jogo original; 1 = o mouse gira a câmera (padrão) |
+| `mouse.wheel` | 0..1 | 1 = a roda troca de arma e de rádio (padrão); 0 = só muda o zoom das miras telescópicas |
+| `pad.preset` | 0..2 | Esquema do controle: 0 personalizado, 1 original do PS2, 2 moderno (padrão). Muda as quatro chaves abaixo; mudar uma delas o torna personalizado |
+| `pad.trigger_drive` | 0..1 | 1 = R2/L2 aceleram e freiam; 0 = Cruz/Quadrado, e os gatilhos olham para os lados |
+| `pad.trigger_shoot` | 0..1 | 1 = R2/L2 atiram e miram; 0 = Círculo/R1 |
+| `pad.free_aim` | 0..1 | Mira livre no analógico direito. Sem a chave no arquivo, vale `mouse.free_aim` |
+| `pad.aim_assist` | 0..1 | Com a mira livre: trava primeiro no alvo, e o analógico direito solta a mira (padrão 0) |
+| `pad.deadzone_left`, `pad.deadzone_right` | 0..40 | Zona morta dos analógicos, % (padrão 14) |
+| `pad.camera_speed` | 10..400 | Velocidade da câmera e da mira no analógico direito, % |
+| `pad.invert_y` | 0..1 | Inverte o analógico direito. Sem a chave no arquivo, vale `mouse.invert_y` |
 | `pad.vibration` | 0..200 | % |
+| `pad.ds_police` | 0..1 | Barra de luz dinâmica do DualSense pisca em vermelho e azul com nível de procurado |
 | `enhance.prompts` | 1..4 | Ícones: auto, PlayStation, Xbox, teclado |
 | `enhance.subtitle_font` | 0..1 | Original / Oswald |
 | `enhance.subtitle_outline`, `_size`, `_shadow`, `_background`, `_colour` | — | Estilo de legenda |
@@ -90,6 +101,10 @@ As quatro valem na hora, no jogo, em Direct3D 12 e em Vulkan.
 - `display.hud`: 0 estica o layout 4:3 até as bordas (o radar fica oval), 1 mantém as proporções dentro de uma área 4:3 no
   meio, 2 mantém as proporções nas bordas da imagem (padrão). Mensagens grandes centralizadas não mudam. Código:
   `src/game/lcs_hud_layout.*`.
+
+## Testes
+
+`LCS_SET="chave=valor;chave=valor"` muda opções só naquela execução, por cima do `lcs.ini`.
 
 ## Chaves antigas
 

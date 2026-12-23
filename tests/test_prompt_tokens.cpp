@@ -10,11 +10,11 @@ using lcs::input::PadPromptContext;
 using lcs::input::resolve_kb_prompt_token;
 using lcs::input::resolve_pad_prompt_token;
 
-static constexpr PadPromptContext kModernVeh{.in_menu = false, .in_vehicle = true, .classic_ps2_triggers = false};
-static constexpr PadPromptContext kClassicVeh{.in_menu = false, .in_vehicle = true, .classic_ps2_triggers = true};
-static constexpr PadPromptContext kModernFoot{.in_menu = false, .in_vehicle = false, .classic_ps2_triggers = false};
-static constexpr PadPromptContext kClassicFoot{.in_menu = false, .in_vehicle = false, .classic_ps2_triggers = true};
-static constexpr PadPromptContext kPadMenu{.in_menu = true, .in_vehicle = false, .classic_ps2_triggers = false};
+static constexpr PadPromptContext kModernVeh{.in_menu = false, .in_vehicle = true, .trigger_drive = true, .trigger_shoot = true};
+static constexpr PadPromptContext kClassicVeh{.in_menu = false, .in_vehicle = true, .trigger_drive = false, .trigger_shoot = false};
+static constexpr PadPromptContext kModernFoot{.in_menu = false, .in_vehicle = false, .trigger_drive = true, .trigger_shoot = true};
+static constexpr PadPromptContext kClassicFoot{.in_menu = false, .in_vehicle = false, .trigger_drive = false, .trigger_shoot = false};
+static constexpr PadPromptContext kPadMenu{.in_menu = true, .in_vehicle = false, .trigger_drive = true, .trigger_shoot = true};
 
 static std::string test_vk_name(int vk) {
     switch (vk) {

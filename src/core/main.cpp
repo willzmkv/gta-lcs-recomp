@@ -2298,9 +2298,8 @@ int main(int argc, char* argv[]) {
         }
         lcs::settings::apply_live();
         apply_bench_set();
-        if (sym_prefs_invert_look) {
-            *reinterpret_cast<uint8_t*>(sym_prefs_invert_look) =
-                lcs::input::MouseAim::instance().config().invert_y ? 1 : 0;
+        if (sym_prefs_invert_look) { // the game's own setting: only the controller's stick goes through it
+            *reinterpret_cast<uint8_t*>(sym_prefs_invert_look) = lcs::settings::get().pad_invert_y ? 1 : 0;
         }
         lcs::game::LCSTrainer::instance().attach(image_game, cpu);
 #if defined(_WIN32)
@@ -2548,16 +2547,26 @@ int main(int argc, char* argv[]) {
                     }
                 }
 #endif
-                free_aim.set_classic_ps2_triggers(input.classic_ps2_triggers());
                 const float pad_l2 = free_cam ? 0.0f : input.get_pad_axis(0, 4);
                 const float pad_r2 = free_cam ? 0.0f : input.get_pad_axis(0, 5);
-                const bool want_free_aim =
-                    !free_cam && !pc_controls.in_menu() &&
-                    !s_in_vehicle_ctx &&
-                    pc_controls.options().free_aim &&
-                    (pc_controls.is_aiming() || input.is_joy_button_held(0, 7) || pad_l2 > 0.35f);
                 const float pad_rx = free_cam ? 0.0f : input.get_pad_axis(0, 2);
                 const float pad_ry = free_cam ? 0.0f : input.get_pad_axis(0, 3);
+                const auto& cfg_in = lcs::settings::get();
+                const bool aim_held =
+                    !free_cam && !pc_controls.in_menu() && !s_in_vehicle_ctx &&
+                    (pc_controls.is_aiming() || input.is_joy_button_held(0, 7) ||
+                     (pad_l2 > 0.35f && cfg_in.pad_trigger_shoot != 0));
+                // Free aim is a setting of its own for the mouse and for the controller. With the controller's aim
+                // assist the game locks on first; moving the right stick takes the aim over until it is let go.
+                const bool pad_in_use =
+                    lcs::game::LCSPrompts::instance().active_device() != lcs::game::PromptDevice::KeyboardMouse;
+                static bool s_assist_freed = false;
+                s_assist_freed = aim_held && (s_assist_freed || std::hypot(pad_rx, pad_ry) > 0.25f);
+                const bool free_aim_on = pad_in_use
+                    ? cfg_in.pad_free_aim != 0 && (cfg_in.pad_aim_assist == 0 || s_assist_freed)
+                    : pc_controls.options().free_aim;
+                const bool want_free_aim = aim_held && free_aim_on;
+                free_aim.set_stick_tuning(static_cast<float>(cfg_in.pad_camera_speed) / 100.0f, cfg_in.pad_invert_y != 0);
 
                 float look_turn = 0.0f, look_tilt = 0.0f;
                 lcs::input::MouseAim::instance().consume_look_radians(
@@ -2567,10 +2576,16 @@ int main(int argc, char* argv[]) {
                 }
                 lcs::game::free_camera::frame(look_turn, look_tilt, dt, pc_controls.in_menu() || overlay_blocking);
                 if (free_cam) look_turn = look_tilt = 0.0f;
-                const bool mouse_look_mode =
+                // Without the mouse camera (mouse.camera) the mouse still aims, and the game's camera follows Toni as
+                // it does with a controller.
+                const bool mouse_camera = cfg_in.mouse_camera != 0;
+                if (!mouse_camera && !free_aim.is_active() && !want_free_aim && !pc_controls.scope_zoom()) {
+                    look_turn = look_tilt = 0.0f;
+                }
+                const bool mouse_look_mode = mouse_camera &&
                     (lcs::game::LCSPrompts::instance().active_device() == lcs::game::PromptDevice::KeyboardMouse);
                 free_aim.update_frame_input(
-                    pc_controls.options().free_aim, want_free_aim,
+                    free_aim_on, want_free_aim,
                     pc_controls.in_menu(), s_in_cutscene_ctx, s_in_vehicle_ctx,
                     mouse_look_mode, look_turn, look_tilt, pad_rx, pad_ry, pad_l2, pad_r2, dt);
 
@@ -2601,6 +2616,9 @@ int main(int argc, char* argv[]) {
                         tel.lt = pad_l2;
                         tel.rt = pad_r2;
                         tel.dt_sec = dt;
+                        tel.trigger_drive = cfg.pad_trigger_drive != 0;
+                        tel.trigger_shoot = cfg.pad_trigger_shoot != 0;
+                        tel.police_lights = cfg.ds_police != 0;
 
                         if (in_gp) {
                             lcs::game::LCSTrainer::instance().read_dualsense_telemetry(
@@ -2641,8 +2659,7 @@ int main(int argc, char* argv[]) {
                 }
 
                 if (sym_prefs_invert_look) {
-                    *reinterpret_cast<uint8_t*>(sym_prefs_invert_look) =
-                        lcs::input::MouseAim::instance().config().invert_y ? 1 : 0;
+                    *reinterpret_cast<uint8_t*>(sym_prefs_invert_look) = lcs::settings::get().pad_invert_y ? 1 : 0;
                 }
 
                 // Suppress forwarding right-stick to guest while 1:1 free-aim drives CCam directly,
@@ -3936,7 +3953,7 @@ int main(int argc, char* argv[]) {
                             if (s_vframes == 1) {
                                 tr.set_time_of_day(12);
                                 tr.set_weather(0);
-                                std::cout << "  [PadMap] classic_ps2=" << (inp.classic_ps2_triggers() ? 1 : 0) << "\n" << std::flush;
+                                std::cout << "  [PadMap] trigger_drive=" << (inp.modern_triggers(true) ? 1 : 0) << " trigger_shoot=" << (inp.modern_triggers(false) ? 1 : 0) << "\n" << std::flush;
                             }
                             if (s_vframes == 10) tr.spawn_vehicle("kuruma", 152);
                             if (s_vframes == 70) {

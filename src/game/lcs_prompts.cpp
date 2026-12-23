@@ -618,7 +618,7 @@ std::string resolvePromptSpec(const char* symbol, PromptDevice dev, bool in_menu
     if (dev != PromptDevice::KeyboardMouse) {
         const char* fam = (dev == PromptDevice::Xbox) ? "xbox" :
                           (dev == PromptDevice::Switch) ? "switch" : "ps";
-        if (!in_menu && !lcs::input::InputSystem::instance().classic_ps2_triggers()) {
+        if (!in_menu && lcs::input::InputSystem::instance().modern_triggers(in_vehicle)) {
             // Modern layout (lcs_free_aim's CPad hook + pad_remap.h): triggers accelerate / brake in
             // a vehicle and aim / fire on foot; in a vehicle Cross/A is handbrake (R1), L1/R1 look
             // left/right (L2/R2), D-pad keeps radio, L3 (horn) starts sub-missions, and R3 looks behind.
@@ -794,7 +794,7 @@ void LCSPrompts::update(bool in_menu, bool in_vehicle) {
     auto& rb = lcs::graphics::RenderBridge::instance();
     uint64_t state_hash =
         (static_cast<uint64_t>(m_device) << 3) |
-        (lcs::input::InputSystem::instance().classic_ps2_triggers() ? 4ULL : 0ULL) |
+        (lcs::input::InputSystem::instance().modern_triggers(in_vehicle) ? 0ULL : 4ULL) |
         (in_menu ? 2ULL : 0ULL) |
         (in_vehicle ? 1ULL : 0ULL);
     if (m_device == PromptDevice::KeyboardMouse) {

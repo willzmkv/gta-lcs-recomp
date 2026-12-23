@@ -65,11 +65,23 @@ struct RuntimeSettings {
     int mouse_free_aim = 1;       // 0 = Off, 1 = On (1:1 Free Aim)
     int mouse_sensitivity = 100;  // 10..400%
     int mouse_invert_y = 0;       // 0 = Normal, 1 = Inverted
+    int mouse_camera = 1;         // 0 = the mouse only aims, 1 = it also turns the camera
+    int mouse_wheel = 1;          // 0 = the wheel only zooms scopes, 1 = it also changes weapon / radio station
     int ui_font_scale = 100;      // 90..140 (%) Menu font accessibility scale
+    int pad_preset = 2;           // 0 = Custom, 1 = Original (PS2), 2 = Modern: the four settings below, settings_io.h
+    int pad_trigger_drive = 1;    // 1 = R2 / L2 accelerate and brake, 0 = Cross / Square (R2 / L2 look around)
+    int pad_trigger_shoot = 1;    // 1 = R2 / L2 fire and aim, 0 = Circle / R1
+    int pad_free_aim = 1;         // 0 = Off (lock-on), 1 = On
+    int pad_aim_assist = 0;       // 1 = aiming locks on first, the right stick frees the aim
+    int pad_deadzone_left = 14;   // 0..40%
+    int pad_deadzone_right = 14;  // 0..40%
+    int pad_camera_speed = 100;   // 10..400%
+    int pad_invert_y = 0;         // 0 = Normal, 1 = Inverted
     int pad_vibration = 100;      // 0..200%
     int ds_triggers = 1;          // 0 = Off, 1 = On (DualSense adaptive triggers)
     int ds_trigger_strength = 3;  // 0 = Off, 1 = Weak, 2 = Medium, 3 = Strong
     int ds_lightbar = 0;          // 0 = Dynamic, 1 = Static, 2 = Off
+    int ds_police = 1;            // 1 = the dynamic light bar flashes red and blue while wanted
     int ds_haptics = 1;           // 0 = Off, 1 = On (DualSense USB 4-ch PadHaptics)
     int ds_haptics_gain_db = 8;   // 0..14 dB (default +8 dB)
     int button_prompts = 1;       // 1 = Auto, 2 = PlayStation, 3 = Xbox, 4 = Keyboard

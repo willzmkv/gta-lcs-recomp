@@ -73,6 +73,9 @@ struct DualSenseTelemetry {
     float rt = 0.0f;              // 0..1
     float damage_flash_sec = 0.0f;
     float dt_sec = 1.0f / 60.0f;
+    bool trigger_drive = true;    // the triggers accelerate / brake; off, they only look around: no resistance
+    bool trigger_shoot = true;    // the triggers fire / aim
+    bool police_lights = true;    // the dynamic light bar flashes red and blue while wanted
 };
 
 // Tracks real weapon shots directly from in-game ammo decrements so DualSense trigger kick
@@ -214,7 +217,8 @@ struct DualSenseTriggerPair {
 inline DualSenseTriggerPair compute_dualsense_triggers(const DualSenseTelemetry& t,
                                                        bool enabled,
                                                        DualSenseTriggerStrength strength) {
-    if (!enabled || strength == DualSenseTriggerStrength::Off || t.in_menu || !t.in_gameplay) {
+    const bool used = t.in_vehicle ? t.trigger_drive : t.trigger_shoot;
+    if (!enabled || !used || strength == DualSenseTriggerStrength::Off || t.in_menu || !t.in_gameplay) {
         return {DualSenseTriggerEffect::off(), DualSenseTriggerEffect::off()};
     }
 
@@ -302,7 +306,7 @@ inline DualSenseRGB compute_dualsense_lightbar(const DualSenseTelemetry& t,
     if (t.damage_flash_sec > 0.0f) {
         return {255, 10, 10}; // Immediate damage hit flash
     }
-    if (t.wanted_level > 0) {
+    if (t.wanted_level > 0 && t.police_lights) {
         // Classic GTA Police Red/Blue siren strobe; faster at higher wanted stars (1★..6★)
         const float hz = 2.5f + 0.75f * static_cast<float>(std::clamp(t.wanted_level, 1, 6));
         anim_phase = std::fmod(anim_phase + dt * hz, 1.0f);
