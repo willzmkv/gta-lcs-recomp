@@ -2716,7 +2716,7 @@ namespace ui
                 section("RENDERIZADOR & QUALIDADE");
                 // Linux builds have Vulkan alone; whatever is saved, the game falls back to a renderer that starts
 #if defined(LCS_PLATFORM_WINDOWS)
-                static const char *kRenO[] = {"Direct3D 12", "Vulkan"};
+                static const char *kRenO[] = {"Direct3D 12", "Vulkan (experimental)"};
                 static const int kRenV[] = {0, 1};
 #else
                 static const char *kRenO[] = {"Vulkan"};

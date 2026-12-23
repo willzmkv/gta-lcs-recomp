@@ -249,7 +249,7 @@ namespace ui
                 sectionHeader("RENDERER & IPAD HD ENHANCEMENTS");
                 // Linux builds have Vulkan alone; whatever is saved, the game falls back to a renderer that starts
 #if defined(LCS_PLATFORM_WINDOWS)
-                static const char *kRenOpts[] = {"Direct3D 12", "Vulkan"};
+                static const char *kRenOpts[] = {"Direct3D 12", "Vulkan (experimental)"};
                 static const int kRenVals[] = {0, 1};
 #else
                 static const char *kRenOpts[] = {"Vulkan"};

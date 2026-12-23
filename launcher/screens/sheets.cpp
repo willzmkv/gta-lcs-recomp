@@ -1118,7 +1118,7 @@ namespace screens
             section("RENDERIZADOR & QUALIDADE", "RENDERER & QUALITY");
             cycle("#ren", "API gráfica", "Graphics API", s.display_renderer,
 #if defined(_WIN32)
-                  {{0, "Direct3D 12", "Direct3D 12"}, {1, "Vulkan", "Vulkan"}},
+                  {{0, "Direct3D 12", "Direct3D 12"}, {1, "Vulkan (experimental)", "Vulkan (experimental)"}},
 #else
                   {{1, "Vulkan", "Vulkan"}},
 #endif
