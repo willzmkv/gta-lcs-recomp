@@ -353,7 +353,7 @@ logo + JOGAR, pilha de ações à direita), visual do menu do jogo (`PRODUCT.md`
   < 2^20; acima disso, o mapa (`kDenseIdLimit`). Achado com o mapa de regiões do processo (VirtualQueryEx: uma região privada de 8064 MB, toda
   residente e zerada) e um log do id na hora em que a tabela cresce.
   `LCS_DIAG_BIGALLOC=1` registra alocações >= 64 MB do jogo (nenhuma: os 8 GB eram do port).
-- **Vulkan não existe**: `src/graphics/r_vulkan` são stubs vazios desde o commit inicial e o jogo sempre inicia em
+- **Vulkan** (mudou em 2026-12-23: existe e é opção, ver [AUDITORIA_LANCAMENTO_2026-12-23.md](AUDITORIA_LANCAMENTO_2026-12-23.md) §3). Na época: `src/graphics/r_vulkan` são stubs vazios desde o commit inicial e o jogo sempre inicia em
   D3D12 (`main.cpp`). A opção "API gráfica" (menu do jogo, F2, launcher) mostra só Direct3D 12 e diz isso;
   `display.renderer` limitado a 0.
 - **Onde vai o tempo** (`LCS_PROFILE=1`, a cada 600 quadros de gameplay): a thread principal gasta ~11-12 ms por

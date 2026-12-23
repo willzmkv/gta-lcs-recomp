@@ -4,6 +4,8 @@ Estado do port no Windows e no Linux, o que falta para a primeira versão públi
 Base: branch local `feature/vulkan`, sem push. Segunda versão, revista depois de uma crítica independente.
 Entra como fato só o que foi medido ou lido no código; o resto está marcado como **não verificado**.
 
+**A inspeção foi ampla, mas não linha a linha.** Os arquivos que não foram lidos por inteiro estão na seção 9.
+
 ## 1. Veredito
 
 O jogo em si está pronto para um **alfa público no Windows**. O produto em volta dele, não. O que impede o
@@ -25,7 +27,7 @@ Windows, como alfa. O Linux sai depois.
 |---|---|---|
 | `165d165` | Port Linux do notebook trazido para o branch | compila no Ubuntu 24.04 e roda o benchmark |
 | `3c894f5` | HD World não refaz a lista combinada durante a troca de ilha | 6 voltas pelas ilhas sem disparar a proteção |
-| `2edaa58`, `14f554a` | Relatório de falha: pilha, minidump, registradores do jogo, versão, `.pdb` | falha em DLL do sistema, falha nossa, `abort` e exceção C++ provocadas no Windows |
+| `2edaa58`, `14f554a` | Relatório de falha: pilha, minidump, registradores do jogo, versão; `.pdb` e `.map` com o nome das funções | falha em DLL do sistema, falha nossa, `abort` e exceção C++ provocadas no Windows |
 | `7a1dc00` | Benchmark com voltas repetidas | usado aqui |
 | `f9100e9` | glslang, volk, VMA e headers do Vulkan em `third_party/` | — |
 | `c7adc55` | Renderizador Vulkan 1.3 no mesmo executável | seção 3 |
@@ -33,6 +35,7 @@ Windows, como alfa. O Linux sai depois.
 | `45c2a68` | Corrida de escrita com a janela minimizada | validação de sincronização |
 | `915e84a` | Descriptor sets mantidos entre quadros | validação, 6 voltas |
 | `46e0753` | Escolha Direct3D 12 / Vulkan no jogo e no launcher | `lcs.ini` e volta ao D3D12 testados |
+| `perf(vulkan)` final | Cache de pipelines gravado durante o jogo | jogo encerrado à força, cache no disco |
 | `c74ec44` | Buffer liberado não deixa descriptor set velho; aviso de GPU perdida | GPU perdida simulada; o defeito do buffer não foi reproduzido |
 
 ## 3. Vulkan
@@ -55,12 +58,12 @@ Windows, como alfa. O Linux sai depois.
 | 3818×1492 | D3D12 | 122,7 | 73,8 | 13,55 ms | 17,8% |
 | 3818×1492 | Vulkan | 116,8 | 76,6 | 13,05 ms | 14,0% |
 
-- O Vulkan fica 5% atrás na média (116,8 ÷ 122,7 = 0,952) e um pouco à frente nos piores quadros. Execuções iguais
-  já variaram ±7% neste PC; a diferença não está provada.
+- O Vulkan ficou cerca de 5% atrás na média nas duas medições (118,3 ÷ 125,1 = 0,946; 116,8 ÷ 122,7 = 0,952) e um
+  pouco à frente nos piores quadros. É uma execução de cada, mas a direção se repetiu.
 - A GPU trabalha a menos de 20%: neste PC o limite é a CPU, e trocar de API não aumenta o FPS.
 - **Sua meta de mais de 100 FPS sustentados é atingida na média, não no 1% low** (73,8 a 77,2).
 
-Por isso o D3D12 continua padrão e o Vulkan deve sair marcado como experimental.
+Por isso o D3D12 continua padrão e o Vulkan aparece nos menus como experimental.
 
 ### O que falta para o Vulkan ser excelente
 
@@ -69,7 +72,6 @@ Por isso o D3D12 continua padrão e o Vulkan deve sair marcado como experimental
 | Rodar em NVIDIA, Intel e Windows 10 | suporte de fato desconhecido |
 | Janela visível, tela cheia, VRR | nunca testados por mim (testes só com janela oculta) |
 | Latência com V-Sync (`VK_KHR_present_wait`) | o D3D12 usa espera própria; o Vulkan, só uma fence. Não medido |
-| Gravar o cache de pipelines durante o jogo | uma falha perde o cache da sessão |
 | Atualização da fonte do menu (`vkQueueWaitIdle` no backend do ImGui) | possível engasgo quando surgem letras novas |
 | Memória residente 465 MB maior que no D3D12 (2163 − 1698) | causa não encontrada |
 
@@ -105,7 +107,7 @@ mais borrado; a hipótese é o driver por software, a confirmar no notebook.
 11. **Licença.** O repositório é GPLv3: publicar o executável exige publicar o código exato que o gerou, e ele está
     só no seu PC. Faltam os avisos das bibliotecas. `fonts/Pricedown` tem licença não verificada: fora do pacote.
 12. **Fechamentos de 18/12** (`abort` em `ucrtbase.dll`). Causa desconhecida. O relatório novo mostra a pilha do
-    próximo, desde que o `.pdb` da versão seja guardado.
+    próximo, desde que o `.map` e o `.pdb` da versão sejam guardados.
 13. **Detector de "mundo sumindo" sempre ligado** (`main.cpp:2825`): capturas de até 33 MB na pasta do jogo. Aqui há 23.
 
 ### 4.2 Robustez
@@ -207,7 +209,7 @@ As metas são alvos, não previsões.
 | 24/12 | Decidir a distribuição. Primeiro zip: CRT estático, Media Foundation opcional, Python incluído, launcher que aceita `lcs.exe` pronto e pasta própria (não a do VCS) | abre numa máquina virtual limpa sem Visual Studio |
 | 25–26/12 | Conferir `libGame.so` (recusar) e WADs (só avisar, por causa de traduções e mods); mensagens ao falhar na abertura; teste de escrita na pasta; esconder botões quebrados; aviso de GPU perdida no D3D12; `rename` e modo binário | cada caso provocado mostra um texto claro; sobrescrever um save funciona |
 | 27/12 | Opções sem efeito: ligar volume, música e pular abertura; esconder as demais. Detector desligado por padrão. Arte própria no launcher. Avisos de licença | toda opção visível muda algo; sessão normal não grava capturas; nenhuma arte do jogo no pacote |
-| 28/12 | Congelar o código. Zip candidato e `.pdb` guardado. README do jogador, problemas conhecidos (aviso do SmartScreen, engasgo inicial dos shaders), `HANDOFF.md` | outra pessoa instala só lendo o README |
+| 28/12 | Congelar o código. Zip candidato, `.map` e `.pdb` guardados. README do jogador, problemas conhecidos (aviso do SmartScreen, engasgo inicial dos shaders), `HANDOFF.md` | outra pessoa instala só lendo o README |
 | 29–30/12 | Uma hora sua em cada API, em tela cheia, com missão, save, load e troca de ilha. Outra pessoa numa máquina com NVIDIA ou Intel. Só correção de bloqueio | nenhuma falha sem causa conhecida |
 | 31/12 | Publicar código, tag e release | — |
 
