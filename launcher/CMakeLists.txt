@@ -167,7 +167,8 @@ else()
         target_compile_definitions(LCSLauncher PRIVATE LCS_HAVE_TOPLEVEL_ICON=1)
     endif()
     target_link_libraries(LCSLauncher PRIVATE PkgConfig::LCS_LAUNCHER_LIBS ${CMAKE_DL_LIBS})
-    target_compile_options(LCSLauncher PRIVATE -Wall -Wextra -Wno-missing-field-initializers -fvisibility=hidden)
+    target_compile_options(LCSLauncher PRIVATE -Wall -Wextra -Wno-missing-field-initializers -fvisibility=hidden
+        "$<$<COMPILE_LANGUAGE:CXX>:SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/platform/linux/older_glibc.h>")
 endif()
 
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${LCS_ROOT}/VERSION")

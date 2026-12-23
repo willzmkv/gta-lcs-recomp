@@ -8,10 +8,13 @@ Writes to build/dist/:
   LCS-Recomp-<version>-windows.zip   a folder to extract anywhere; LCSLauncher.exe is what to open
   LCS-Recomp-<version>.exe           the same in one file: it extracts itself next to where it is, and opens
   (each with its .sha256)
-On Linux: LCS-Recomp-<version>-linux.zip, with the launcher built on this system; it uses the system's Python.
+On Linux, with the launcher built on this system (it uses the system's Python):
+  LCS-Recomp-<version>-linux.zip         the folder
+  LCS-Recomp-<version>-x86_64.AppImage   the same in one file (tools/build_appimage.py)
 
 The files come from git (--ref), not from the working folder, and only those in INCLUDE. The launcher is compiled from
-them. Everything is compared with the .ipa and the .apk on this PC: one identical file stops the release.
+them. Everything is compared with the .ipa and the .apk on this PC (--game-files: the folder that has them, or
+the list of their files that --list-game-files wrote on another PC): one identical file stops the release.
 Standard library only.
 """
 import argparse
@@ -29,6 +32,7 @@ import zipfile
 import zlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import build_appimage  # noqa: E402
 import common as c  # noqa: E402
 import doctor  # noqa: E402
 
@@ -46,6 +50,7 @@ INCLUDE = ["src/", "third_party/", "launcher/", "CMakeLists.txt", "VERSION", "LI
                                              "report", "build_dir", "update", "linux_packages", "hlsl_dxbc", "hlsl_spirv")]
 EXCLUDE = ("launcher/assets/characters_orig/",)
 RENAME = {"docs/JOGADOR.md": "LEIA-ME.txt", "docs/PLAYER.md": "README.txt"}  # opened by double click
+TRANSLATION = "launcher/assets/lang/portuguese.gxt"  # the community's Portuguese text, not Rockstar's
 GAME_FILE = re.compile(r"\.(wad|ipa|apk|apks|apkm|xapk|obb|so|gxt|scm|img|dff|txd|pvr|ifp|raw|bnk|m4v|b|set|glsl)$", re.I)
 
 
@@ -121,6 +126,8 @@ def licenses(stage):
             c.fail("no licence file in " + folder)
         for name in found:
             add("%s (%s)" % (os.path.basename(folder), os.path.join(folder, name).replace(os.sep, "/")), os.path.join(full, name))
+    add("Button icons: Input Prompts, by Kenney (launcher/assets/prompts)",
+        os.path.join(stage, "launcher", "assets", "prompts", "License.txt"))
     if os.path.isfile(os.path.join(stage, "python", "LICENSE.txt")):
         add("Python (python/LICENSE.txt)", os.path.join(stage, "python", "LICENSE.txt"))
     with open(os.path.join(stage, "THIRD_PARTY_LICENSES.txt"), "w", encoding="utf-8") as f:
@@ -132,16 +139,28 @@ def stage_files(stage):
     return sorted(os.path.relpath(os.path.join(d, f), stage).replace(os.sep, "/") for d, _, files in os.walk(stage) for f in files)
 
 
-def guard(stage):
-    """No file of the game: not by name, not a program for another processor, not the same bytes as one in the .ipa / .apk."""
-    game = {}
-    packages = [doctor.find_package(c.ROOT, ".ipa", ".app/worldps.glsl"),
-                doctor.find_package(os.path.join(c.ROOT, "gtalcs", "gamedata"), ".apk", "arm64-v8a/libgame.so")]
+def game_files(source):
+    """{(size, CRC-32): name} of the files in the .ipa and the .apk of a folder, or read from a list of them."""
+    if os.path.isfile(source):
+        with open(source, encoding="utf-8") as f:
+            return {(size, crc): name for size, crc, name in json.load(f)}
+    packages = [doctor.find_package(source, ".ipa", ".app/worldps.glsl"),
+                doctor.find_package(os.path.join(source, "gtalcs", "gamedata"), ".apk", "arm64-v8a/libgame.so") or
+                doctor.find_package(source, ".apk", "arm64-v8a/libgame.so")]
     if not all(packages):
-        c.fail("the .ipa and the .apk must be in this folder: the release is compared with them")
+        c.fail("the .ipa and the .apk must be in %s (--game-files): the release is compared with them" % source)
+    found = {}
     for package in packages:
         with zipfile.ZipFile(package) as z:
-            game.update({(i.file_size, i.CRC): i.filename for i in z.infolist() if i.file_size > 64})
+            found.update({(i.file_size, i.CRC): i.filename for i in z.infolist() if i.file_size > 64})
+    return found
+
+
+def guard(stage, source):
+    """No file of the game: not by name, not a program for another processor, not the same bytes as one in the .ipa / .apk."""
+    game = game_files(source)
+    if len(game) < 100:
+        c.fail("not a list of the game's files: " + source)
     problems = []
     for rel in stage_files(stage):
         with open(os.path.join(stage, *rel.split("/")), "rb") as f:
@@ -149,7 +168,7 @@ def guard(stage):
         same = game.get((len(data), zlib.crc32(data)))
         if same:
             problems.append("%s: the same file as %s" % (rel, same))
-        elif GAME_FILE.search(rel) and not rel.startswith(("third_party/", "python/")):
+        elif GAME_FILE.search(rel) and rel != TRANSLATION and not rel.startswith(("third_party/", "python/")):
             problems.append(rel + ": a game file's extension")
         elif data[:4] == b"\x7fELF" and data[18:20] == b"\xb7\x00":
             problems.append(rel + ": an ARM64 program")
@@ -197,7 +216,13 @@ def main():
     ap.add_argument("--ref", default="HEAD")
     ap.add_argument("--out", default=DIST)
     ap.add_argument("--no-single-exe", action="store_true")
+    ap.add_argument("--game-files", default=c.ROOT, metavar="DIR_OR_LIST")
+    ap.add_argument("--list-game-files", metavar="FILE", help="only writes the list for --game-files on another PC")
     a = ap.parse_args()
+    if a.list_game_files:
+        with open(a.list_game_files, "w", encoding="utf-8") as f:
+            json.dump([[size, crc, name] for (size, crc), name in game_files(os.path.abspath(a.game_files)).items()], f)
+        return
     changed = git("status", "--porcelain").decode().strip()
     if changed and a.ref == "HEAD":
         print("[release] note: uncommitted changes are not in the release:\n" + changed)
@@ -215,7 +240,7 @@ def main():
     listed = sorted(stage_files(stage) + ["RELEASE.json"])
     with open(os.path.join(stage, "RELEASE.json"), "w", encoding="utf-8") as f:
         json.dump({"version": version, "repository": REPOSITORY, "commit": commit, "files": listed}, f, indent=0)
-    guard(stage)
+    guard(stage, os.path.abspath(a.game_files))
     self_test(stage)
     files = stage_files(stage)
     # one date for every file, a day before the commit's: in the past in every time zone, or the build would start over
@@ -236,6 +261,10 @@ def main():
             f.write(launcher + data + len(data).to_bytes(8, "little") + PAYLOAD_MAGIC)
         os.remove(payload)
         checksum(single)
+    if not c.IS_WINDOWS:
+        image = os.path.join(a.out, "LCS-Recomp-%s-x86_64.AppImage" % version)
+        build_appimage.pack(stage, image, os.path.join(DIST, "cache"))
+        checksum(image)
     c.event(result="ok", path=package, version=version)
 
 
