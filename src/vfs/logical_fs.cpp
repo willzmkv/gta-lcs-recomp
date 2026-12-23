@@ -173,8 +173,11 @@ const char* LogicalFS::resolve_bundle_path(const char* guest_path, char* scratch
         }
     }
 
+    // The menu's mod switches: every mod, or the textures of the mods.
+    const auto& settings = lcs::settings::get();
+    const bool mods_on = settings.mods_enabled && (settings.texture_replacements || key.rfind("textures_", 0) != 0);
     std::string resolved;
-    for (size_t i = 0; i < cand_count; ++i) {
+    for (size_t i = 0; mods_on && i < cand_count; ++i) {
         if (ModLoader::instance().resolve_override(candidates[i], resolved)) {
             if (resolved.size() + 1 <= scratch_cap) {
                 std::memcpy(scratch_buf, resolved.c_str(), resolved.size() + 1);

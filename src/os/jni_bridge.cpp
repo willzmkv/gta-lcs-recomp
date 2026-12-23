@@ -618,7 +618,7 @@ uint64_t JNIBridge::handle_call_method(uint64_t target, uint64_t method_handle, 
         
         std::cout << "[JNI] PlayVideo called with path: " << (video_path.empty() ? "NULL" : video_path.c_str()) << "\n";
         
-        if (!video_path.empty() && m_video_player) {
+        if (!video_path.empty() && m_video_player && !lcs::settings::get().skip_intro) { // the game's only video
             std::string full_path = "gtalcs/gamefiles/assets/" + video_path;
             if (!std::filesystem::exists(full_path)) {
                 std::string movies_path = "gtalcs/gamefiles/assets/Movies/" + video_path;

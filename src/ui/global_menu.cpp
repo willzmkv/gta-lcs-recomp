@@ -2724,10 +2724,6 @@ namespace ui
 #endif
                 cycleRow("##ren", "API gráfica", cfg.display_renderer, kRenO, kRenV, static_cast<int>(std::size(kRenV)),
                          "API GRÁFICA", "Qual API desenha o jogo. A imagem é a mesma nas duas; troque se uma delas falhar ou travar no seu computador. Vale na próxima vez que o jogo abrir.");
-                static const char *kMsaaO[] = {"Desligado", "2x MSAA", "4x MSAA", "8x MSAA"};
-                static const int kMsaaV[] = {1, 2, 4, 8};
-                cycleRow("##msaa", "Antisserrilhamento (MSAA)", cfg.display_msaa, kMsaaO, kMsaaV, 4,
-                         "ANTISSERRILHAMENTO", "Suaviza bordas serrilhadas em veículos, prédios e postes.");
                 static const char *kAniO[] = {"Desligado", "2x", "4x", "8x", "16x"};
                 static const int kAniV[] = {0, 2, 4, 8, 16};
                 cycleRow("##ani", "Filtro anisotrópico", cfg.display_aniso, kAniO, kAniV, 5,
@@ -2805,6 +2801,9 @@ namespace ui
                 static const char *kLangO[] = {
                     "English", "Français", "Deutsch", "Italiano", "Español", "Русский", "日本語", "Português (Brasil)"
                 };
+                // Without its text file, Portuguese covers the menus and the game's own text stays in English
+                static const bool ptText = std::filesystem::exists("assets/lang/portuguese.gxt");
+                if (!ptText) kLangO[7] = "Português (só menus)";
                 static const int kLangV[] = {0, 1, 2, 3, 4, 5, 6, 7};
                 const int prevLang = cfg.game_language;
                 cycleRow("##lang", ui::loc::get(ui::loc::Text::OptLanguageLabel), cfg.game_language, kLangO, kLangV, 8,
@@ -2850,14 +2849,6 @@ namespace ui
                 static const int kFntV[] = {90, 100, 110, 120, 130, 140};
                 cycleRow("##fnt", "Tamanho das fontes", cfg.ui_font_scale, kFntO, kFntV, 6,
                          "TAMANHO DAS FONTES", "Acessibilidade: ajusta a escala de textos, listas e avisos em todos os menus.");
-                static const char *kAspO[] = {"Automático", "16:9", "21:9", "4:3"};
-                static const int kAspV[] = {0, 169, 219, 43};
-                cycleRow("##asp", "Proporção da tela", cfg.display_aspect, kAspO, kAspV, 4,
-                         "PROPORÇÃO DA TELA", "Define a proporção de exibição do viewport.");
-                static const char *kHudO[] = {"Esticado", "Centralizado 4:3", "Widescreen"};
-                static const int kHudV[] = {0, 1, 2};
-                cycleRow("##hud", "Layout do HUD", cfg.display_hud, kHudO, kHudV, 3,
-                         "LAYOUT DO HUD", "Widescreen mantém radar, dinheiro e armas perfeitamente proporcionais.");
                 static const char *kPrmO[] = {"Automático", "PlayStation", "Xbox", "Teclado"};
                 static const int kPrmV[] = {1, 2, 3, 4};
                 cycleRow("##prm", "Ícones de botões", cfg.button_prompts, kPrmO, kPrmV, 4,
@@ -2873,9 +2864,6 @@ namespace ui
                 toggleRow("##cam_recenter", "Recentralizar câmera do veículo", cfg.camera_vehicle_recenter,
                           "RECENTRALIZAR CÂMERA DO VEÍCULO",
                           "Ligado: como no jogo, a câmera volta para trás do veículo pouco depois de você parar de mexer o mouse. Desligado: sem mola, a câmera fica apontada para onde está e não gira junto com o veículo; só o mouse a move. Olhar para trás ou sair do veículo a solta.");
-                section("CÂMERA LIVRE (F6)");
-                sliderRow("##fcs", "Velocidade da câmera livre", cfg.free_cam_speed, 25, 400, 25, "%",
-                          "VELOCIDADE DA CÂMERA LIVRE", "Multiplicador de velocidade de deslocamento quando a Câmera Livre (F6) está ativa.");
                 break;
 
             case 7: // ÁUDIO
@@ -2957,7 +2945,7 @@ namespace ui
             struct ModOpt { const char *id; const char *lbl; int *val; };
             ModOpt opts[2] = {
                 {"##m_en", "Ativar Mod Loader (modloader/)", &cfg.mods_enabled},
-                {"##m_tx", "Substituição de Texturas HD (.png / .dds)", &cfg.texture_replacements},
+                {"##m_tx", "Texturas dos mods", &cfg.texture_replacements},
             };
 
             // Handle hover & glide bar behind text
@@ -3012,7 +3000,7 @@ namespace ui
 
             char fsBuf[320];
             std::snprintf(fsBuf, sizeof(fsBuf),
-                          ui::loc::tx("Assets carregados de modloader/: %llu\nAssets carregados de iPad Retina: %llu\n\nColoque arquivos .wad, .txd, .dff, .gxt, .dat, .png ou .dds na pasta modloader/."),
+                          ui::loc::tx("Assets carregados de modloader/: %llu\nAssets carregados de iPad Retina: %llu\n\nCada mod é uma pasta dentro de modloader/, com arquivos de mesmo caminho e nome que os do jogo."),
                           static_cast<unsigned long long>(lcs::vfs::LogicalFS::instance().mod_hit_count()),
                           static_cast<unsigned long long>(lcs::vfs::LogicalFS::instance().ipad_hit_count()));
             ImGui::PushFont(fontRegular(), L.uf(24.0f));
@@ -3350,8 +3338,6 @@ namespace ui
                 break;
 
             case 4: // CÂMERA
-                trToggle("##tg_fc", "Câmera Livre (F6)", tr.free_camera,
-                         "CÂMERA LIVRE", "Solta a câmera do personagem para explorar Liberty City livremente.");
                 trToggle("##tg_hud", "Ocultar HUD", tr.hide_hud,
                          "OCULTAR HUD", "Esconde radar, dinheiro, vida e armas para capturas limpas.");
                 break;

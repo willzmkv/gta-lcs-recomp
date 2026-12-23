@@ -1,6 +1,7 @@
 #include "audio_system.h"
 #include "dualsense_haptics.h"
 #include "openal_bridge.h"
+#include "settings/settings.h"
 
 #include <algorithm>
 #include <deque>
@@ -61,6 +62,11 @@ static void SDLCALL audio_stream_callback(void* userdata, SDL_AudioStream* strea
         if (avail > 0) {
             s_video_pcm_fifo.erase(s_video_pcm_fifo.begin(), s_video_pcm_fifo.begin() + static_cast<ptrdiff_t>(avail));
         }
+    }
+
+    // The master volume, over everything (the DualSense's haptics take the mix before it)
+    if (const int volume = lcs::settings::get().audio_volume; volume < 100) {
+        for (int16_t& v : mix_buffer) v = static_cast<int16_t>(v * std::max(volume, 0) / 100);
     }
 
     static const bool s_silent = [] {

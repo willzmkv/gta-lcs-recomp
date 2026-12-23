@@ -114,6 +114,7 @@ set(SOURCES
     src/game/lcs_ps2_effects.cpp
     src/game/lcs_physics_timing.cpp
     src/game/lcs_shadows.cpp
+    src/game/lcs_volume.cpp
     src/game/lcs_speed_cam.cpp
     src/game/lcs_stochastic.cpp
     src/game/lcs_save_thumbs.cpp

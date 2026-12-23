@@ -284,7 +284,6 @@ namespace launcher::perf
             static const std::pair<const char *, const char *> kSettingKeys[] = {
                 {"fps_limit", "display.fps"},
                 {"vsync", "display.vsync"},
-                {"msaa", "display.msaa"},
                 {"aniso", "display.aniso"},
                 {"hd_radius", "world.hd_radius"},
                 {"view_distance", "world.view_distance"},
@@ -362,17 +361,17 @@ namespace launcher::perf
         struct Calib
         {
             float c0, aHd, bDist, kCrowd;                 // the main core, ms
-            float g0, gShadows, gPs2, gMsaa2, gMsaa4, gMsaa8, refPixels; // the graphics card, ms at refPixels
+            float g0, gShadows, gPs2, refPixels; // the graphics card, ms at refPixels
             float lowRatio;                               // 1% low / average
             float coresUsed;                              // cores kept busy, uncapped
-            float ramBaseMb, ramPerHdMb, vramBaseMb, vramPerHdMb, vramPerMsaaMb;
+            float ramBaseMb, ramPerHdMb, vramBaseMb, vramPerHdMb;
         };
         constexpr Calib kCalib = {
             3.61f, 0.32f, 0.39f, 4.49f,
-            0.16f, 0.15f, 0.15f, 0.05f, 0.10f, 0.15f, 1280.0f * 720.0f,
+            0.26f, 0.15f, 0.15f, 1280.0f * 720.0f,
             0.58f,
             1.07f,
-            1430.0f, 30.0f, 2330.0f, 115.0f, 8.0f,
+            1430.0f, 30.0f, 2362.0f, 115.0f,
         };
 
         // the reference PC's main-core time per frame with these settings
@@ -386,8 +385,7 @@ namespace launcher::perf
         // the reference PC's graphics card time per frame with these settings at this many pixels
         float gpuMsRef(const lcs::settings::RuntimeSettings &s, float pixels)
         {
-            const float msaa = s.display_msaa >= 8 ? kCalib.gMsaa8 : s.display_msaa >= 4 ? kCalib.gMsaa4 : s.display_msaa >= 2 ? kCalib.gMsaa2 : 0.0f;
-            return (kCalib.g0 + kCalib.gShadows * float(s.ipad_shadows) + kCalib.gPs2 * float(s.ps2_pipeline) + msaa) * pixels /
+            return (kCalib.g0 + kCalib.gShadows * float(s.ipad_shadows) + kCalib.gPs2 * float(s.ps2_pipeline)) * pixels /
                    kCalib.refPixels;
         }
 
@@ -477,7 +475,7 @@ namespace launcher::perf
 
         bool sameWeight(const lcs::settings::RuntimeSettings &a, const lcs::settings::RuntimeSettings &b)
         {
-            return a.display_fps == b.display_fps && a.display_vsync == b.display_vsync && a.display_msaa == b.display_msaa &&
+            return a.display_fps == b.display_fps && a.display_vsync == b.display_vsync &&
                    a.world_hd_radius == b.world_hd_radius && a.view_distance == b.view_distance &&
                    a.detail_distance == b.detail_distance && a.population_distance == b.population_distance &&
                    a.traffic_density == b.traffic_density && a.ped_density == b.ped_density && a.ipad_shadows == b.ipad_shadows &&
@@ -570,7 +568,7 @@ namespace launcher::perf
         e.gpuPct = std::min(100.0f, 100.0f * gpuMs * e.fps / 1000.0f);
         const float hd = float(s.world_hd_radius);
         e.ramGb = (kCalib.ramBaseMb + kCalib.ramPerHdMb * hd + float(s.streaming_memory - 128)) / 1024.0f;
-        e.vramGb = (kCalib.vramBaseMb + kCalib.vramPerHdMb * hd + kCalib.vramPerMsaaMb * float(s.display_msaa) * pixels / kCalib.refPixels) /
+        e.vramGb = (kCalib.vramBaseMb + kCalib.vramPerHdMb * hd) /
                    1024.0f;
         return e;
     }

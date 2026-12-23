@@ -44,6 +44,7 @@
 #include "game/lcs_memory.h"
 #include "game/lcs_physics_timing.h"
 #include "game/lcs_shadows.h"
+#include "game/lcs_volume.h"
 #include "game/lcs_speed_cam.h"
 #include "game/lcs_save_thumbs.h"
 #include "game/lcs_stochastic.h"
@@ -1374,7 +1375,7 @@ static void setup_pc_logical_fs_hooks(const lcs::cpu::ElfImage& image_game,
               << vfs.ipad_asset_count() << ").\n";
 }
 
-// LCS_BENCH_SET="display.msaa=1,world.hd_radius=0": settings for this run only (the launcher's calibration of its
+// LCS_BENCH_SET="display.vsync=0,world.hd_radius=0": settings for this run only (the launcher's calibration of its
 // performance estimate; never saved: nothing in a benchmark opens the menu that saves). Applied after each read of
 // lcs.ini / lcs.conf so they stick.
 static void apply_bench_set() {
@@ -1964,6 +1965,7 @@ int main(int argc, char* argv[]) {
     setup_save_zone_menu_hook(image_game);
     volatile uint32_t* audio_sfx_allow = setup_pc_audio_timing_hooks(image_game, cpu);
     lcs::game::install_physics_timing_hooks(image_game, cpu);
+    lcs::game::install_volume_settings(image_game);
     lcs::game::install_shadow_quality(image_game, cpu);
     lcs::game::install_speed_camera(image_game, cpu);
     lcs::game::install_stochastic_texture_hooks(image_game, cpu);
@@ -5569,6 +5571,7 @@ int main(int argc, char* argv[]) {
                 lcs::game::LcsWorldHd::instance().on_frame(rendered_frames);
                 lcs::game::LCSTrainer::instance().tick(dt);
                 lcs::game::sync_dynamic_shadows_setting();
+                lcs::game::sync_volume_settings();
                 {
                     // A weapon shop's display ("buy / exit" help): its spotlight behind the camera
                     const std::string help = lcs::game::current_help_gxt_key();

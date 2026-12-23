@@ -255,23 +255,22 @@ namespace launcher
 
     void GameConfig::applyPreset(GraphicsPreset preset)
     {
-        // what weighs on the PC: anti-aliasing, the dynamic shadows, how much of the city is HD and how far it is
+        // what weighs on the PC: the texture filter, the dynamic shadows, how much of the city is HD and how far it is
         // drawn, the population's reach and the streaming memory. Medium is the game's own defaults.
         struct Tier
         {
-            int msaa, aniso, shadows, hdRadius, view, detail, population, memory;
+            int aniso, shadows, hdRadius, view, detail, population, memory;
         };
         static constexpr Tier kTiers[] = {
-            {1, 4, 0, 0, 0, 0, 0, 64},           // Original: the mobile game's reach
-            {1, 8, 1, 1, 25, 25, 25, 128},       // Low
-            {4, 16, 1, 2, 50, 50, 50, 128},      // Medium (the game's defaults)
-            {4, 16, 1, 3, 75, 75, 75, 256},      // High
-            {8, 16, 1, 3, 100, 100, 100, 512},   // Ultra
+            {4, 0, 0, 0, 0, 0, 64},           // Original: the mobile game's reach
+            {8, 1, 1, 25, 25, 25, 128},       // Low
+            {16, 1, 2, 50, 50, 50, 128},      // Medium (the game's defaults)
+            {16, 1, 3, 75, 75, 75, 256},      // High
+            {16, 1, 3, 100, 100, 100, 512},   // Ultra
         };
         if (preset == GraphicsPreset::Custom)
             return;
         const Tier &t = kTiers[std::clamp(int(preset) - 1, 0, 4)];
-        s.display_msaa = t.msaa;
         s.display_aniso = t.aniso;
         s.ipad_shadows = t.shadows;
         s.world_hd_radius = t.hdRadius;
@@ -365,13 +364,13 @@ namespace launcher
             entry.compat = ModCompat::Compatible;
             entry.summary = "Compatível • " + std::to_string(entry.compatibleCount) +
                             (entry.compatibleCount == 1 ? " arquivo suportado" : " arquivos suportados");
-            entry.detail = "100% compatível com o sistema de substituição de arquivos (.wad, .txd, .dff, .gxt, .dat, .png, .dds) de GTA: LCS.";
+            entry.detail = "100% compatível com o sistema de substituição de arquivos de GTA: LCS.";
         }
         else
         {
             entry.compat = ModCompat::Partial;
             entry.summary = "Pasta vazia • Aguardando arquivos do mod";
-            entry.detail = "Coloque arquivos .wad, .txd, .dff, .gxt, .dat, .cfg ou texturas .png/.dds dentro desta pasta.";
+            entry.detail = "Coloque aqui arquivos com o mesmo caminho e nome que os do jogo.";
         }
         return entry;
     }
