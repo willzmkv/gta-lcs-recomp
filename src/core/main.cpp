@@ -2935,7 +2935,17 @@ int main(int argc, char* argv[]) {
                         std::cout << "@lcs {\"progress\":" << done << ",\"total\":" << total << ",\"note\":\"" << note
                                   << "\"}\n" << std::flush;
                     };
-                    constexpr int kSpotCount = static_cast<int>(sizeof(kSpots) / sizeof(kSpots[0]));
+                    // LCS_BENCH_LAPS=n repeats the route n times and LCS_BENCH_SPOT_SEC=s shortens each stop: a soak
+                    // test of the streaming (short stops teleport away while the world is still being built).
+                    constexpr int kSpotsPerLap = static_cast<int>(std::size(kSpots));
+                    static const int kSpotCount = [] {
+                        const char* laps = std::getenv("LCS_BENCH_LAPS");
+                        return kSpotsPerLap * std::clamp(laps ? std::atoi(laps) : 1, 1, 1000);
+                    }();
+                    static const double kSpotSec = [] {
+                        const char* sec = std::getenv("LCS_BENCH_SPOT_SEC");
+                        return std::clamp(sec ? std::atof(sec) : 10.0, 1.0, 600.0);
+                    }();
                     if (lcs::os::JNIBridge::instance().is_video_playing()) {
                         lcs::os::JNIBridge::instance().update_video(true);
                     } else if (s_bstage == 0 && tr.is_in_main_menu()) {
@@ -2961,7 +2971,7 @@ int main(int argc, char* argv[]) {
                         }
                     }
                     if (s_bstage == 2) {
-                        if (s_spot < 0 || since_mark > 10.0) {
+                        if (s_spot < 0 || since_mark > kSpotSec) {
                             lcs::perf::bench_measure(false);
                             if (++s_spot >= kSpotCount) {
                                 bench_progress(kSpotCount, kSpotCount, "done");
@@ -2969,18 +2979,19 @@ int main(int argc, char* argv[]) {
                                 lcs::perf::bench_finish();
                                 break;
                             }
-                            bench_progress(s_spot, kSpotCount, kSpots[s_spot].name);
+                            const BSpot& spot = kSpots[s_spot % kSpotsPerLap];
+                            bench_progress(s_spot, kSpotCount, spot.name);
                             tr.set_time_of_day(20);
                             tr.set_weather(0);
-                            tr.teleport_to(kSpots[s_spot].x, kSpots[s_spot].y, kSpots[s_spot].z, "Benchmark");
+                            tr.teleport_to(spot.x, spot.y, spot.z, "Benchmark");
                             s_bmark = BClock::now();
-                        } else if (since_mark > 3.0) {
+                        } else if (since_mark > 0.3 * kSpotSec) {
                             lcs::perf::bench_measure(true);
 #if defined(LCS_ENABLE_D3D12) || defined(LCS_ENABLE_VULKAN)
                             // LCS_BENCH_SHOTS=prefix: one capture near the end of each spot (prefix_N.bmp), to
                             // compare renderer changes
                             static int s_shot_spot = -1;
-                            if (since_mark > 9.0 && s_shot_spot != s_spot) {
+                            if (since_mark > 0.9 * kSpotSec && s_shot_spot != s_spot) {
                                 if (const char* sp = std::getenv("LCS_BENCH_SHOTS"); sp && *sp) {
                                     s_shot_spot = s_spot;
                                     const std::string path = std::string(sp) + "_" + std::to_string(s_spot) + ".bmp";
@@ -2994,7 +3005,7 @@ int main(int argc, char* argv[]) {
 #endif
                         }
                     }
-                    if (since_start > 300.0) {
+                    if (since_start > 240.0 + kSpotSec * kSpotCount) {
                         std::cout << "[Benchmark] timed out (stage " << s_bstage << ")\n" << std::flush;
                         lcs::perf::bench_finish(s_bstage < 2 ? "no_gameplay" : "timeout");
                         break;
