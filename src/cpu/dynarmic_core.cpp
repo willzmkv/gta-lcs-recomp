@@ -305,8 +305,13 @@ static void log_crash_guard(const char* op, std::size_t size, Dynarmic::A64::VAd
     }
 }
 
+// Null-ish or outside the user address space: no mapping can exist there on x86-64.
+static bool is_wild_pointer(Dynarmic::A64::VAddr vaddr) {
+    return vaddr < 0x1000 || vaddr >= 0x0000800000000000ULL;
+}
+
 std::uint64_t CoreCallbacks::MemoryRead(Dynarmic::A64::VAddr vaddr, std::size_t size) {
-    if (vaddr < 0x1000) {
+    if (is_wild_pointer(vaddr)) {
         log_crash_guard("Read", size, vaddr, m_parent);
         return 0;
     }
@@ -316,7 +321,7 @@ std::uint64_t CoreCallbacks::MemoryRead(Dynarmic::A64::VAddr vaddr, std::size_t 
 }
 
 Dynarmic::A64::Vector CoreCallbacks::MemoryRead128(Dynarmic::A64::VAddr vaddr) {
-    if (vaddr < 0x1000) {
+    if (is_wild_pointer(vaddr)) {
         log_crash_guard("Read128", 16, vaddr, m_parent);
         return Dynarmic::A64::Vector{};
     }
@@ -326,7 +331,7 @@ Dynarmic::A64::Vector CoreCallbacks::MemoryRead128(Dynarmic::A64::VAddr vaddr) {
 }
 
 void CoreCallbacks::MemoryWrite(Dynarmic::A64::VAddr vaddr, std::uint64_t value, std::size_t size) {
-    if (vaddr < 0x1000) {
+    if (is_wild_pointer(vaddr)) {
         log_crash_guard("Write", size, vaddr, m_parent);
         return;
     }
@@ -334,7 +339,7 @@ void CoreCallbacks::MemoryWrite(Dynarmic::A64::VAddr vaddr, std::uint64_t value,
 }
 
 void CoreCallbacks::MemoryWrite128(Dynarmic::A64::VAddr vaddr, Dynarmic::A64::Vector value) {
-    if (vaddr < 0x1000) {
+    if (is_wild_pointer(vaddr)) {
         log_crash_guard("Write128", 16, vaddr, m_parent);
         return;
     }
@@ -620,7 +625,7 @@ void DynarmicCore::register_svc_handler(uint32_t swi, SVCHandler handler) {
 }
 
 bool DynarmicCore::read_guest_memory(uint64_t vaddr, void* out, size_t size) {
-    if (vaddr < 0x1000) {
+    if (is_wild_pointer(vaddr)) {
         return false;
     }
     std::memcpy(out, reinterpret_cast<const void*>(vaddr), size);

@@ -22,8 +22,11 @@
 #include <fstream>
 #include <iostream>
 #include <mutex>
+#include <optional>
+#include <span>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 
 #if defined(LCS_PLATFORM_WINDOWS)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -503,6 +506,7 @@ struct LcsWorldHd::Impl {
     uint64_t orig_disp_release_tex = 0;
     uint64_t fn_is_lucid_created = 0;
     bool     allow_lgl_destroy = false;
+    bool     level_switching   = false;         // inside LoadLevel() for another island
 
     uint64_t stats_cells_loaded = 0;
     uint64_t stats_cells_evicted = 0;
@@ -1237,6 +1241,71 @@ void LcsWorldHd::close_level_img() {
     }
 }
 
+void LcsWorldHd::cancel_model_tasks(std::optional<std::span<const std::pair<uint64_t, uint64_t>>> geom_ranges) {
+    // Every queued lglWorldCreator task keeps the raw sBuildingGeometry* it was requested with and the
+    // render thread reads it later (createReady -> CreateLucidWorld). Memory holding geometry may only be
+    // reused once no task points into it: the directory table is not enough to find them, because
+    // table[gid] can already name another copy of the same building. Taking the creator's mutex also
+    // waits for a creation in progress, which runs entirely under it.
+    auto* cpu = active_cpu(m_cpu);
+    if (!m_impl || !cpu || !m_got_world_creator || !m_fn_creator_remove || !m_fn_lgl_mutex_lock || !m_fn_lgl_mutex_unlock) {
+        return;
+    }
+    const uint64_t wc = *reinterpret_cast<const uint64_t*>(m_got_world_creator);
+    const uint64_t wc_inst = wc ? *reinterpret_cast<const uint64_t*>(wc) : 0;
+    if (!wc_inst) return;
+
+    std::vector<uint64_t> keys;
+    cpu->call_nested(m_fn_lgl_mutex_lock, {wc_inst});
+    // std::map<uint64_t key, Task{sDMAModel*, sBuildingGeometry*}*>: root at +0x10, size at +0x18.
+    const uint64_t count = *reinterpret_cast<const uint64_t*>(wc_inst + 0x18ULL);
+    const uint64_t root = *reinterpret_cast<const uint64_t*>(wc_inst + 0x10ULL);
+    if (count > 0 && root) {
+        std::vector<uint64_t> stack{root};
+        while (!stack.empty()) {
+            const uint64_t node = stack.back();
+            stack.pop_back();
+            const auto* n = reinterpret_cast<const uint64_t*>(node); // left, right, parent, color, key, value
+            if (n[1]) stack.push_back(n[1]);
+            if (n[0]) stack.push_back(n[0]);
+            bool match = !geom_ranges.has_value();
+            if (!match && n[5]) {
+                const uint64_t geom = reinterpret_cast<const uint64_t*>(n[5])[1];
+                match = std::any_of(geom_ranges->begin(), geom_ranges->end(),
+                                    [geom](const auto& r) { return geom >= r.first && geom < r.second; });
+            }
+            if (match) keys.push_back(n[4]);
+        }
+    }
+    cpu->call_nested(m_fn_lgl_mutex_unlock, {wc_inst});
+    if (keys.empty()) return;
+
+    const uint64_t mgr = m_got_world_mgr ? *reinterpret_cast<const uint64_t*>(m_got_world_mgr) : 0;
+    const uint64_t mgr_inst = mgr ? *reinterpret_cast<const uint64_t*>(mgr) : 0;
+    std::unordered_set<uint64_t> cancelled;
+    for (uint64_t key : keys) {
+        if (geom_ranges.has_value() && mgr_inst && m_fn_destroy_model) {
+            // getModel() returns an existing model without queueing it again, so a cancelled one has to
+            // leave the manager for the next request to create it.
+            cpu->call_nested(m_fn_destroy_model, {mgr_inst, key & ~(1ULL << 63), 0});
+        }
+        cpu->call_nested(m_fn_creator_remove, {wc_inst, key});
+        cancelled.insert(key & ~(1ULL << 63));
+    }
+    if (!geom_ranges.has_value()) return;
+    for (auto& [ckey, cell] : m_impl->cells) {
+        const uint64_t level_bits = static_cast<uint64_t>(static_cast<uint32_t>(cell.level)) << 32;
+        for (uint32_t gid : cell.unique_gids) {
+            if (cancelled.count(level_bits | gid)) {
+                cell.models_registered = false;
+                cell.gpu_ready = false;
+                m_reregister_needed = true;
+                break;
+            }
+        }
+    }
+}
+
 void LcsWorldHd::flush_all_cells(uint64_t ws_ptr, bool destroy_lgl) {
     if (!m_impl) return;
     std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
@@ -1258,6 +1327,12 @@ void LcsWorldHd::flush_all_cells(uint64_t ws_ptr, bool destroy_lgl) {
 
     const uint64_t mgr = m_got_world_mgr ? *reinterpret_cast<const uint64_t*>(m_got_world_mgr) : 0;
     const uint64_t mgr_inst = mgr ? *reinterpret_cast<const uint64_t*>(mgr) : 0;
+
+    if (!m_impl->cells.empty()) {
+        const uint64_t lo = reinterpret_cast<uint64_t>(m_impl->arena_base);
+        const std::pair<uint64_t, uint64_t> whole_arena[] = {{lo, lo + kCellPoolBytes}};
+        cancel_model_tasks(whole_arena);
+    }
 
     for (auto& [key, cell] : m_impl->cells) {
         if (table) {
@@ -1312,40 +1387,12 @@ void LcsWorldHd::on_world_load_level_pre(uint64_t ws_ptr, int new_level) {
         // ResetLucidWorld(dma) so uncreated sDMAModels keep refCount==1 and stall lglWorldDestroyer.
         // Acquiring lglMutex here also waits for any active RenderThread CreateLucidWorld() while
         // ws->m_dir and arena_base remain valid.
-        if (auto* cpu = active_cpu(m_cpu);
-            cpu && m_got_world_creator && m_fn_creator_remove && m_fn_lgl_mutex_lock && m_fn_lgl_mutex_unlock) {
-            const uint64_t wc = *reinterpret_cast<const uint64_t*>(m_got_world_creator);
-            const uint64_t wc_inst = wc ? *reinterpret_cast<const uint64_t*>(wc) : 0;
-            if (wc_inst) {
-                std::vector<uint64_t> pending_keys;
-                cpu->call_nested(m_fn_lgl_mutex_lock, {wc_inst});
-                const uint64_t cnt = *reinterpret_cast<const uint64_t*>(wc_inst + 0x18ULL);
-                const uint64_t root = *reinterpret_cast<const uint64_t*>(wc_inst + 0x10ULL);
-                if (cnt > 0 && cnt < 65536 && root) {
-                    std::vector<uint64_t> stk;
-                    stk.reserve(64);
-                    stk.push_back(root);
-                    while (!stk.empty() && pending_keys.size() < cnt) {
-                        const uint64_t node = stk.back();
-                        stk.pop_back();
-                        if (!node) continue;
-                        pending_keys.push_back(*reinterpret_cast<const uint64_t*>(node + 0x20ULL));
-                        const uint64_t l = *reinterpret_cast<const uint64_t*>(node + 0x00ULL);
-                        const uint64_t r = *reinterpret_cast<const uint64_t*>(node + 0x08ULL);
-                        if (r) stk.push_back(r);
-                        if (l) stk.push_back(l);
-                    }
-                }
-                cpu->call_nested(m_fn_lgl_mutex_unlock, {wc_inst});
-                for (uint64_t k : pending_keys) {
-                    cpu->call_nested(m_fn_creator_remove, {wc_inst, k});
-                }
-            }
-        }
+        cancel_model_tasks(std::nullopt);
         m_impl->allow_lgl_destroy = true;
         flush_all_cells(ws_ptr, true);
         close_level_img();
         m_active_level = new_level;
+        m_impl->level_switching = true;
     }
 }
 
@@ -1354,6 +1401,11 @@ void LcsWorldHd::on_world_load_level_post(uint64_t ws_ptr) {
     {
         std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
         m_impl->allow_lgl_destroy = false;
+        if (m_impl->level_switching) {
+            m_impl->level_switching = false;
+            m_combined_inst_count = 0;
+            m_combined_dirty = true;
+        }
     }
     on_stream_post(ws_ptr);
     m_impl->ws_mtx.unlock();
@@ -1577,6 +1629,11 @@ void LcsWorldHd::sanitize_stream_table(uint64_t ws_ptr, bool scrub_prev, bool sc
     if (any_cleared) {
         m_combined_dirty = true;
     }
+
+    std::vector<std::pair<uint64_t, uint64_t>> reused;
+    if (prev_span.first) reused.push_back(prev_span);
+    if (stream_span.first) reused.push_back(stream_span);
+    cancel_model_tasks(reused);
 }
 
 void LcsWorldHd::on_stream_call_pre(uint64_t ws_ptr, uint64_t hdr_ptr) {
@@ -1904,6 +1961,11 @@ void LcsWorldHd::step_streaming(uint64_t ws_ptr, int max_loads) {
                 std::cout << "  [TMP_WHD_EVICT] cells=" << actual_evicts.size() << " ms=" << ev_dest_ms << "\n" << std::flush;
             }
 
+            std::vector<std::pair<uint64_t, uint64_t>> freed;
+            freed.reserve(evict_ranges.size());
+            for (const auto& er : evict_ranges) freed.emplace_back(er.p_lo, er.p_hi);
+            cancel_model_tasks(freed);
+
             for (uint64_t key : actual_evicts) {
                 m_impl->free_block(m_impl->cells[key].arena_offset);
                 m_impl->cells.erase(key);
@@ -2131,6 +2193,10 @@ void LcsWorldHd::ensure_pairs_and_models(uint64_t ws_ptr) {
 void LcsWorldHd::rebuild_combined_chunk(uint64_t ws_ptr) {
     if (!m_impl || !ws_ptr) return;
     std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
+    // LoadLevel() removes the old island's models (which asks for a rebuild) while its lists and table
+    // are still in place. A list built then would be drawn with the new island's table: wrong buildings,
+    // and geometry pointers read past the table's end.
+    if (m_impl->level_switching) return;
     const uint64_t dir_ptr = *reinterpret_cast<const uint64_t*>(ws_ptr + kWsDirOff);
     if (!dir_ptr) return;
 

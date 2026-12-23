@@ -3,7 +3,10 @@
 #include <atomic>
 #include <cstdint>
 #include <filesystem>
+#include <optional>
+#include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace lcs::cpu {
@@ -98,6 +101,9 @@ private:
     bool ensure_level_img_open(int level);
     void close_level_img();
     void flush_all_cells(uint64_t ws_ptr, bool destroy_lgl);
+    // Drops the queued model creations that read geometry inside geom_ranges (all of them if empty).
+    // Must run before that memory is freed or overwritten.
+    void cancel_model_tasks(std::optional<std::span<const std::pair<uint64_t, uint64_t>>> geom_ranges);
     void step_streaming(uint64_t ws_ptr, int max_loads);
     void rebuild_combined_chunk(uint64_t ws_ptr);
     void ensure_pairs_and_models(uint64_t ws_ptr);
