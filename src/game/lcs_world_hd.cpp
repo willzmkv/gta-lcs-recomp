@@ -30,6 +30,8 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#else
+#include "core/win32_compat.h"
 #endif
 
 namespace lcs::game {
@@ -170,7 +172,7 @@ inline uint32_t ldr_x16_rel(size_t pc_off, size_t lit_off) {
 }
 
 void patch_bytes_prot(lcs::cpu::DynarmicCore& cpu, uint64_t va, const void* src, size_t sz) {
-#if defined(LCS_PLATFORM_WINDOWS)
+#if defined(LCS_PLATFORM_WINDOWS) || defined(LCS_PLATFORM_LINUX)
     DWORD old_prot = 0;
     VirtualProtect(reinterpret_cast<void*>(va), sz, PAGE_EXECUTE_READWRITE, &old_prot);
     std::memcpy(reinterpret_cast<void*>(va), src, sz);
@@ -666,7 +668,7 @@ struct LcsWorldHd::HookOps {
 
 LcsWorldHd::~LcsWorldHd() {
     close_level_img();
-#if defined(LCS_PLATFORM_WINDOWS)
+#if defined(LCS_PLATFORM_WINDOWS) || defined(LCS_PLATFORM_LINUX)
     if (m_impl) {
         if (m_impl->arena_base) {
             VirtualFree(m_impl->arena_base, 0, MEM_RELEASE);
@@ -830,7 +832,7 @@ void LcsWorldHd::initialize(const lcs::cpu::ElfImage& image_game,
 }
 
 bool LcsWorldHd::init_arena_and_stubs(const lcs::cpu::ElfImage& image_game, lcs::cpu::DynarmicCore& cpu) {
-#if defined(LCS_PLATFORM_WINDOWS)
+#if defined(LCS_PLATFORM_WINDOWS) || defined(LCS_PLATFORM_LINUX)
     void* arena = VirtualAlloc(nullptr, kArenaTotalBytes, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
     void* stub  = VirtualAlloc(nullptr, 0x4000, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE);
 #else

@@ -28,6 +28,13 @@
 #include "backends/imgui_impl_dx12.h"
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
+#elif defined(LCS_ENABLE_VULKAN)
+#include <vulkan/vulkan.h>
+#include "backends/imgui_impl_vulkan.h"
+#if defined(LCS_HAS_SDL3)
+#include <SDL3/SDL.h>
+#endif
+#include <chrono>
 #endif
 
 #define STB_IMAGE_IMPLEMENTATION
@@ -63,7 +70,27 @@ struct UploadedTexture {
     Microsoft::WRL::ComPtr<ID3D12Resource> resource;
     ui::assets::RealTexture tex;
 };
+#elif defined(LCS_ENABLE_VULKAN)
+VkPhysicalDevice g_vk_phys = VK_NULL_HANDLE;
+VkDevice g_vk_device = VK_NULL_HANDLE;
+uint32_t g_vk_queue_family = 0;
+VkQueue g_vk_queue = VK_NULL_HANDLE;
+VkSampler g_vk_sampler = VK_NULL_HANDLE;
+VkCommandPool g_vk_upload_pool = VK_NULL_HANDLE;
+bool g_vk_initialized = false;
+bool g_vk_prev_blocking = false;
+std::chrono::steady_clock::time_point g_vk_last_time{};
 
+struct UploadedTexture {
+    VkImage image = VK_NULL_HANDLE;
+    VkDeviceMemory memory = VK_NULL_HANDLE;
+    VkImageView view = VK_NULL_HANDLE;
+    VkDescriptorSet desc_set = VK_NULL_HANDLE;
+    ui::assets::RealTexture tex;
+};
+#endif
+
+#if defined(LCS_PLATFORM_WINDOWS) || defined(LCS_ENABLE_VULKAN)
 UploadedTexture g_map_tex;
 UploadedTexture g_char_tex[4];
 UploadedTexture g_ctrl_tex[5];
@@ -94,6 +121,9 @@ struct RetiredTexture {
 };
 std::vector<RetiredTexture> g_retired;
 std::unordered_map<std::string, UploadedTexture> g_prompt_textures;
+#endif
+
+#if defined(LCS_PLATFORM_WINDOWS)
 
 bool alloc_srv_slot(D3D12_CPU_DESCRIPTOR_HANDLE* out_cpu, D3D12_GPU_DESCRIPTOR_HANDLE* out_gpu) {
     uint32_t slot = kSrvHeapCapacity;
@@ -261,6 +291,178 @@ bool upload_rgba_to_d3d12(const uint8_t* rgba, int w, int h, UploadedTexture& ou
     out.tex.h = h;
     return true;
 }
+#elif defined(LCS_ENABLE_VULKAN)
+uint32_t vk_find_mem_type(uint32_t type_filter, VkMemoryPropertyFlags props) {
+    VkPhysicalDeviceMemoryProperties mp{};
+    vkGetPhysicalDeviceMemoryProperties(g_vk_phys, &mp);
+    for (uint32_t i = 0; i < mp.memoryTypeCount; ++i) {
+        if ((type_filter & (1u << i)) && (mp.memoryTypes[i].propertyFlags & props) == props) {
+            return i;
+        }
+    }
+    return 0;
+}
+
+void free_uploaded_texture(UploadedTexture& t) {
+    if (t.desc_set) {
+        ImGui_ImplVulkan_RemoveTexture(t.desc_set);
+    }
+    if (g_vk_device) {
+        if (t.view) vkDestroyImageView(g_vk_device, t.view, nullptr);
+        if (t.image) vkDestroyImage(g_vk_device, t.image, nullptr);
+        if (t.memory) vkFreeMemory(g_vk_device, t.memory, nullptr);
+    }
+    t = UploadedTexture{};
+}
+
+void age_retired_textures() {
+    for (auto& r : g_retired) {
+        if (++r.frames > 4) free_uploaded_texture(r.up);
+    }
+    g_retired.erase(std::remove_if(g_retired.begin(), g_retired.end(), [](const RetiredTexture& r) { return r.frames > 4; }),
+                    g_retired.end());
+}
+
+bool upload_rgba_to_d3d12(const uint8_t* rgba, int w, int h, UploadedTexture& out) {
+    if (!g_vk_device || !g_vk_phys || !g_vk_queue || !g_vk_sampler || !g_vk_upload_pool || !rgba || w <= 0 || h <= 0) {
+        return false;
+    }
+    const VkDeviceSize bytes = static_cast<VkDeviceSize>(w) * static_cast<VkDeviceSize>(h) * 4u;
+
+    VkBuffer stg_buf = VK_NULL_HANDLE;
+    VkDeviceMemory stg_mem = VK_NULL_HANDLE;
+    VkBufferCreateInfo bci{};
+    bci.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+    bci.size = bytes;
+    bci.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+    bci.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    if (vkCreateBuffer(g_vk_device, &bci, nullptr, &stg_buf) != VK_SUCCESS) return false;
+    VkMemoryRequirements smr{};
+    vkGetBufferMemoryRequirements(g_vk_device, stg_buf, &smr);
+    VkMemoryAllocateInfo smai{};
+    smai.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+    smai.allocationSize = smr.size;
+    smai.memoryTypeIndex = vk_find_mem_type(smr.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+    if (vkAllocateMemory(g_vk_device, &smai, nullptr, &stg_mem) != VK_SUCCESS) {
+        vkDestroyBuffer(g_vk_device, stg_buf, nullptr);
+        return false;
+    }
+    vkBindBufferMemory(g_vk_device, stg_buf, stg_mem, 0);
+    void* mapped = nullptr;
+    vkMapMemory(g_vk_device, stg_mem, 0, bytes, 0, &mapped);
+    std::memcpy(mapped, rgba, static_cast<size_t>(bytes));
+    vkUnmapMemory(g_vk_device, stg_mem);
+
+    VkImage img = VK_NULL_HANDLE;
+    VkDeviceMemory img_mem = VK_NULL_HANDLE;
+    VkImageCreateInfo ici{};
+    ici.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+    ici.imageType = VK_IMAGE_TYPE_2D;
+    ici.format = VK_FORMAT_R8G8B8A8_UNORM;
+    ici.extent = {static_cast<uint32_t>(w), static_cast<uint32_t>(h), 1};
+    ici.mipLevels = 1;
+    ici.arrayLayers = 1;
+    ici.samples = VK_SAMPLE_COUNT_1_BIT;
+    ici.tiling = VK_IMAGE_TILING_OPTIMAL;
+    ici.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+    ici.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    ici.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    if (vkCreateImage(g_vk_device, &ici, nullptr, &img) != VK_SUCCESS) {
+        vkDestroyBuffer(g_vk_device, stg_buf, nullptr);
+        vkFreeMemory(g_vk_device, stg_mem, nullptr);
+        return false;
+    }
+    VkMemoryRequirements imr{};
+    vkGetImageMemoryRequirements(g_vk_device, img, &imr);
+    VkMemoryAllocateInfo imai{};
+    imai.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+    imai.allocationSize = imr.size;
+    imai.memoryTypeIndex = vk_find_mem_type(imr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    if (vkAllocateMemory(g_vk_device, &imai, nullptr, &img_mem) != VK_SUCCESS) {
+        vkDestroyImage(g_vk_device, img, nullptr);
+        vkDestroyBuffer(g_vk_device, stg_buf, nullptr);
+        vkFreeMemory(g_vk_device, stg_mem, nullptr);
+        return false;
+    }
+    vkBindImageMemory(g_vk_device, img, img_mem, 0);
+
+    VkCommandBufferAllocateInfo cbai{};
+    cbai.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+    cbai.commandPool = g_vk_upload_pool;
+    cbai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+    cbai.commandBufferCount = 1;
+    VkCommandBuffer cmd = VK_NULL_HANDLE;
+    vkAllocateCommandBuffers(g_vk_device, &cbai, &cmd);
+    VkCommandBufferBeginInfo bi{};
+    bi.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+    bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    vkBeginCommandBuffer(cmd, &bi);
+
+    VkImageMemoryBarrier b1{};
+    b1.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+    b1.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    b1.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    b1.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    b1.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    b1.image = img;
+    b1.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    b1.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &b1);
+
+    VkBufferImageCopy reg{};
+    reg.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    reg.imageExtent = {static_cast<uint32_t>(w), static_cast<uint32_t>(h), 1};
+    vkCmdCopyBufferToImage(cmd, stg_buf, img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &reg);
+
+    VkImageMemoryBarrier b2{};
+    b2.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+    b2.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    b2.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    b2.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    b2.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    b2.image = img;
+    b2.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    b2.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    b2.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &b2);
+
+    vkEndCommandBuffer(cmd);
+    VkSubmitInfo si{};
+    si.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+    si.commandBufferCount = 1;
+    si.pCommandBuffers = &cmd;
+    vkQueueSubmit(g_vk_queue, 1, &si, VK_NULL_HANDLE);
+    vkQueueWaitIdle(g_vk_queue);
+    vkFreeCommandBuffers(g_vk_device, g_vk_upload_pool, 1, &cmd);
+    vkDestroyBuffer(g_vk_device, stg_buf, nullptr);
+    vkFreeMemory(g_vk_device, stg_mem, nullptr);
+
+    VkImageViewCreateInfo vci{};
+    vci.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+    vci.image = img;
+    vci.viewType = VK_IMAGE_VIEW_TYPE_2D;
+    vci.format = VK_FORMAT_R8G8B8A8_UNORM;
+    vci.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    VkImageView view = VK_NULL_HANDLE;
+    if (vkCreateImageView(g_vk_device, &vci, nullptr, &view) != VK_SUCCESS) {
+        vkDestroyImage(g_vk_device, img, nullptr);
+        vkFreeMemory(g_vk_device, img_mem, nullptr);
+        return false;
+    }
+
+    VkDescriptorSet ds = ImGui_ImplVulkan_AddTexture(g_vk_sampler, view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    out.image = img;
+    out.memory = img_mem;
+    out.view = view;
+    out.desc_set = ds;
+    out.tex.id = reinterpret_cast<ImTextureID>(ds);
+    out.tex.w = w;
+    out.tex.h = h;
+    return true;
+}
+#endif
+
+#if defined(LCS_PLATFORM_WINDOWS) || defined(LCS_ENABLE_VULKAN)
 
 bool load_png_file(const std::string& path, UploadedTexture& out) {
     if (!std::filesystem::exists(path)) return false;
@@ -470,12 +672,24 @@ void load_all_real_assets() {
     }
 
     if (!load_png_file("launcher/assets/characters/menu_LCSLogo.png", g_logo_tex)) {
-        load_png_file("assets/ipad/Textures_Shared/menu/menu_LCSLogo.png", g_logo_tex);
+        if (!load_png_file("assets/ipad/Textures_Shared/menu/menu_LCSLogo.png", g_logo_tex)) {
+            load_png_file("launcher/assets/logo.png", g_logo_tex);
+        }
     }
-    load_png_file("launcher/assets/mainmenu/lcs_panels_bg.jpg", g_mm_bg_tex);
+    if (!load_png_file("launcher/assets/mainmenu/lcs_panels_bg.jpg", g_mm_bg_tex)) {
+        if (!load_png_file("assets/ipad/Textures_Shared/menu/Sub_menu_background.png", g_mm_bg_tex)) {
+            load_png_file("launcher/assets/hero.png", g_mm_bg_tex);
+        }
+    }
     load_menu_art();
-    load_png_file("launcher/assets/mainmenu/toni_main.png", g_mm_toni_tex);
-    load_png_file("launcher/assets/mainmenu/lcs_logo.png", g_mm_logo_tex);
+    if (!load_png_file("launcher/assets/mainmenu/toni_main.png", g_mm_toni_tex)) {
+        load_png_file("launcher/assets/toni.png", g_mm_toni_tex);
+    }
+    if (!load_png_file("launcher/assets/mainmenu/lcs_logo.png", g_mm_logo_tex)) {
+        if (!load_png_file("launcher/assets/logo.png", g_mm_logo_tex)) {
+            load_png_file("assets/ipad/Textures_Shared/menu/menu_LCSLogo.png", g_mm_logo_tex);
+        }
+    }
 
     // Exact 1-based CRadar::pRadarSprites mapping verified against libGame.so (0x811da0 / LoadTextures 0x357924)
     struct SpriteFile { int id; const char* path; };
@@ -668,6 +882,40 @@ void shutdown() {
     g_queue = nullptr;
     g_initialized = false;
     g_prev_blocking = false;
+#elif defined(LCS_ENABLE_VULKAN)
+    if (!g_vk_initialized) return;
+    if (g_vk_device) {
+        vkDeviceWaitIdle(g_vk_device);
+    }
+    free_uploaded_texture(g_map_tex);
+    for (auto& c : g_char_tex) free_uploaded_texture(c);
+    for (auto& c : g_ctrl_tex) free_uploaded_texture(c);
+    free_uploaded_texture(g_logo_tex);
+    free_uploaded_texture(g_mm_bg_tex);
+    free_uploaded_texture(g_mm_toni_tex);
+    free_uploaded_texture(g_mm_logo_tex);
+    free_uploaded_texture(g_skyline_tex);
+    for (auto& l : g_loading_tex) free_uploaded_texture(l);
+    for (auto& m : g_menu_icons) free_uploaded_texture(m);
+    for (auto& r : g_radar_sprites) free_uploaded_texture(r);
+    for (auto& a : g_char_art) { free_uploaded_texture(a.up); a.tried = false; a.art = {}; }
+    for (auto& t : g_thumbs) { free_uploaded_texture(t.up); t.present = false; }
+    for (auto& r : g_retired) free_uploaded_texture(r.up);
+    g_retired.clear();
+    for (auto& kv : g_prompt_textures) free_uploaded_texture(kv.second);
+    g_prompt_textures.clear();
+    g_assets_loaded = false;
+    ImGui_ImplVulkan_Shutdown();
+    ImGui::DestroyContext();
+    if (g_vk_device) {
+        if (g_vk_sampler) { vkDestroySampler(g_vk_device, g_vk_sampler, nullptr); g_vk_sampler = VK_NULL_HANDLE; }
+        if (g_vk_upload_pool) { vkDestroyCommandPool(g_vk_device, g_vk_upload_pool, nullptr); g_vk_upload_pool = VK_NULL_HANDLE; }
+    }
+    g_vk_phys = VK_NULL_HANDLE;
+    g_vk_device = VK_NULL_HANDLE;
+    g_vk_queue = VK_NULL_HANDLE;
+    g_vk_initialized = false;
+    g_vk_prev_blocking = false;
 #endif
 }
 
@@ -885,12 +1133,306 @@ void render_d3d12(ID3D12GraphicsCommandList* cmd_list) {
 #endif
 }
 
+#if defined(LCS_ENABLE_VULKAN) && !defined(LCS_PLATFORM_WINDOWS)
+bool init_vulkan(void* vk_instance, void* vk_physical_device, void* vk_device,
+                 uint32_t queue_family, void* vk_queue,
+                 uint32_t color_format, uint32_t depth_format,
+                 uint32_t min_image_count, uint32_t image_count) {
+    if (g_vk_initialized || !vk_instance || !vk_physical_device || !vk_device || !vk_queue) {
+        return g_vk_initialized;
+    }
+
+    IMGUI_CHECKVERSION();
+    ImGui::CreateContext();
+    ImGuiIO& io = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    io.MouseDrawCursor = false;
+    io.ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange;
+    ui::initTheme();
+
+    VkFormat cfmt = static_cast<VkFormat>(color_format);
+    VkFormat dfmt = static_cast<VkFormat>(depth_format);
+
+    ImGui_ImplVulkan_InitInfo init_info{};
+    init_info.ApiVersion = VK_API_VERSION_1_3;
+    init_info.Instance = static_cast<VkInstance>(vk_instance);
+    init_info.PhysicalDevice = static_cast<VkPhysicalDevice>(vk_physical_device);
+    init_info.Device = static_cast<VkDevice>(vk_device);
+    init_info.QueueFamily = queue_family;
+    init_info.Queue = static_cast<VkQueue>(vk_queue);
+    init_info.DescriptorPoolSize = 512;
+    init_info.MinImageCount = std::max<uint32_t>(2u, min_image_count);
+    init_info.ImageCount = std::max<uint32_t>(init_info.MinImageCount, image_count);
+    init_info.UseDynamicRendering = true;
+    init_info.PipelineInfoMain.MSAASamples = VK_SAMPLE_COUNT_1_BIT;
+    init_info.PipelineInfoMain.PipelineRenderingCreateInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO_KHR;
+    init_info.PipelineInfoMain.PipelineRenderingCreateInfo.colorAttachmentCount = 1;
+    init_info.PipelineInfoMain.PipelineRenderingCreateInfo.pColorAttachmentFormats = &cfmt;
+    init_info.PipelineInfoMain.PipelineRenderingCreateInfo.depthAttachmentFormat = dfmt;
+    init_info.PipelineInfoMain.PipelineRenderingCreateInfo.stencilAttachmentFormat =
+        (dfmt == VK_FORMAT_D24_UNORM_S8_UINT || dfmt == VK_FORMAT_D32_SFLOAT_S8_UINT) ? dfmt : VK_FORMAT_UNDEFINED;
+
+    if (!ImGui_ImplVulkan_Init(&init_info)) {
+        ImGui::DestroyContext();
+        return false;
+    }
+
+    g_vk_phys = static_cast<VkPhysicalDevice>(vk_physical_device);
+    g_vk_device = static_cast<VkDevice>(vk_device);
+    g_vk_queue_family = queue_family;
+    g_vk_queue = static_cast<VkQueue>(vk_queue);
+
+    VkSamplerCreateInfo sci{};
+    sci.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
+    sci.magFilter = VK_FILTER_LINEAR;
+    sci.minFilter = VK_FILTER_LINEAR;
+    sci.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
+    sci.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    sci.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    sci.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    sci.maxLod = 1.0f;
+    vkCreateSampler(g_vk_device, &sci, nullptr, &g_vk_sampler);
+
+    VkCommandPoolCreateInfo pci{};
+    pci.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
+    pci.queueFamilyIndex = queue_family;
+    pci.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT | VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
+    vkCreateCommandPool(g_vk_device, &pci, nullptr, &g_vk_upload_pool);
+
+    g_assets_loaded = false;
+    g_vk_initialized = true;
+    g_vk_prev_blocking = false;
+    g_vk_last_time = std::chrono::steady_clock::now();
+    std::cout << "[ImGui] Vulkan 1.3 dynamic rendering overlay initialized.\n";
+    return true;
+}
+
+void render_vulkan(void* vk_cmd_buffer, uint32_t width, uint32_t height) {
+    if (!g_vk_initialized || !vk_cmd_buffer || width == 0 || height == 0 || !has_visible_overlay()) return;
+
+    const auto& tr = lcs::game::LCSTrainer::instance();
+    const bool in_main_menu = tr.is_in_main_menu();
+
+    if (!g_assets_loaded && (ui::globalMenuOpen() || in_main_menu || tr.is_in_gameplay())) {
+        load_all_real_assets();
+        g_assets_loaded = true;
+    }
+
+    ImGuiIO& io = ImGui::GetIO();
+    float disp_w = static_cast<float>(width);
+    float disp_h = static_cast<float>(height);
+    float fb_sx = 1.0f;
+    float fb_sy = 1.0f;
+#if defined(LCS_HAS_SDL3)
+    if (auto* sdl_win = static_cast<SDL_Window*>(lcs::graphics::get_native_window_handle())) {
+        int lw = 0, lh = 0;
+        if (SDL_GetWindowSize(sdl_win, &lw, &lh) && lw > 0 && lh > 0) {
+            disp_w = static_cast<float>(lw);
+            disp_h = static_cast<float>(lh);
+            fb_sx = static_cast<float>(width) / disp_w;
+            fb_sy = static_cast<float>(height) / disp_h;
+        }
+    }
+#endif
+    io.DisplaySize = ImVec2(disp_w, disp_h);
+    io.DisplayFramebufferScale = ImVec2(fb_sx, fb_sy);
+    const auto now = std::chrono::steady_clock::now();
+    const float dt = std::chrono::duration<float>(now - g_vk_last_time).count();
+    g_vk_last_time = now;
+    io.DeltaTime = (dt > 0.0001f && dt < 0.5f) ? dt : (1.0f / 60.0f);
+
+    io.MouseDrawCursor = false;
+    feed_gamepad_navigation_to_imgui(io);
+    const bool hide_pad_mouse = is_blocking_game_input() &&
+        lcs::game::LCSPrompts::instance().active_device() != lcs::game::PromptDevice::KeyboardMouse;
+    if (hide_pad_mouse) {
+        io.ConfigFlags |= ImGuiConfigFlags_NoMouse;
+    } else {
+        io.ConfigFlags &= ~ImGuiConfigFlags_NoMouse;
+    }
+    lcs::graphics::sync_menu_cursor_visibility();
+
+    age_retired_textures();
+    ImGui_ImplVulkan_NewFrame();
+    ImGui::NewFrame();
+    if (hide_pad_mouse) {
+        ImGui::SetMouseCursor(ImGuiMouseCursor_None);
+    }
+
+    if (!ui::globalMenuOpen() && !in_main_menu) {
+        lcs::subtitles::draw_overlay(ImGui::GetBackgroundDrawList(), io.DisplaySize.x, io.DisplaySize.y);
+    }
+    if (ui::globalMenuOpen()) {
+        ui::drawGlobalMenu();
+    }
+    if (!ui::globalMenuOpen() && in_main_menu) {
+        ui::drawMainMenu();
+    }
+    ui::drawNotices();
+    if (!in_main_menu || ui::globalMenuOpen()) {
+        draw_fps_counter();
+    }
+    lcs::ui_diag::record_frame(io.DeltaTime);
+    if (!ui::globalMenuOpen() && !in_main_menu) {
+        lcs::ui_diag::draw();
+    }
+
+    const bool now_blocking = is_blocking_game_input();
+    if (now_blocking != g_vk_prev_blocking) {
+        g_vk_prev_blocking = now_blocking;
+        lcs::graphics::set_menu_active(now_blocking);
+        if (!now_blocking) {
+            io.ClearInputKeys();
+        }
+    }
+
+    ImGui::Render();
+    ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), static_cast<VkCommandBuffer>(vk_cmd_buffer));
+}
+
+static ImGuiKey sdl_scancode_to_imgui_key(uint32_t sc) {
+#if defined(LCS_HAS_SDL3)
+    switch (static_cast<SDL_Scancode>(sc)) {
+        case SDL_SCANCODE_TAB:        return ImGuiKey_Tab;
+        case SDL_SCANCODE_LEFT:       return ImGuiKey_LeftArrow;
+        case SDL_SCANCODE_RIGHT:      return ImGuiKey_RightArrow;
+        case SDL_SCANCODE_UP:         return ImGuiKey_UpArrow;
+        case SDL_SCANCODE_DOWN:       return ImGuiKey_DownArrow;
+        case SDL_SCANCODE_PAGEUP:     return ImGuiKey_PageUp;
+        case SDL_SCANCODE_PAGEDOWN:   return ImGuiKey_PageDown;
+        case SDL_SCANCODE_HOME:       return ImGuiKey_Home;
+        case SDL_SCANCODE_END:        return ImGuiKey_End;
+        case SDL_SCANCODE_DELETE:     return ImGuiKey_Delete;
+        case SDL_SCANCODE_BACKSPACE:  return ImGuiKey_Backspace;
+        case SDL_SCANCODE_SPACE:      return ImGuiKey_Space;
+        case SDL_SCANCODE_RETURN:
+        case SDL_SCANCODE_KP_ENTER:   return ImGuiKey_Enter;
+        case SDL_SCANCODE_ESCAPE:     return ImGuiKey_Escape;
+        case SDL_SCANCODE_Q:          return ImGuiKey_Q;
+        case SDL_SCANCODE_E:          return ImGuiKey_E;
+        case SDL_SCANCODE_R:          return ImGuiKey_R;
+        case SDL_SCANCODE_W:          return ImGuiKey_W;
+        case SDL_SCANCODE_A:          return ImGuiKey_A;
+        case SDL_SCANCODE_S:          return ImGuiKey_S;
+        case SDL_SCANCODE_D:          return ImGuiKey_D;
+        case SDL_SCANCODE_X:          return ImGuiKey_X;
+        case SDL_SCANCODE_F1:         return ImGuiKey_F1;
+        case SDL_SCANCODE_F2:         return ImGuiKey_F2;
+        case SDL_SCANCODE_F3:         return ImGuiKey_F3;
+        case SDL_SCANCODE_F5:         return ImGuiKey_F5;
+        default:                      return ImGuiKey_None;
+    }
+#else
+    (void)sc;
+    return ImGuiKey_None;
+#endif
+}
+
+bool handle_sdl_event(const void* sdl_event_ptr) {
+#if defined(LCS_HAS_SDL3)
+    if (!g_vk_initialized || !sdl_event_ptr) return false;
+    const auto& ev = *static_cast<const SDL_Event*>(sdl_event_ptr);
+    ImGuiIO& io = ImGui::GetIO();
+    const auto& tr = lcs::game::LCSTrainer::instance();
+    const bool allow_global_menu = tr.is_in_gameplay() || tr.is_in_main_menu();
+
+    if (ev.type == SDL_EVENT_KEY_DOWN && !ev.key.repeat) {
+        // ESC during active gameplay opens the unified GTA 6-style Global Menu (JOGO hub) and freezes the game
+        if (ev.key.scancode == SDL_SCANCODE_ESCAPE && !ui::globalMenuOpen() && tr.is_in_gameplay()) {
+            ui::openGlobalMenu(ui::GlobalTab::Jogo);
+            io.ClearInputKeys();
+            lcs::input::PCControls::instance().reset_all();
+            lcs::input::InputSystem::instance().release_all_guest_inputs();
+            g_vk_prev_blocking = true;
+            lcs::graphics::set_menu_active(true);
+            return true;
+        }
+        // F2 shortcut opens directly to CONFIGURACOES (only once in Main Menu or Gameplay)
+        if (ev.key.scancode == SDL_SCANCODE_F2 && allow_global_menu) {
+            ui::toggleGlobalMenu(ui::GlobalTab::Configuracoes);
+            io.ClearInputKeys();
+            const bool blocking = is_blocking_game_input();
+            if (blocking) {
+                lcs::input::PCControls::instance().reset_all();
+                lcs::input::InputSystem::instance().release_all_guest_inputs();
+            }
+            g_vk_prev_blocking = blocking;
+            lcs::graphics::set_menu_active(blocking);
+            return true;
+        }
+        // F5 shortcut opens directly to TRAINER (during Gameplay; opens Mods if on Main Menu)
+        if (ev.key.scancode == SDL_SCANCODE_F5 && allow_global_menu) {
+            ui::toggleGlobalMenu(tr.is_in_gameplay() ? ui::GlobalTab::Trainer : ui::GlobalTab::Mods);
+            io.ClearInputKeys();
+            const bool blocking = is_blocking_game_input();
+            if (blocking) {
+                lcs::input::PCControls::instance().reset_all();
+                lcs::input::InputSystem::instance().release_all_guest_inputs();
+            }
+            g_vk_prev_blocking = blocking;
+            lcs::graphics::set_menu_active(blocking);
+            return true;
+        }
+        if (ev.key.scancode == SDL_SCANCODE_F3 && tr.is_in_gameplay()) {
+            lcs::ui_diag::toggle();
+            return true;
+        }
+    }
+
+    if (ev.type == SDL_EVENT_KEY_DOWN || ev.type == SDL_EVENT_KEY_UP) {
+        if (ev.type == SDL_EVENT_KEY_DOWN) {
+            lcs::game::LCSPrompts::instance().notify_keyboard_mouse();
+        }
+        const ImGuiKey key = sdl_scancode_to_imgui_key(static_cast<uint32_t>(ev.key.scancode));
+        if (key != ImGuiKey_None) {
+            io.AddKeyEvent(key, ev.type == SDL_EVENT_KEY_DOWN);
+        }
+        return is_blocking_game_input();
+    }
+    if (ev.type == SDL_EVENT_TEXT_INPUT) {
+        io.AddInputCharactersUTF8(ev.text.text);
+        return is_blocking_game_input();
+    }
+    if (ev.type == SDL_EVENT_MOUSE_MOTION) {
+        lcs::game::LCSPrompts::instance().notify_keyboard_mouse();
+        io.AddMouseSourceEvent(ImGuiMouseSource_Mouse);
+        io.AddMousePosEvent(ev.motion.x, ev.motion.y);
+        return is_blocking_game_input();
+    }
+    if (ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN || ev.type == SDL_EVENT_MOUSE_BUTTON_UP) {
+        if (ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
+            lcs::game::LCSPrompts::instance().notify_keyboard_mouse();
+        }
+        io.AddMouseSourceEvent(ImGuiMouseSource_Mouse);
+        io.AddMousePosEvent(ev.button.x, ev.button.y);
+        int btn = -1;
+        if (ev.button.button == SDL_BUTTON_LEFT) btn = 0;
+        else if (ev.button.button == SDL_BUTTON_RIGHT) btn = 1;
+        else if (ev.button.button == SDL_BUTTON_MIDDLE) btn = 2;
+        if (btn >= 0) {
+            io.AddMouseButtonEvent(btn, ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN);
+        }
+        return is_blocking_game_input();
+    }
+    if (ev.type == SDL_EVENT_MOUSE_WHEEL) {
+        lcs::game::LCSPrompts::instance().notify_keyboard_mouse();
+        io.AddMouseSourceEvent(ImGuiMouseSource_Mouse);
+        io.AddMouseWheelEvent(ev.wheel.x, ev.wheel.y);
+        return is_blocking_game_input();
+    }
+#else
+    (void)sdl_event_ptr;
+#endif
+    return false;
+}
+#endif
+
 } // namespace lcs::ui_overlay
 
 namespace ui::assets {
 
 const RealTexture& mapTexture() {
-#if defined(LCS_PLATFORM_WINDOWS)
+#if defined(LCS_PLATFORM_WINDOWS) || defined(LCS_ENABLE_VULKAN)
     return lcs::ui_overlay::g_map_tex.tex;
 #else
     static RealTexture empty{}; return empty;
@@ -898,7 +1440,7 @@ const RealTexture& mapTexture() {
 }
 
 const RealTexture& characterTexture(int idx) {
-#if defined(LCS_PLATFORM_WINDOWS)
+#if defined(LCS_PLATFORM_WINDOWS) || defined(LCS_ENABLE_VULKAN)
     return lcs::ui_overlay::g_char_tex[std::clamp(idx, 0, 3)].tex;
 #else
     (void)idx; static RealTexture empty{}; return empty;
@@ -906,7 +1448,7 @@ const RealTexture& characterTexture(int idx) {
 }
 
 const RealTexture& controllerTexture(int idx) {
-#if defined(LCS_PLATFORM_WINDOWS)
+#if defined(LCS_PLATFORM_WINDOWS) || defined(LCS_ENABLE_VULKAN)
     return lcs::ui_overlay::g_ctrl_tex[std::clamp(idx, 0, 4)].tex;
 #else
     (void)idx; static RealTexture empty{}; return empty;
@@ -914,7 +1456,7 @@ const RealTexture& controllerTexture(int idx) {
 }
 
 const RealTexture& logoTexture() {
-#if defined(LCS_PLATFORM_WINDOWS)
+#if defined(LCS_PLATFORM_WINDOWS) || defined(LCS_ENABLE_VULKAN)
     return lcs::ui_overlay::g_logo_tex.tex;
 #else
     static RealTexture empty{}; return empty;
@@ -922,7 +1464,7 @@ const RealTexture& logoTexture() {
 }
 
 const RealTexture& mainMenuBgTexture() {
-#if defined(LCS_PLATFORM_WINDOWS)
+#if defined(LCS_PLATFORM_WINDOWS) || defined(LCS_ENABLE_VULKAN)
     return lcs::ui_overlay::g_mm_bg_tex.tex;
 #else
     static RealTexture empty{}; return empty;
@@ -930,7 +1472,7 @@ const RealTexture& mainMenuBgTexture() {
 }
 
 const RealTexture& mainMenuToniTexture() {
-#if defined(LCS_PLATFORM_WINDOWS)
+#if defined(LCS_PLATFORM_WINDOWS) || defined(LCS_ENABLE_VULKAN)
     return lcs::ui_overlay::g_mm_toni_tex.tex;
 #else
     static RealTexture empty{}; return empty;
@@ -938,7 +1480,7 @@ const RealTexture& mainMenuToniTexture() {
 }
 
 const RealTexture& mainMenuLogoTexture() {
-#if defined(LCS_PLATFORM_WINDOWS)
+#if defined(LCS_PLATFORM_WINDOWS) || defined(LCS_ENABLE_VULKAN)
     return lcs::ui_overlay::g_mm_logo_tex.tex;
 #else
     static RealTexture empty{}; return empty;
@@ -946,7 +1488,7 @@ const RealTexture& mainMenuLogoTexture() {
 }
 
 const CharacterArt& characterArt(Character who) {
-#if defined(LCS_PLATFORM_WINDOWS)
+#if defined(LCS_PLATFORM_WINDOWS) || defined(LCS_ENABLE_VULKAN)
     const int i = static_cast<int>(who);
     static CharacterArt empty{};
     if (i < 0 || i >= static_cast<int>(Character::Count)) return empty;
@@ -957,7 +1499,7 @@ const CharacterArt& characterArt(Character who) {
 }
 
 const RealTexture& saveThumbTexture(int slot) {
-#if defined(LCS_PLATFORM_WINDOWS)
+#if defined(LCS_PLATFORM_WINDOWS) || defined(LCS_ENABLE_VULKAN)
     return lcs::ui_overlay::load_save_thumb(slot);
 #else
     (void)slot; static RealTexture empty{}; return empty;
@@ -965,7 +1507,7 @@ const RealTexture& saveThumbTexture(int slot) {
 }
 
 const RealTexture& skylineTexture() {
-#if defined(LCS_PLATFORM_WINDOWS)
+#if defined(LCS_PLATFORM_WINDOWS) || defined(LCS_ENABLE_VULKAN)
     return lcs::ui_overlay::g_skyline_tex.tex;
 #else
     static RealTexture empty{}; return empty;
@@ -973,7 +1515,7 @@ const RealTexture& skylineTexture() {
 }
 
 const RealTexture& loadingScreenTexture(int idx) {
-#if defined(LCS_PLATFORM_WINDOWS)
+#if defined(LCS_PLATFORM_WINDOWS) || defined(LCS_ENABLE_VULKAN)
     return lcs::ui_overlay::g_loading_tex[((idx % 4) + 4) % 4].tex;
 #else
     (void)idx; static RealTexture empty{}; return empty;
@@ -981,7 +1523,7 @@ const RealTexture& loadingScreenTexture(int idx) {
 }
 
 const RealTexture& menuIconTexture(MenuIcon icon) {
-#if defined(LCS_PLATFORM_WINDOWS)
+#if defined(LCS_PLATFORM_WINDOWS) || defined(LCS_ENABLE_VULKAN)
     const int i = static_cast<int>(icon);
     if (i >= 0 && i < static_cast<int>(MenuIcon::Count)) return lcs::ui_overlay::g_menu_icons[i].tex;
     static RealTexture empty{}; return empty;
@@ -991,7 +1533,7 @@ const RealTexture& menuIconTexture(MenuIcon icon) {
 }
 
 const RealTexture& radarSprite(int spriteId) {
-#if defined(LCS_PLATFORM_WINDOWS)
+#if defined(LCS_PLATFORM_WINDOWS) || defined(LCS_ENABLE_VULKAN)
     if (spriteId >= 0 && spriteId < 64) return lcs::ui_overlay::g_radar_sprites[spriteId].tex;
     static RealTexture empty{}; return empty;
 #else
@@ -1060,7 +1602,7 @@ std::string promptKeyForToken(int platformPreset, const char* token) {
 
 const RealTexture& inputPromptTexture(int platformPreset, const char* token) {
     static const RealTexture empty{};
-#if defined(LCS_PLATFORM_WINDOWS)
+#if defined(LCS_PLATFORM_WINDOWS) || defined(LCS_ENABLE_VULKAN)
     if (!token || !*token) return empty;
     std::string k;
     for (const char* p = token; *p; ++p) {

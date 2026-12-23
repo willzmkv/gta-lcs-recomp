@@ -20,6 +20,8 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#else
+#include "core/win32_compat.h"
 #endif
 
 namespace lcs::game {
@@ -48,7 +50,7 @@ inline uint32_t ldr_x_rel(uint8_t rt, size_t cur_off, size_t lit_off) {
 }
 
 void patch_bytes(lcs::cpu::DynarmicCore& cpu, uint64_t guest_va, const void* src, size_t sz) {
-#if defined(LCS_PLATFORM_WINDOWS)
+#if defined(LCS_PLATFORM_WINDOWS) || defined(LCS_PLATFORM_LINUX)
     DWORD old_prot = 0;
     auto* dst = reinterpret_cast<void*>(guest_va);
     VirtualProtect(dst, sz, PAGE_EXECUTE_READWRITE, &old_prot);
@@ -62,7 +64,7 @@ void patch_bytes(lcs::cpu::DynarmicCore& cpu, uint64_t guest_va, const void* src
 
 // A zeroed RWX page for code stubs; they jump back with absolute branches, so it can live anywhere.
 uint8_t* alloc_stub_page() {
-#if defined(LCS_PLATFORM_WINDOWS)
+#if defined(LCS_PLATFORM_WINDOWS) || defined(LCS_PLATFORM_LINUX)
     auto* page = static_cast<uint8_t*>(VirtualAlloc(nullptr, 0x1000, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE));
 #else
     auto* page = static_cast<uint8_t*>(std::aligned_alloc(4096, 0x1000));
@@ -107,7 +109,7 @@ alignas(8) uint32_t g_tick_word_30hz = 0;
 
 // Allocates a 4 KB RWX page within +-128 MB of near_va so single-instruction ARM64 `b` works.
 uint8_t* alloc_near_stub_page(uint64_t near_va) {
-#if defined(LCS_PLATFORM_WINDOWS)
+#if defined(LCS_PLATFORM_WINDOWS) || defined(LCS_PLATFORM_LINUX)
     auto try_alloc = [](uint64_t addr) -> uint8_t* {
         void* p = VirtualAlloc(reinterpret_cast<void*>(addr), 0x1000,
                                MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE);
@@ -201,7 +203,7 @@ void install_physics_timing_hooks(const lcs::cpu::ElfImage& image_game, lcs::cpu
         return;
     }
 
-#if defined(LCS_PLATFORM_WINDOWS)
+#if defined(LCS_PLATFORM_WINDOWS) || defined(LCS_PLATFORM_LINUX)
     void* page = VirtualAlloc(nullptr, 0x2000, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE);
     if (!page) {
         std::cerr << "  [WARN] Failed to allocate physics timing RWX hook page.\n";

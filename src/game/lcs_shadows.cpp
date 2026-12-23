@@ -17,6 +17,8 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#else
+#include "core/win32_compat.h"
 #endif
 
 namespace lcs::game {
@@ -58,7 +60,7 @@ void install_shadow_quality(const lcs::cpu::ElfImage& image_game, lcs::cpu::Dyna
     const uint32_t insn = mov_w8_float(static_cast<float>(res));
     for (uint64_t rva : kShadowSizeInsnRvas) {
         auto* dst = reinterpret_cast<uint32_t*>(lb + rva);
-#if defined(LCS_PLATFORM_WINDOWS)
+#if defined(LCS_PLATFORM_WINDOWS) || defined(LCS_PLATFORM_LINUX)
         DWORD old_prot = 0;
         VirtualProtect(dst, sizeof(uint32_t), PAGE_EXECUTE_READWRITE, &old_prot);
         *dst = insn;

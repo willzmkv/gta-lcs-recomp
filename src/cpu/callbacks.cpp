@@ -128,6 +128,10 @@ struct Arm64VaList {
 
 static int format_arm64_vsnprintf(char* s, size_t maxlen, const char* fmt, uint64_t ap_addr) {
     if (!s || maxlen == 0) return 0;
+    // Android's __vsprintf_chk passes SIZE_MAX ((size_t)-1) when buffer size is unknown.
+    // On Linux glibc, snprintf(s, SIZE_MAX, ...) overflows internal end-pointer arithmetic and
+    // truncates the last character of the formatted string! Clamp to a safe upper bound.
+    if (maxlen > (1u << 20)) maxlen = (1u << 20);
     if (!fmt) { s[0] = '\0'; return 0; }
     if (!ap_addr) { return std::snprintf(s, maxlen, "%s", fmt); }
 
@@ -702,6 +706,7 @@ void HLEManager::register_default_stubs() {
         size_t maxlen = static_cast<size_t>(args[1]);
         const char* fmt = reinterpret_cast<const char*>(args[2]);
         if (!buf || maxlen == 0) return 0;
+        if (maxlen > (1u << 20)) maxlen = (1u << 20);
         if (!fmt) { buf[0] = '\0'; return 0; }
         return static_cast<uint64_t>(std::snprintf(buf, maxlen, fmt, args[3], args[4], args[5], args[6], args[7]));
     });

@@ -29,4 +29,13 @@ float menu_backdrop_blur();
 // Called right before Transition->PRESENT in D3D12 end_d3d12_frame_and_present().
 void render_d3d12(ID3D12GraphicsCommandList* cmd_list);
 
+#if defined(LCS_ENABLE_VULKAN)
+bool init_vulkan(void* vk_instance, void* vk_physical_device, void* vk_device,
+                 uint32_t queue_family, void* vk_queue,
+                 uint32_t color_format, uint32_t depth_format,
+                 uint32_t min_image_count, uint32_t image_count);
+void render_vulkan(void* vk_cmd_buffer, uint32_t width, uint32_t height);
+bool handle_sdl_event(const void* sdl_event);
+#endif
+
 } // namespace lcs::ui_overlay

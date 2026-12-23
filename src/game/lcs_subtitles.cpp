@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <cctype>
 #include <cstdlib>
 #include <cstring>
@@ -33,6 +34,8 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#else
+#include "core/win32_compat.h"
 #endif
 
 namespace lcs::subtitles {
@@ -186,7 +189,7 @@ uint64_t handle_draw_borders(const uint64_t* args) {
 }
 
 void patch_bytes(lcs::cpu::DynarmicCore& cpu, uint64_t guest_va, const void* src, size_t sz) {
-#if defined(LCS_PLATFORM_WINDOWS)
+#if defined(LCS_PLATFORM_WINDOWS) || defined(LCS_PLATFORM_LINUX)
     DWORD old_prot = 0;
     auto* dst = reinterpret_cast<void*>(guest_va);
     VirtualProtect(dst, sz, PAGE_EXECUTE_READWRITE, &old_prot);
@@ -827,7 +830,7 @@ void draw_inline_token(ImDrawList* dl, ImFont* font, float font_size, ImVec2 pos
 } // namespace
 
 void install_hooks(const lcs::cpu::ElfImage& image_game, lcs::cpu::DynarmicCore& cpu) {
-#if defined(LCS_PLATFORM_WINDOWS)
+#if defined(LCS_PLATFORM_WINDOWS) || defined(LCS_PLATFORM_LINUX)
     void* page = VirtualAlloc(nullptr, 0x1000, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE);
     if (!page) {
         std::cerr << "  [Subtitles] Failed to allocate RWX hook page.\n";

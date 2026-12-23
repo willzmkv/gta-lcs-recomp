@@ -13,6 +13,8 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#else
+#include "core/win32_compat.h"
 #endif
 
 #include <algorithm>
@@ -489,7 +491,7 @@ void LCSTrainer::attach(const lcs::cpu::ElfImage& image_game, lcs::cpu::Dynarmic
     m_sample_manager        = image_game.find_symbol("SampleManager");
     m_cut_running_addr      = image_game.find_symbol("_ZN12CCutsceneMgr10ms_runningE");
 
-#if defined(_WIN32)
+#if defined(LCS_PLATFORM_WINDOWS) || defined(LCS_PLATFORM_LINUX)
     if (!m_scratch_key_va) {
         m_scratch_key_va = reinterpret_cast<uint64_t>(
             VirtualAlloc(nullptr, 256, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
@@ -1030,7 +1032,7 @@ void LCSTrainer::set_game_language(int lang_id) {
 }
 
 void LCSTrainer::install_brief_hooks(const lcs::cpu::ElfImage& image_game, lcs::cpu::DynarmicCore& cpu) {
-#if defined(_WIN32)
+#if defined(LCS_PLATFORM_WINDOWS) || defined(LCS_PLATFORM_LINUX)
     void* page = VirtualAlloc(nullptr, 0x1000, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE);
     if (!page) return;
     auto* code = static_cast<uint8_t*>(page);
@@ -1211,7 +1213,7 @@ void LCSTrainer::spawn_vehicle(const char* model_name, int fallback_id) {
 }
 
 void LCSTrainer::install_unlimited_ammo_patch(const lcs::cpu::ElfImage& image_game, lcs::cpu::DynarmicCore& cpu) {
-#if defined(_WIN32)
+#if defined(LCS_PLATFORM_WINDOWS) || defined(LCS_PLATFORM_LINUX)
     if (m_ammo_player_literal) return;
     const uint64_t fire = image_game.find_symbol("_ZN7CWeapon4FireEP7CEntityP7CVector");
     if (!fire) return;

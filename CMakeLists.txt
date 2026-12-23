@@ -25,6 +25,7 @@ endif()
 option(ENABLE_D3D12 "Enable Direct3D 12 rendering backend (Windows only)" ON)
 option(ENABLE_VULKAN "Enable Vulkan 1.4 rendering backend" ON)
 option(ENABLE_LTO "Enable Link-Time Optimization (LTO) for release builds" OFF)
+option(ENABLE_NATIVE_ARCH "Enable -march=native on GCC/Clang for host CPU tuning" OFF)
 option(ENABLE_TESTS "Build internal test harness" OFF)
 
 if(ENABLE_D3D12 AND NOT WIN32)
@@ -38,6 +39,9 @@ if(MSVC)
     add_compile_definitions(_CRT_SECURE_NO_WARNINGS NOMINMAX WIN32_LEAN_AND_MEAN)
 else()
     add_compile_options(-Wall -Wextra -Wno-unused-parameter -fvisibility=hidden)
+    if(ENABLE_NATIVE_ARCH)
+        add_compile_options(-march=native)
+    endif()
 endif()
 
 # Output directories
@@ -127,6 +131,15 @@ if(WIN32)
         third_party/imgui/backends/imgui_impl_win32.cpp
         third_party/imgui/backends/imgui_impl_dx12.cpp
     )
+elseif(ENABLE_VULKAN)
+    list(APPEND SOURCES
+        src/core/win32_compat.cpp
+        third_party/imgui/backends/imgui_impl_vulkan.cpp
+    )
+else()
+    list(APPEND SOURCES
+        src/core/win32_compat.cpp
+    )
 endif()
 
 # Renderers
@@ -188,6 +201,13 @@ elseif(UNIX)
         dl
         m
     )
+    if(ENABLE_VULKAN)
+        find_package(Vulkan REQUIRED)
+        find_package(PkgConfig REQUIRED)
+        pkg_check_modules(SHADERC REQUIRED shaderc)
+        target_link_libraries(lcs PRIVATE Vulkan::Vulkan ${SHADERC_LIBRARIES})
+        target_include_directories(lcs PRIVATE ${SHADERC_INCLUDE_DIRS})
+    endif()
 endif()
 
 # SDL3 gamepad, DualSense & audio layer (vendored in third_party/SDL3, see VENDORED.md),
@@ -227,10 +247,15 @@ if(ENABLE_LTO)
 endif()
 
 # Deploy executable to project root for direct execution
+if(WIN32)
+    set(LCS_DEPLOY_NAME "lcs.exe")
+else()
+    set(LCS_DEPLOY_NAME "lcs")
+endif()
 add_custom_command(TARGET lcs POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
     $<TARGET_FILE:lcs>
-    "${CMAKE_SOURCE_DIR}/lcs.exe"
+    "${CMAKE_SOURCE_DIR}/${LCS_DEPLOY_NAME}"
 )
 
 # Unit tests (pure C++20 modules, zero runtime/GPU dependencies)

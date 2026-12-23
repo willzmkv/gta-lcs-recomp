@@ -87,6 +87,8 @@ def configure(cmake_exe, opt_mode="lto", build_dir=None):
     ]
     if sys.platform == "win32":
         cmd.extend(["-A", "x64"])
+    elif shutil.which("ninja"):
+        cmd.extend(["-G", "Ninja"])
     print(f"[build] Configuring lcs: {' '.join(cmd)}", flush=True)
     subprocess.check_call(cmd)
 
@@ -104,14 +106,18 @@ def build(cmake_exe, opt_mode="lto", build_dir=None):
     subprocess.check_call(cmd)
 
     exe_name = "lcs.exe" if sys.platform == "win32" else "lcs"
-    built_exe = os.path.join(bdir, "bin", cfg, exe_name)
     root_exe = os.path.join(ROOT, exe_name)
-    if os.path.isfile(built_exe):
-        try:
-            shutil.copy2(built_exe, root_exe)
-            print(f"[build] Deployed executable to project root: {root_exe}", flush=True)
-        except Exception as e:
-            print(f"Warning: could not copy to {root_exe}: {e}", flush=True)
+    for built_exe in (
+        os.path.join(bdir, "bin", cfg, exe_name),
+        os.path.join(bdir, "bin", exe_name),
+    ):
+        if os.path.isfile(built_exe):
+            try:
+                shutil.copy2(built_exe, root_exe)
+                print(f"[build] Deployed executable to project root: {root_exe}", flush=True)
+            except Exception as e:
+                print(f"Warning: could not copy to {root_exe}: {e}", flush=True)
+            break
 
 
 def clean():

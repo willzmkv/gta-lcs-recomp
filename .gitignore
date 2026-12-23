@@ -65,10 +65,14 @@ saves/
 
 # Build directories
 /build/
+/build_portable/
 /Release/
 bin/
 out/
 dist/
+*.AppImage
+/lcs
+/LCSLauncher
 CMakeFiles/
 CMakeCache.txt
 cmake_install.cmake

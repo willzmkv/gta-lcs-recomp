@@ -4,6 +4,99 @@
 
 #if defined(LCS_ENABLE_D3D12)
 #include "r_d3d12/d3d12_backend.h"
+#define LCS_HAS_GPU_BACKEND 1
+#elif defined(LCS_ENABLE_VULKAN)
+#include "r_vulkan/vulkan_backend.h"
+#define LCS_HAS_GPU_BACKEND 1
+#endif
+
+#if defined(LCS_HAS_GPU_BACKEND)
+namespace lcs::graphics::gfx {
+#if defined(LCS_ENABLE_D3D12)
+constexpr RenderBackend kActiveBackend = RenderBackend::Direct3D12;
+using RenderState = d3d12::D3D12RenderState;
+using VertexAttrDraw = d3d12::D3D12VertexAttrDraw;
+using FastEboRef = d3d12::D3D12FastEboRef;
+using FastVaoLayout = d3d12::D3D12FastVaoLayout;
+using d3d12::init_d3d12_device;
+inline bool init_device(void* w, uint32_t ww, uint32_t hh) { return d3d12::init_d3d12_device(w, ww, hh); }
+inline void shutdown() { d3d12::shutdown_d3d12(); }
+inline bool is_initialized() { return d3d12::is_d3d12_initialized(); }
+inline void wait_frame_latency() { d3d12::wait_d3d12_frame_latency(); }
+inline void begin_frame() { d3d12::begin_d3d12_frame(); }
+inline void end_frame_and_present(uint32_t s) { d3d12::end_d3d12_frame_and_present(s); }
+inline void resize_swapchain(uint32_t w, uint32_t h) { d3d12::resize_d3d12_swapchain(w, h); }
+inline void set_video_frame(uint32_t w, uint32_t h, const void* p) { d3d12::set_d3d12_video_frame(w, h, p); }
+inline void clear_video_frame() { d3d12::clear_d3d12_video_frame(); }
+inline void set_color_grading(float b, float c, float s) { d3d12::set_d3d12_color_grading(b, c, s); }
+inline void set_texture_stochastic(uint32_t t, bool e) { d3d12::set_d3d12_texture_stochastic(t, e); }
+inline void set_stochastic_mode(int m) { d3d12::set_d3d12_stochastic_mode(m); }
+inline void set_anisotropy(int a) { d3d12::set_d3d12_anisotropy(a); }
+inline void apply_ps2_post_process(const Ps2PostProcessParams& p) { d3d12::apply_d3d12_ps2_post_process(p); }
+inline void set_viewport(float x, float y, float w, float h, float n, float f) { d3d12::set_d3d12_viewport(x, y, w, h, n, f); }
+inline void set_scissor(int32_t x, int32_t y, uint32_t w, uint32_t h) { d3d12::set_d3d12_scissor(x, y, w, h); }
+inline void clear_targets(bool cc, const float c[4], bool cd, float d, bool cs, uint8_t s) { d3d12::clear_d3d12_targets(cc, c, cd, d, cs, s); }
+inline bool register_program(uint32_t id, const TranslatedProgramHLSL& t) { return d3d12::register_d3d12_program(id, t); }
+inline void unregister_program(uint32_t id) { d3d12::unregister_d3d12_program(id); }
+inline void notify_buffer_deleted(uint32_t id) { d3d12::notify_d3d12_buffer_deleted(id); }
+inline void delete_texture(uint32_t id) { d3d12::delete_d3d12_texture(id); }
+inline void upload_texture(uint32_t id, uint32_t w, uint32_t h, uint32_t f, uint32_t t, const void* p, bool m = false) { d3d12::upload_d3d12_texture(id, w, h, f, t, p, m); }
+inline void upload_texture_rgba8(uint32_t id, uint32_t w, uint32_t h, std::vector<uint8_t>&& r, uint32_t m = 1) { d3d12::upload_d3d12_texture_rgba8(id, w, h, std::move(r), m); }
+inline void update_texture_sub(uint32_t id, int32_t x, int32_t y, uint32_t w, uint32_t h, uint32_t f, uint32_t t, const void* p) { d3d12::update_d3d12_texture_sub(id, x, y, w, h, f, t, p); }
+inline void upload_texture_async(uint32_t id, std::shared_ptr<TextureJob> j) { d3d12::upload_d3d12_texture_async(id, std::move(j)); }
+inline void set_texture_param(uint32_t id, uint32_t p, int32_t v) { d3d12::set_d3d12_texture_param(id, p, v); }
+inline void bind_framebuffer(uint32_t f, uint32_t c, uint32_t d, uint32_t w, uint32_t h) { d3d12::bind_d3d12_framebuffer(f, c, d, w, h); }
+inline void set_loading_bar(bool a, float p) { d3d12::set_d3d12_loading_bar(a, p); }
+inline void present_loading_bar(float p) { d3d12::present_d3d12_loading_bar(p); }
+inline void draw(uint32_t pid, const RenderState& st, uint32_t m, uint32_t fv, uint32_t cnt, bool idx, uint32_t it, const void* ip, size_t ib, const uint8_t* ud, uint32_t us, const uint32_t bt[8], uint32_t am, const VertexAttrDraw a[16]) {
+    d3d12::draw_d3d12(pid, st, m, fv, cnt, idx, it, ip, ib, ud, us, bt, am, a);
+}
+inline void draw_fast(uint32_t pid, const RenderState& st, uint32_t m, uint32_t fv, uint32_t cnt, bool idx, uint32_t it, const FastEboRef& ebo, const uint8_t* ud, uint32_t ub, uint64_t uv, const uint32_t bt[8], uint32_t am, const GLFastAttrRef a[16], const FastVaoLayout* vh = nullptr, uint32_t eub = 0) {
+    d3d12::draw_d3d12_fast(pid, st, m, fv, cnt, idx, it, ebo, ud, ub, uv, bt, am, a, vh, eub);
+}
+#elif defined(LCS_ENABLE_VULKAN)
+constexpr RenderBackend kActiveBackend = RenderBackend::Vulkan;
+using RenderState = vulkan::VulkanRenderState;
+using VertexAttrDraw = vulkan::VulkanVertexAttrDraw;
+using FastEboRef = vulkan::VulkanFastEboRef;
+using FastVaoLayout = vulkan::VulkanFastVaoLayout;
+inline bool init_device(void* w, uint32_t ww, uint32_t hh) { return vulkan::init_vulkan_device(w, ww, hh); }
+inline void shutdown() { vulkan::shutdown_vulkan(); }
+inline bool is_initialized() { return vulkan::is_vulkan_initialized(); }
+inline void wait_frame_latency() { vulkan::wait_vulkan_frame_latency(); }
+inline void begin_frame() { vulkan::begin_vulkan_frame(); }
+inline void end_frame_and_present(uint32_t s) { vulkan::end_vulkan_frame_and_present(s); }
+inline void resize_swapchain(uint32_t w, uint32_t h) { vulkan::resize_vulkan_swapchain(w, h); }
+inline void set_video_frame(uint32_t w, uint32_t h, const void* p) { vulkan::set_vulkan_video_frame(w, h, p); }
+inline void clear_video_frame() { vulkan::clear_vulkan_video_frame(); }
+inline void set_color_grading(float b, float c, float s) { vulkan::set_vulkan_color_grading(b, c, s); }
+inline void set_texture_stochastic(uint32_t t, bool e) { vulkan::set_vulkan_texture_stochastic(t, e); }
+inline void set_stochastic_mode(int m) { vulkan::set_vulkan_stochastic_mode(m); }
+inline void set_anisotropy(int a) { vulkan::set_vulkan_anisotropy(a); }
+inline void apply_ps2_post_process(const Ps2PostProcessParams& p) { vulkan::apply_vulkan_ps2_post_process(p); }
+inline void set_viewport(float x, float y, float w, float h, float n, float f) { vulkan::set_vulkan_viewport(x, y, w, h, n, f); }
+inline void set_scissor(int32_t x, int32_t y, uint32_t w, uint32_t h) { vulkan::set_vulkan_scissor(x, y, w, h); }
+inline void clear_targets(bool cc, const float c[4], bool cd, float d, bool cs, uint8_t s) { vulkan::clear_vulkan_targets(cc, c, cd, d, cs, s); }
+inline bool register_program(uint32_t id, const TranslatedProgramHLSL& t) { return vulkan::register_vulkan_program(id, t); }
+inline void unregister_program(uint32_t id) { vulkan::unregister_vulkan_program(id); }
+inline void notify_buffer_deleted(uint32_t id) { vulkan::notify_vulkan_buffer_deleted(id); }
+inline void delete_texture(uint32_t id) { vulkan::delete_vulkan_texture(id); }
+inline void upload_texture(uint32_t id, uint32_t w, uint32_t h, uint32_t f, uint32_t t, const void* p, bool m = false) { vulkan::upload_vulkan_texture(id, w, h, f, t, p, m); }
+inline void upload_texture_rgba8(uint32_t id, uint32_t w, uint32_t h, std::vector<uint8_t>&& r, uint32_t m = 1) { vulkan::upload_vulkan_texture_rgba8(id, w, h, std::move(r), m); }
+inline void update_texture_sub(uint32_t id, int32_t x, int32_t y, uint32_t w, uint32_t h, uint32_t f, uint32_t t, const void* p) { vulkan::update_vulkan_texture_sub(id, x, y, w, h, f, t, p); }
+inline void upload_texture_async(uint32_t id, std::shared_ptr<TextureJob> j) { vulkan::upload_vulkan_texture_async(id, std::move(j)); }
+inline void set_texture_param(uint32_t id, uint32_t p, int32_t v) { vulkan::set_vulkan_texture_param(id, p, v); }
+inline void bind_framebuffer(uint32_t f, uint32_t c, uint32_t d, uint32_t w, uint32_t h) { vulkan::bind_vulkan_framebuffer(f, c, d, w, h); }
+inline void set_loading_bar(bool a, float p) { vulkan::set_vulkan_loading_bar(a, p); }
+inline void present_loading_bar(float p) { vulkan::present_vulkan_loading_bar(p); }
+inline void draw(uint32_t pid, const RenderState& st, uint32_t m, uint32_t fv, uint32_t cnt, bool idx, uint32_t it, const void* ip, size_t ib, const uint8_t* ud, uint32_t us, const uint32_t bt[8], uint32_t am, const VertexAttrDraw a[16]) {
+    vulkan::draw_vulkan(pid, st, m, fv, cnt, idx, it, ip, ib, ud, us, bt, am, a);
+}
+inline void draw_fast(uint32_t pid, const RenderState& st, uint32_t m, uint32_t fv, uint32_t cnt, bool idx, uint32_t it, const FastEboRef& ebo, const uint8_t* ud, uint32_t ub, uint64_t uv, const uint32_t bt[8], uint32_t am, const GLFastAttrRef a[16], const FastVaoLayout* vh = nullptr, uint32_t eub = 0) {
+    vulkan::draw_vulkan_fast(pid, st, m, fv, cnt, idx, it, ebo, ud, ub, uv, bt, am, a, vh, eub);
+}
+#endif
+} // namespace lcs::graphics::gfx
 #endif
 
 #include "core/perf_log.h"
@@ -14,6 +107,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
@@ -762,9 +856,9 @@ bool RenderBridge::initialize(RenderBackend backend, void* native_window, uint32
     m_scissor[3] = static_cast<int32_t>(m_height);
     m_has_window = (native_window != nullptr);
 
-#if defined(LCS_ENABLE_D3D12)
-    if (backend == RenderBackend::Direct3D12 && native_window != nullptr) {
-        if (!d3d12::init_d3d12_device(native_window, m_width, m_height)) {
+#if defined(LCS_HAS_GPU_BACKEND)
+    if (backend == gfx::kActiveBackend && native_window != nullptr) {
+        if (!gfx::init_device(native_window, m_width, m_height)) {
             std::cerr << "[RenderBridge] Direct3D 12 device initialization failed.\n";
             return false;
         }
@@ -783,18 +877,18 @@ bool RenderBridge::initialize(RenderBackend backend, void* native_window, uint32
 }
 
 void RenderBridge::shutdown() {
-#if defined(LCS_ENABLE_D3D12)
+#if defined(LCS_HAS_GPU_BACKEND)
     // Workers may be creating GPU resources: stop them before the device goes away.
     TexturePipeline::instance().stop();
-    d3d12::shutdown_d3d12();
+    gfx::shutdown();
 #endif
     m_initialized = false;
 }
 
 void RenderBridge::wait_for_present_slot() {
-#if defined(LCS_ENABLE_D3D12)
-    if (m_backend == RenderBackend::Direct3D12 && d3d12::is_d3d12_initialized()) {
-        d3d12::wait_d3d12_frame_latency();
+#if defined(LCS_HAS_GPU_BACKEND)
+    if (m_backend == gfx::kActiveBackend && gfx::is_initialized()) {
+        gfx::wait_frame_latency();
     }
 #endif
 }
@@ -804,9 +898,9 @@ void RenderBridge::begin_frame() {
         std::lock_guard<std::mutex> lock(m_ps2_mutex);
         m_ps2_applied_this_frame = false;
     }
-#if defined(LCS_ENABLE_D3D12)
-    if (m_backend == RenderBackend::Direct3D12 && d3d12::is_d3d12_initialized()) {
-        d3d12::begin_d3d12_frame();
+#if defined(LCS_HAS_GPU_BACKEND)
+    if (m_backend == gfx::kActiveBackend && gfx::is_initialized()) {
+        gfx::begin_frame();
     }
 #endif
 }
@@ -848,10 +942,10 @@ void RenderBridge::end_frame_and_present() {
     m_chars_in_view_last = m_chars_in_view;
     m_chars_in_view = 0;
     m_frame_count++;
-#if defined(LCS_ENABLE_D3D12)
-    if (m_backend == RenderBackend::Direct3D12 && d3d12::is_d3d12_initialized()) {
+#if defined(LCS_HAS_GPU_BACKEND)
+    if (m_backend == gfx::kActiveBackend && gfx::is_initialized()) {
         uint32_t sync = m_vsync_enabled ? 1u : 0u;
-        d3d12::end_d3d12_frame_and_present(sync);
+        gfx::end_frame_and_present(sync);
     }
 #endif
 }
@@ -893,9 +987,9 @@ void RenderBridge::set_surface_dimensions(uint32_t width, uint32_t height) {
     if (width == m_width && height == m_height) return;
     m_width = width;
     m_height = height;
-#if defined(LCS_ENABLE_D3D12)
-    if (m_backend == RenderBackend::Direct3D12 && d3d12::is_d3d12_initialized()) {
-        d3d12::resize_d3d12_swapchain(width, height);
+#if defined(LCS_HAS_GPU_BACKEND)
+    if (m_backend == gfx::kActiveBackend && gfx::is_initialized()) {
+        gfx::resize_swapchain(width, height);
         gl_viewport(m_viewport[0], m_viewport[1], m_viewport[2], m_viewport[3]);
         gl_scissor(m_scissor[0], m_scissor[1], m_scissor[2], m_scissor[3]);
     }
@@ -903,9 +997,9 @@ void RenderBridge::set_surface_dimensions(uint32_t width, uint32_t height) {
 }
 
 void RenderBridge::set_video_frame(uint32_t width, uint32_t height, const void* rgba_pixels) {
-#if defined(LCS_ENABLE_D3D12)
-    if (m_backend == RenderBackend::Direct3D12 && d3d12::is_d3d12_initialized()) {
-        d3d12::set_d3d12_video_frame(width, height, rgba_pixels);
+#if defined(LCS_HAS_GPU_BACKEND)
+    if (m_backend == gfx::kActiveBackend && gfx::is_initialized()) {
+        gfx::set_video_frame(width, height, rgba_pixels);
     }
 #else
     (void)width; (void)height; (void)rgba_pixels;
@@ -913,9 +1007,9 @@ void RenderBridge::set_video_frame(uint32_t width, uint32_t height, const void* 
 }
 
 void RenderBridge::clear_video_frame() {
-#if defined(LCS_ENABLE_D3D12)
-    if (m_backend == RenderBackend::Direct3D12 && d3d12::is_d3d12_initialized()) {
-        d3d12::clear_d3d12_video_frame();
+#if defined(LCS_HAS_GPU_BACKEND)
+    if (m_backend == gfx::kActiveBackend && gfx::is_initialized()) {
+        gfx::clear_video_frame();
     }
 #endif
 }
@@ -1035,9 +1129,9 @@ void RenderBridge::set_vsync_enabled(bool enabled) {
 }
 
 void RenderBridge::set_color_grading(float brightness_mul, float contrast_mul, float saturation_mul) {
-#if defined(LCS_ENABLE_D3D12)
-    if (m_backend == RenderBackend::Direct3D12) {
-        d3d12::set_d3d12_color_grading(brightness_mul, contrast_mul, saturation_mul);
+#if defined(LCS_HAS_GPU_BACKEND)
+    if (m_backend == gfx::kActiveBackend) {
+        gfx::set_color_grading(brightness_mul, contrast_mul, saturation_mul);
     }
 #else
     (void)brightness_mul; (void)contrast_mul; (void)saturation_mul;
@@ -1063,10 +1157,10 @@ void RenderBridge::set_texture_clamped(uint32_t tex_id, bool clamped) {
         wrap_s = it != m_textures.end() ? it->second.wrap_s : 0x2901;
         wrap_t = it != m_textures.end() ? it->second.wrap_t : 0x2901;
     }
-#if defined(LCS_ENABLE_D3D12)
-    if (m_backend == RenderBackend::Direct3D12 && d3d12::is_d3d12_initialized()) {
-        d3d12::set_d3d12_texture_param(tex_id, 0x2802, static_cast<int32_t>(wrap_s));
-        d3d12::set_d3d12_texture_param(tex_id, 0x2803, static_cast<int32_t>(wrap_t));
+#if defined(LCS_HAS_GPU_BACKEND)
+    if (m_backend == gfx::kActiveBackend && gfx::is_initialized()) {
+        gfx::set_texture_param(tex_id, 0x2802, static_cast<int32_t>(wrap_s));
+        gfx::set_texture_param(tex_id, 0x2803, static_cast<int32_t>(wrap_t));
     }
 #endif
 }
@@ -1426,13 +1520,13 @@ bool RenderBridge::round_wheel_mesh(int32_t& count, uint32_t index_type, const v
 // edges near each edge, uploaded as a texture of its own and bound for that mesh's draws.
 // LCS_HUBCAP_SMOOTH=0 keeps the hubcaps as shipped.
 uint32_t RenderBridge::hubcap_texture_for_draw(int32_t count, uint32_t index_type, const void* indices) {
-#if defined(LCS_ENABLE_D3D12)
+#if defined(LCS_HAS_GPU_BACKEND)
     static const bool s_enabled = [] {
         const char* e = std::getenv("LCS_HUBCAP_SMOOTH");
         return !(e && e[0] == '0');
     }();
     if (!s_enabled || index_type != 0x1403 || count < 3) return 0;
-    if (m_backend != RenderBackend::Direct3D12 || !d3d12::is_d3d12_initialized()) return 0;
+    if (m_backend != gfx::kActiveBackend || !gfx::is_initialized()) return 0;
     const uint32_t tex = m_bound_textures[0];
     auto src_it = m_hubcap_src.find(tex);
     if (src_it == m_hubcap_src.end() || src_it->second.rgba.empty()) return 0;
@@ -1589,11 +1683,11 @@ uint32_t RenderBridge::hubcap_texture_for_draw(int32_t count, uint32_t index_typ
         t.internal_format = kGLRGBA; t.format = kGLRGBA; t.type = 0x1401u;
         t.wrap_s = wrap_s; t.wrap_t = wrap_t; t.mag_filter = mag; t.min_filter = min;
     }
-    d3d12::upload_d3d12_texture_rgba8(derived.id, w, h, std::move(rgba), mips);
-    d3d12::set_d3d12_texture_param(derived.id, 0x2802, static_cast<int32_t>(wrap_s));
-    d3d12::set_d3d12_texture_param(derived.id, 0x2803, static_cast<int32_t>(wrap_t));
-    d3d12::set_d3d12_texture_param(derived.id, 0x2800, static_cast<int32_t>(mag));
-    d3d12::set_d3d12_texture_param(derived.id, 0x2801, static_cast<int32_t>(min));
+    gfx::upload_texture_rgba8(derived.id, w, h, std::move(rgba), mips);
+    gfx::set_texture_param(derived.id, 0x2802, static_cast<int32_t>(wrap_s));
+    gfx::set_texture_param(derived.id, 0x2803, static_cast<int32_t>(wrap_t));
+    gfx::set_texture_param(derived.id, 0x2800, static_cast<int32_t>(mag));
+    gfx::set_texture_param(derived.id, 0x2801, static_cast<int32_t>(min));
     derived.generation = src.generation;
     std::cout << "[RenderBridge] Hubcap texture " << tex << " (" << w << "x" << h << ", " << static_cast<int>(mesh.sectors)
               << " wedges) smoothed as texture " << derived.id << ".\n";
@@ -1766,24 +1860,24 @@ void RenderBridge::diag_tyre_mesh(int32_t count, uint32_t index_type, const void
 }
 
 void RenderBridge::set_texture_stochastic(uint32_t tex_id, bool enabled) {
-#if defined(LCS_ENABLE_D3D12)
-    d3d12::set_d3d12_texture_stochastic(tex_id, enabled);
+#if defined(LCS_HAS_GPU_BACKEND)
+    gfx::set_texture_stochastic(tex_id, enabled);
 #else
     (void)tex_id; (void)enabled;
 #endif
 }
 
 void RenderBridge::set_stochastic_mode(int mode) {
-#if defined(LCS_ENABLE_D3D12)
-    d3d12::set_d3d12_stochastic_mode(mode);
+#if defined(LCS_HAS_GPU_BACKEND)
+    gfx::set_stochastic_mode(mode);
 #else
     (void)mode;
 #endif
 }
 
 void RenderBridge::set_anisotropy(int max_anisotropy) {
-#if defined(LCS_ENABLE_D3D12)
-    d3d12::set_d3d12_anisotropy(max_anisotropy);
+#if defined(LCS_HAS_GPU_BACKEND)
+    gfx::set_anisotropy(max_anisotropy);
 #else
     (void)max_anisotropy;
 #endif
@@ -1821,9 +1915,9 @@ void RenderBridge::gl_flush() {
 }
 
 void RenderBridge::apply_ps2_post_process(const Ps2PostProcessParams& params) {
-#if defined(LCS_ENABLE_D3D12)
-    if (m_backend == RenderBackend::Direct3D12 && d3d12::is_d3d12_initialized()) {
-        d3d12::apply_d3d12_ps2_post_process(params);
+#if defined(LCS_HAS_GPU_BACKEND)
+    if (m_backend == gfx::kActiveBackend && gfx::is_initialized()) {
+        gfx::apply_ps2_post_process(params);
     }
 #else
     (void)params;
@@ -1878,8 +1972,8 @@ void RenderBridge::gl_viewport(int32_t x, int32_t y, int32_t width, int32_t heig
     m_viewport[1] = y;
     m_viewport[2] = width;
     m_viewport[3] = height;
-#if defined(LCS_ENABLE_D3D12)
-    if (d3d12::is_d3d12_initialized()) {
+#if defined(LCS_HAS_GPU_BACKEND)
+    if (gfx::is_initialized()) {
         if (m_bound_fbo != 0) {
             uint32_t fbo_h = static_cast<uint32_t>(std::max(1, height));
             auto fit = m_framebuffers.find(m_bound_fbo);
@@ -1891,7 +1985,7 @@ void RenderBridge::gl_viewport(int32_t x, int32_t y, int32_t width, int32_t heig
             float eff_w = static_cast<float>(std::max(1, width));
             float eff_h = static_cast<float>(std::max(1, height));
             float top_y = static_cast<float>(static_cast<int32_t>(fbo_h)) - (eff_y + eff_h);
-            d3d12::set_d3d12_viewport(eff_x, top_y, eff_w, eff_h, 0.0f, 1.0f);
+            gfx::set_viewport(eff_x, top_y, eff_w, eff_h, 0.0f, 1.0f);
             return;
         }
 
@@ -1915,7 +2009,7 @@ void RenderBridge::gl_viewport(int32_t x, int32_t y, int32_t width, int32_t heig
 
         // Flip Y from GL bottom-left to D3D12 top-left.
         float top_y = static_cast<float>(static_cast<int32_t>(m_height)) - (eff_y + eff_h);
-        d3d12::set_d3d12_viewport(eff_x, top_y, eff_w, eff_h, 0.0f, 1.0f);
+        gfx::set_viewport(eff_x, top_y, eff_w, eff_h, 0.0f, 1.0f);
     }
 #endif
 }
@@ -1925,8 +2019,8 @@ void RenderBridge::gl_scissor(int32_t x, int32_t y, int32_t width, int32_t heigh
     m_scissor[1] = y;
     m_scissor[2] = width;
     m_scissor[3] = height;
-#if defined(LCS_ENABLE_D3D12)
-    if (d3d12::is_d3d12_initialized()) {
+#if defined(LCS_HAS_GPU_BACKEND)
+    if (gfx::is_initialized()) {
         if (m_bound_fbo != 0) {
             uint32_t fbo_h = static_cast<uint32_t>(std::max(1, height));
             auto fit = m_framebuffers.find(m_bound_fbo);
@@ -1934,7 +2028,7 @@ void RenderBridge::gl_scissor(int32_t x, int32_t y, int32_t width, int32_t heigh
                 fbo_h = fit->second.height;
             }
             int32_t top_y = static_cast<int32_t>(fbo_h) - (y + std::max(0, height));
-            d3d12::set_d3d12_scissor(x, top_y,
+            gfx::set_scissor(x, top_y,
                                      static_cast<uint32_t>(std::max(0, width)),
                                      static_cast<uint32_t>(std::max(0, height)));
             return;
@@ -1958,7 +2052,7 @@ void RenderBridge::gl_scissor(int32_t x, int32_t y, int32_t width, int32_t heigh
         }
 
         int32_t top_y = static_cast<int32_t>(m_height) - static_cast<int32_t>(std::round(eff_y + eff_h));
-        d3d12::set_d3d12_scissor(static_cast<int32_t>(std::round(eff_x)), top_y,
+        gfx::set_scissor(static_cast<int32_t>(std::round(eff_x)), top_y,
                                  static_cast<uint32_t>(std::max(0.0f, std::round(eff_w))),
                                  static_cast<uint32_t>(std::max(0.0f, std::round(eff_h))));
     }
@@ -1981,8 +2075,8 @@ void RenderBridge::gl_clear_stencil(int32_t stencil) {
 }
 
 void RenderBridge::gl_clear(uint32_t mask) {
-#if defined(LCS_ENABLE_D3D12)
-    if (d3d12::is_d3d12_initialized()) {
+#if defined(LCS_HAS_GPU_BACKEND)
+    if (gfx::is_initialized()) {
         float clear_rgba[4] = {m_clear_color[0], m_clear_color[1], m_clear_color[2], m_clear_color[3]};
         if (m_loading_black_clear && (mask & kGLColorBufferBit) != 0 &&
             clear_rgba[0] < 0.25f && clear_rgba[1] < 0.25f && clear_rgba[2] < 0.25f) {
@@ -1991,7 +2085,7 @@ void RenderBridge::gl_clear(uint32_t mask) {
             clear_rgba[2] = 0.0f;
             clear_rgba[3] = 1.0f;
         }
-        d3d12::clear_d3d12_targets(
+        gfx::clear_targets(
             (mask & kGLColorBufferBit) != 0, clear_rgba,
             (mask & kGLDepthBufferBit) != 0, m_clear_depth,
             (mask & kGLStencilBufferBit) != 0, static_cast<uint8_t>(m_clear_stencil & 0xFF)
@@ -2068,9 +2162,9 @@ uint32_t RenderBridge::gl_create_program() {
 void RenderBridge::gl_delete_program(uint32_t program) {
     std::lock_guard<std::mutex> lock(m_mutex);
     m_programs.erase(program);
-#if defined(LCS_ENABLE_D3D12)
-    if (m_backend == RenderBackend::Direct3D12 && d3d12::is_d3d12_initialized()) {
-        d3d12::unregister_d3d12_program(program);
+#if defined(LCS_HAS_GPU_BACKEND)
+    if (m_backend == gfx::kActiveBackend && gfx::is_initialized()) {
+        gfx::unregister_program(program);
     }
 #endif
 }
@@ -2231,9 +2325,9 @@ void RenderBridge::gl_link_program(uint32_t program) {
             }
         }
         prog.uniform_version++;
-#if defined(LCS_ENABLE_D3D12)
-        if (m_backend == RenderBackend::Direct3D12 && d3d12::is_d3d12_initialized()) {
-            if (!d3d12::register_d3d12_program(program, translated)) {
+#if defined(LCS_HAS_GPU_BACKEND)
+        if (m_backend == gfx::kActiveBackend && gfx::is_initialized()) {
+            if (!gfx::register_program(program, translated)) {
                 std::cerr << "[RenderBridge] D3D12 program translation/compile failed for program "
                           << program << "\n";
             }
@@ -2406,9 +2500,9 @@ void RenderBridge::gl_delete_buffers(int32_t n, const uint32_t* buffers) {
             m_buffer_ptrs[id] = nullptr;
         }
         m_buffers.erase(id);
-#if defined(LCS_ENABLE_D3D12)
-        if (m_backend == RenderBackend::Direct3D12 && d3d12::is_d3d12_initialized()) {
-            d3d12::notify_d3d12_buffer_deleted(id);
+#if defined(LCS_HAS_GPU_BACKEND)
+        if (m_backend == gfx::kActiveBackend && gfx::is_initialized()) {
+            gfx::notify_buffer_deleted(id);
         }
 #endif
     }
@@ -2491,10 +2585,10 @@ void RenderBridge::gl_delete_textures(int32_t n, const uint32_t* textures) {
             m_textures.erase(textures[i]);
         }
     }
-#if defined(LCS_ENABLE_D3D12)
-    if (m_backend == RenderBackend::Direct3D12 && d3d12::is_d3d12_initialized()) {
+#if defined(LCS_HAS_GPU_BACKEND)
+    if (m_backend == gfx::kActiveBackend && gfx::is_initialized()) {
         for (int32_t i = 0; i < n; i++) {
-            d3d12::delete_d3d12_texture(textures[i]);
+            gfx::delete_texture(textures[i]);
         }
     }
 #endif
@@ -2537,23 +2631,23 @@ void RenderBridge::gl_tex_image_2d(uint32_t target, int32_t level, int32_t inter
         tex.internal_format = static_cast<uint32_t>(internal_format);
         tex.format = format;
         tex.type = type;
-        if (pixels && m_backend != RenderBackend::Direct3D12) {
+        if (pixels && m_backend != gfx::kActiveBackend) {
             size_t bpp = estimate_pixel_bytes(format, type);
             size_t total = static_cast<size_t>(width) * static_cast<size_t>(height) * bpp;
             tex.pixels.resize(total);
             std::memcpy(tex.pixels.data(), pixels, total);
-        } else if (m_backend == RenderBackend::Direct3D12 && !tex.pixels.empty()) {
+        } else if (m_backend == gfx::kActiveBackend && !tex.pixels.empty()) {
             std::vector<uint8_t>().swap(tex.pixels);
         }
     }
     const bool tex_audit = (std::getenv("LCS_DIAG_AUDIT") != nullptr);
     const auto t_start = tex_audit ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
     uint64_t d3d_ns = 0;
-#if defined(LCS_ENABLE_D3D12)
-    if (m_backend == RenderBackend::Direct3D12 && d3d12::is_d3d12_initialized()) {
+#if defined(LCS_HAS_GPU_BACKEND)
+    if (m_backend == gfx::kActiveBackend && gfx::is_initialized()) {
         uint32_t eff_fmt = (format != 0) ? format : static_cast<uint32_t>(internal_format);
         const auto td0 = tex_audit ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
-        d3d12::upload_d3d12_texture(id, static_cast<uint32_t>(width), static_cast<uint32_t>(height),
+        gfx::upload_texture(id, static_cast<uint32_t>(width), static_cast<uint32_t>(height),
                                     eff_fmt, type, pixels, want_mips);
         if (tex_audit) {
             d3d_ns = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - td0).count());
@@ -2595,15 +2689,15 @@ void RenderBridge::replace_texture_rgba8(uint32_t tex_id, uint32_t width, uint32
         tex.internal_format = kGlRgba;
         tex.format = kGlRgba;
         tex.type = kGlUnsignedByte;
-        if (m_backend != RenderBackend::Direct3D12) {
+        if (m_backend != gfx::kActiveBackend) {
             const size_t total = static_cast<size_t>(width) * static_cast<size_t>(height) * 4;
             tex.pixels.resize(total);
             std::memcpy(tex.pixels.data(), rgba_pixels, total);
         }
     }
-#if defined(LCS_ENABLE_D3D12)
-    if (m_backend == RenderBackend::Direct3D12 && d3d12::is_d3d12_initialized()) {
-        d3d12::upload_d3d12_texture(tex_id, width, height, kGlRgba, kGlUnsignedByte, rgba_pixels);
+#if defined(LCS_HAS_GPU_BACKEND)
+    if (m_backend == gfx::kActiveBackend && gfx::is_initialized()) {
+        gfx::upload_texture(tex_id, width, height, kGlRgba, kGlUnsignedByte, rgba_pixels);
     }
 #endif
 }
@@ -2616,7 +2710,7 @@ void RenderBridge::gl_tex_sub_image_2d(uint32_t target, int32_t level, int32_t x
     uint32_t id = m_bound_textures[m_active_tex_unit];
     if (id == 0) return;
 
-    if (m_backend != RenderBackend::Direct3D12) {
+    if (m_backend != gfx::kActiveBackend) {
         std::lock_guard<std::mutex> lock(m_mutex);
         auto it = m_textures.find(id);
         if (it != m_textures.end()) {
@@ -2640,9 +2734,9 @@ void RenderBridge::gl_tex_sub_image_2d(uint32_t target, int32_t level, int32_t x
             }
         }
     }
-#if defined(LCS_ENABLE_D3D12)
-    if (m_backend == RenderBackend::Direct3D12 && d3d12::is_d3d12_initialized()) {
-        d3d12::update_d3d12_texture_sub(id, xoffset, yoffset,
+#if defined(LCS_HAS_GPU_BACKEND)
+    if (m_backend == gfx::kActiveBackend && gfx::is_initialized()) {
+        gfx::update_texture_sub(id, xoffset, yoffset,
                                         static_cast<uint32_t>(width), static_cast<uint32_t>(height),
                                         format, type, pixels);
     }
@@ -2677,9 +2771,9 @@ void RenderBridge::gl_compressed_tex_image_2d(uint32_t target, int32_t level, ui
     // A texture reworked at load (set_upload_filter) takes the synchronous path below.
     const UploadFilter upload_filter = t_upload_filter;
 
-#if defined(LCS_ENABLE_D3D12)
+#if defined(LCS_HAS_GPU_BACKEND)
     // Asynchronous path: copy the payload, decode on the texture pipeline's workers.
-    if (m_backend == RenderBackend::Direct3D12 && d3d12::is_d3d12_initialized() &&
+    if (m_backend == gfx::kActiveBackend && gfx::is_initialized() &&
         TexturePipeline::instance().enabled() && upload_filter == UploadFilter::None) {
         const uint32_t id = m_bound_textures[m_active_tex_unit];
         if (id == 0) return;
@@ -2704,7 +2798,7 @@ void RenderBridge::gl_compressed_tex_image_2d(uint32_t target, int32_t level, ui
                 tex.type = 0x1401u;
                 if (!tex.pixels.empty()) std::vector<uint8_t>().swap(tex.pixels);
             }
-            d3d12::upload_d3d12_texture_async(id, std::move(job));
+            gfx::upload_texture_async(id, std::move(job));
             static auto s_last_async_pump = std::chrono::steady_clock::now();
             const auto now = std::chrono::steady_clock::now();
             if (now - s_last_async_pump >= std::chrono::milliseconds(40)) {
@@ -2750,8 +2844,8 @@ void RenderBridge::gl_compressed_tex_image_2d(uint32_t target, int32_t level, ui
         std::cout << "[RenderBridge] Decoded compressed texture fmt=0x" << std::hex << internal_format
                   << std::dec << " (" << width << "x" << height << ") to RGBA8\n";
     }
-#if defined(LCS_ENABLE_D3D12)
-    if (m_backend == RenderBackend::Direct3D12 && d3d12::is_d3d12_initialized()) {
+#if defined(LCS_HAS_GPU_BACKEND)
+    if (m_backend == gfx::kActiveBackend && gfx::is_initialized()) {
         const uint32_t id = m_bound_textures[m_active_tex_unit];
         if (id == 0) return;
         uint32_t mip_levels = 1;
@@ -2772,7 +2866,7 @@ void RenderBridge::gl_compressed_tex_image_2d(uint32_t target, int32_t level, ui
             mip_levels = build_mip_chain(rgba, static_cast<uint32_t>(width), static_cast<uint32_t>(height));
         }
         const auto td0 = s_tex_audit ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
-        d3d12::upload_d3d12_texture_rgba8(id, static_cast<uint32_t>(width), static_cast<uint32_t>(height),
+        gfx::upload_texture_rgba8(id, static_cast<uint32_t>(width), static_cast<uint32_t>(height),
                                           std::move(rgba), mip_levels);
         const auto td1 = s_tex_audit ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
         uint64_t pump_ns = 0;
@@ -2814,10 +2908,10 @@ void RenderBridge::gl_tex_parameteri(uint32_t target, uint32_t pname, int32_t pa
     } else if (pname == 0x2801) { // GL_TEXTURE_MIN_FILTER
         tex.min_filter = static_cast<uint32_t>(param);
     }
-#if defined(LCS_ENABLE_D3D12)
-    if (m_backend == RenderBackend::Direct3D12 && d3d12::is_d3d12_initialized()) {
+#if defined(LCS_HAS_GPU_BACKEND)
+    if (m_backend == gfx::kActiveBackend && gfx::is_initialized()) {
         const bool wrap = pname == 0x2802 || pname == 0x2803;
-        d3d12::set_d3d12_texture_param(id, pname, wrap && m_clamped_textures.count(id) ? 0x812F : param);
+        gfx::set_texture_param(id, pname, wrap && m_clamped_textures.count(id) ? 0x812F : param);
     }
 #endif
 }
@@ -2852,16 +2946,16 @@ void RenderBridge::gl_delete_framebuffers(int32_t n, const uint32_t* framebuffer
 void RenderBridge::gl_bind_framebuffer(uint32_t target, uint32_t fbo) {
     (void)target;
     m_bound_fbo = fbo;
-#if defined(LCS_ENABLE_D3D12)
-    if (m_backend == RenderBackend::Direct3D12 && d3d12::is_d3d12_initialized()) {
+#if defined(LCS_HAS_GPU_BACKEND)
+    if (m_backend == gfx::kActiveBackend && gfx::is_initialized()) {
         if (fbo == 0) {
-            d3d12::bind_d3d12_framebuffer(0, 0, 0, m_width, m_height);
+            gfx::bind_framebuffer(0, 0, 0, m_width, m_height);
             gl_viewport(m_viewport[0], m_viewport[1], m_viewport[2], m_viewport[3]);
             gl_scissor(m_scissor[0], m_scissor[1], m_scissor[2], m_scissor[3]);
         } else {
             auto& fbo_obj = m_framebuffers[fbo];
             fbo_obj.id = fbo;
-            d3d12::bind_d3d12_framebuffer(
+            gfx::bind_framebuffer(
                 fbo, fbo_obj.color_tex_id, fbo_obj.depth_tex_id, fbo_obj.width, fbo_obj.height);
         }
     }
@@ -2894,9 +2988,9 @@ void RenderBridge::gl_framebuffer_texture_2d(uint32_t target, uint32_t attachmen
         } else if (attachment == 0x8CE0) { // GL_COLOR_ATTACHMENT0
             fbo_obj.color_tex_id = texture;
         }
-#if defined(LCS_ENABLE_D3D12)
-        if (m_backend == RenderBackend::Direct3D12 && d3d12::is_d3d12_initialized()) {
-            d3d12::bind_d3d12_framebuffer(
+#if defined(LCS_HAS_GPU_BACKEND)
+        if (m_backend == gfx::kActiveBackend && gfx::is_initialized()) {
+            gfx::bind_framebuffer(
                 m_bound_fbo, fbo_obj.color_tex_id, fbo_obj.depth_tex_id, fbo_obj.width, fbo_obj.height);
         }
 #endif
@@ -3282,9 +3376,9 @@ void RenderBridge::gl_bind_vertex_array(uint32_t array) {
 void RenderBridge::dispatch_d3d12_draw(uint32_t mode, int32_t first_vertex, int32_t count,
                                         bool indexed, uint32_t index_type, const void* indices,
                                         uint32_t uniform_copy_bytes) {
-#if defined(LCS_ENABLE_D3D12)
+#if defined(LCS_HAS_GPU_BACKEND)
     if (count <= 0 || m_bound_program == 0 ||
-        m_backend != RenderBackend::Direct3D12 || !d3d12::is_d3d12_initialized()) {
+        m_backend != gfx::kActiveBackend || !gfx::is_initialized()) {
         return;
     }
 
@@ -3298,7 +3392,7 @@ void RenderBridge::dispatch_d3d12_draw(uint32_t mode, int32_t first_vertex, int3
 
     static const RenderBridge* s_state_owner = nullptr;
     static uint64_t s_cached_state_seq = 0;
-    static d3d12::D3D12RenderState s_cached_state{};
+    static gfx::RenderState s_cached_state{};
     if (s_state_owner != this || s_cached_state_seq != m_render_state_seq) {
         s_cached_state.blend_enabled = m_blend_enabled;
         s_cached_state.blend_src_rgb = m_blend_src_rgb;
@@ -3329,7 +3423,7 @@ void RenderBridge::dispatch_d3d12_draw(uint32_t mode, int32_t first_vertex, int3
         s_state_owner = this;
         s_cached_state_seq = m_render_state_seq;
     }
-    const d3d12::D3D12RenderState& state = s_cached_state;
+    const gfx::RenderState& state = s_cached_state;
 
     GLVaoObject& vao = m_vaos[m_bound_vao];
     const auto& attribs = vao.attribs;
@@ -3436,7 +3530,7 @@ void RenderBridge::dispatch_d3d12_draw(uint32_t mode, int32_t first_vertex, int3
         ? uniform_copy_bytes : full_u_size;
 
     if (all_attribs_vbo && fast_ebo_ok) {
-        d3d12::D3D12FastEboRef ebo_ref{};
+        gfx::FastEboRef ebo_ref{};
         if (indexed) {
             ebo_ref.ebo_id = m_bound_element_buffer;
             ebo_ref.ebo_version = ebo_bp->version;
@@ -3445,13 +3539,13 @@ void RenderBridge::dispatch_d3d12_draw(uint32_t mode, int32_t first_vertex, int3
             ebo_ref.ebo_size = ebo_bp->data.size();
             ebo_ref.index_byte_offset = ebo_offset;
         }
-        const d3d12::D3D12FastVaoLayout vao_hint{
+        const gfx::FastVaoLayout vao_hint{
             m_bound_vao,
             vao.gen,
             m_default_attr_seq,
             m_render_state_seq
         };
-        d3d12::draw_d3d12_fast(
+        gfx::draw_fast(
             m_bound_program, state, mode,
             static_cast<uint32_t>(std::max(0, first_vertex)),
             static_cast<uint32_t>(count),
@@ -3459,7 +3553,7 @@ void RenderBridge::dispatch_d3d12_draw(uint32_t mode, int32_t first_vertex, int3
             u_ptr, full_u_size, prog.uniform_version,
             bound_tex, active_mask, fast_attrs, &vao_hint, u_size);
     } else {
-        d3d12::D3D12VertexAttrDraw attrs[16]{};
+        gfx::VertexAttrDraw attrs[16]{};
         for (uint32_t i = 0; i < 16; i++) {
             attrs[i].size = attribs[i].size;
             attrs[i].type = attribs[i].type;
@@ -3535,7 +3629,7 @@ void RenderBridge::dispatch_d3d12_draw(uint32_t mode, int32_t first_vertex, int3
             attrs[i].available_bytes = total_bytes;
         }
 
-        d3d12::draw_d3d12(
+        gfx::draw(
             m_bound_program, state, mode,
             static_cast<uint32_t>(std::max(0, first_vertex)),
             static_cast<uint32_t>(count),
@@ -3949,9 +4043,9 @@ void RenderBridge::dump_diagnostics(const std::string& filepath) const {
 }
 
 void RenderBridge::set_loading_bar(bool active, float progress) {
-#if defined(LCS_ENABLE_D3D12)
-    if (m_backend == RenderBackend::Direct3D12 && d3d12::is_d3d12_initialized()) {
-        d3d12::set_d3d12_loading_bar(active, progress);
+#if defined(LCS_HAS_GPU_BACKEND)
+    if (m_backend == gfx::kActiveBackend && gfx::is_initialized()) {
+        gfx::set_loading_bar(active, progress);
     }
 #else
     (void)active;
@@ -3960,9 +4054,9 @@ void RenderBridge::set_loading_bar(bool active, float progress) {
 }
 
 void RenderBridge::present_loading_bar(float progress) {
-#if defined(LCS_ENABLE_D3D12)
-    if (m_backend == RenderBackend::Direct3D12 && d3d12::is_d3d12_initialized()) {
-        d3d12::present_d3d12_loading_bar(progress);
+#if defined(LCS_HAS_GPU_BACKEND)
+    if (m_backend == gfx::kActiveBackend && gfx::is_initialized()) {
+        gfx::present_loading_bar(progress);
     }
 #else
     (void)progress;

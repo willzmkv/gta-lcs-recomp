@@ -18,6 +18,7 @@
 #include <windows.h>
 #else
 #include <sys/mman.h>
+#include "core/win32_compat.h"
 #endif
 
 #include <dynarmic/interface/A64/a64.h>

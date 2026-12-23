@@ -178,8 +178,16 @@ namespace launcher
     bool App::init(std::string &error)
     {
 #ifndef _WIN32
+        // AppImage / packaged Linux launch: AppRun sets LCS_ROOT_DIR to the writable game data folder.
+        if (const char *envRoot = std::getenv("LCS_ROOT_DIR"); envRoot && *envRoot)
+        {
+            const fs::path candidate = pathFrom(envRoot);
+            if (fs::is_directory(candidate))
+                root = candidate;
+        }
         // a Linux AppImage: the release's files are in the image next to the launcher (usr/bin -> usr/share), and the
         // game is built in a folder of its own they are copied to
+        if (root.empty())
         if (const fs::path files = exePath().parent_path().parent_path() / "share" / "vcs-recomp" / "release";
             fs::is_regular_file(files / "RELEASE.json"))
         {

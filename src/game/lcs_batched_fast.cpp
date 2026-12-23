@@ -21,6 +21,8 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#else
+#include "core/win32_compat.h"
 #endif
 
 namespace lcs::game {
@@ -429,7 +431,7 @@ struct LcsBatchedFast::Impl {
     std::vector<SortEntry> sort_entries;
 
     ~Impl() {
-#if defined(LCS_PLATFORM_WINDOWS)
+#if defined(LCS_PLATFORM_WINDOWS) || defined(LCS_PLATFORM_LINUX)
         if (arena_code_page)     VirtualFree(arena_code_page, 0, MEM_RELEASE);
         if (arena_ctrl)          VirtualFree(arena_ctrl, 0, MEM_RELEASE);
         if (arena_world_calls)   VirtualFree(arena_world_calls, 0, MEM_RELEASE);
@@ -2326,7 +2328,7 @@ void LcsBatchedFast::initialize(const lcs::cpu::ElfImage& image_game,
     *world_got = world_hle;
     *model_got = model_hle;
 
-#if defined(LCS_PLATFORM_WINDOWS)
+#if defined(LCS_PLATFORM_WINDOWS) || defined(LCS_PLATFORM_LINUX)
     {
         m_impl->arena_code_page = static_cast<uint8_t*>(
             VirtualAlloc(nullptr, 4096, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));

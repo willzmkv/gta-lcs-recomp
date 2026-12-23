@@ -19,6 +19,8 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#else
+#include "core/win32_compat.h"
 #endif
 
 namespace lcs::game {
@@ -137,7 +139,7 @@ inline uint32_t ldr_x0_rel(size_t pc_off, size_t lit_off) {
 }
 
 void patch_mem(lcs::cpu::DynarmicCore& cpu, uint64_t va, const void* src, size_t sz) {
-#if defined(LCS_PLATFORM_WINDOWS)
+#if defined(LCS_PLATFORM_WINDOWS) || defined(LCS_PLATFORM_LINUX)
     DWORD old_prot = 0;
     VirtualProtect(reinterpret_cast<void*>(va), sz, PAGE_EXECUTE_READWRITE, &old_prot);
     std::memcpy(reinterpret_cast<void*>(va), src, sz);
@@ -423,7 +425,7 @@ bool is_entity_lod_covered_by_hd(uint64_t load_bias, uint64_t entity_ptr) {
 }
 
 LcsDistance::~LcsDistance() {
-#if defined(LCS_PLATFORM_WINDOWS)
+#if defined(LCS_PLATFORM_WINDOWS) || defined(LCS_PLATFORM_LINUX)
     if (m_stub_page) {
         VirtualFree(m_stub_page, 0, MEM_RELEASE);
         m_stub_page = nullptr;
@@ -441,7 +443,7 @@ void LcsDistance::install(const lcs::cpu::ElfImage& image_game, lcs::cpu::Dynarm
     m_cpu = &cpu;
     m_load_bias = image_game.get_load_bias();
 
-#if defined(LCS_PLATFORM_WINDOWS)
+#if defined(LCS_PLATFORM_WINDOWS) || defined(LCS_PLATFORM_LINUX)
     m_stub_page = static_cast<uint8_t*>(
         VirtualAlloc(nullptr, 0x4000, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE));
 #else
@@ -1012,7 +1014,7 @@ void LcsDistance::install(const lcs::cpu::ElfImage& image_game, lcs::cpu::Dynarm
     //     floor the in-view range (s2/s3) so peds never materialise in plain sight near the player;
     //     the off-screen range (s4/s5, behind the camera) is left to the game.
     {
-#if defined(LCS_PLATFORM_WINDOWS)
+#if defined(LCS_PLATFORM_WINDOWS) || defined(LCS_PLATFORM_LINUX)
         auto* page = static_cast<uint8_t*>(VirtualAlloc(nullptr, 0x1000, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE));
 #else
         auto* page = static_cast<uint8_t*>(std::aligned_alloc(4096, 0x1000));
@@ -1069,7 +1071,7 @@ void LcsDistance::install(const lcs::cpu::ElfImage& image_game, lcs::cpu::Dynarm
         if (std::memcmp(site, kExpected, sizeof(kExpected)) != 0) {
             std::cerr << "  [Distance] GET_RANDOM_CHAR_IN_ZONE layout differs; taxi fare radius left alone.\n";
         } else {
-#if defined(LCS_PLATFORM_WINDOWS)
+#if defined(LCS_PLATFORM_WINDOWS) || defined(LCS_PLATFORM_LINUX)
             auto* page = static_cast<uint8_t*>(VirtualAlloc(nullptr, 0x1000, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE));
 #else
             auto* page = static_cast<uint8_t*>(std::aligned_alloc(4096, 0x1000));
@@ -1140,7 +1142,7 @@ void LcsDistance::install(const lcs::cpu::ElfImage& image_game, lcs::cpu::Dynarm
         if (std::memcmp(site, kExpected, sizeof(kExpected)) != 0) {
             std::cerr << "  [Distance] PossiblyRemoveVehicle layout differs; far vehicle despawn left alone.\n";
         } else {
-#if defined(LCS_PLATFORM_WINDOWS)
+#if defined(LCS_PLATFORM_WINDOWS) || defined(LCS_PLATFORM_LINUX)
             auto* page = static_cast<uint8_t*>(VirtualAlloc(nullptr, 0x1000, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE));
 #else
             auto* page = static_cast<uint8_t*>(std::aligned_alloc(4096, 0x1000));
@@ -1279,7 +1281,7 @@ void LcsDistance::install(const lcs::cpu::ElfImage& image_game, lcs::cpu::Dynarm
 
         static void* s_probe_page = nullptr;
         if (!s_probe_page) {
-#if defined(LCS_PLATFORM_WINDOWS)
+#if defined(LCS_PLATFORM_WINDOWS) || defined(LCS_PLATFORM_LINUX)
             s_probe_page = VirtualAlloc(nullptr, 0x4000, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE);
 #else
             s_probe_page = std::aligned_alloc(4096, 0x4000);

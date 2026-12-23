@@ -30,6 +30,21 @@ namespace ui
                         return direct.string();
                 }
             }
+            // Recursive fallback (Linux distros place fonts in subdirectories like /usr/share/fonts/TTF/ or /usr/share/fonts/noto/)
+            for (const char *name : names)
+            {
+                for (const std::filesystem::path &dir : dirs)
+                {
+                    for (auto it = std::filesystem::recursive_directory_iterator(
+                             dir, std::filesystem::directory_options::skip_permission_denied, ec);
+                         !ec && it != std::filesystem::recursive_directory_iterator();
+                         it.increment(ec))
+                    {
+                        if (it->is_regular_file(ec) && it->path().filename() == name)
+                            return it->path().string();
+                    }
+                }
+            }
             return {};
         }
 
@@ -80,11 +95,14 @@ namespace ui
         const std::string cjkPath = findFirstFont(dirs, {"meiryo.ttc", "YuGothM.ttc", "YuGothR.ttc", "msgothic.ttc"});
 #else
         const std::string regPath = findFirstFont(
-            dirs, {"Inter-Regular.ttf", "DejaVuSans.ttf", "LiberationSans-Regular.ttf"});
+            dirs, {"Inter-Regular.ttf", "AdwaitaSans-Regular.ttf", "NotoSans-Regular.ttf",
+                   "DejaVuSans.ttf", "LiberationSans-Regular.ttf", "Ubuntu-R.ttf"});
         const std::string semiPath = findFirstFont(
-            dirs, {"Inter-SemiBold.ttf", "DejaVuSans-Bold.ttf", "LiberationSans-Bold.ttf"});
+            dirs, {"Inter-SemiBold.ttf", "NotoSans-SemiBold.ttf", "NotoSans-Bold.ttf",
+                   "DejaVuSans-Bold.ttf", "LiberationSans-Bold.ttf", "AdwaitaSans-Regular.ttf"});
         const std::string condPath = findFirstFont(
-            dirs, {"Oswald-SemiBold.ttf", "LiberationSansNarrow-Bold.ttf", "DejaVuSans-Bold.ttf"});
+            dirs, {"Oswald-SemiBold.ttf", "DejaVuSansCondensed-Bold.ttf",
+                   "LiberationSansNarrow-Bold.ttf", "DejaVuSans-Bold.ttf", "NotoSans-Bold.ttf"});
         const std::string oswaldPath = findFirstFont(dirs, {"Oswald-SemiBold.ttf"});
         const std::string cjkPath = findFirstFont(dirs, {"NotoSansCJKjp-Regular.otf", "NotoSansJP-Regular.ttf"});
 #endif

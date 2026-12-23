@@ -407,21 +407,283 @@ double VideoPlayer::get_frame_duration() const { return pimpl->get_frame_duratio
 
 #else
 
+#include <csignal>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fcntl.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
 namespace lcs::graphics {
-VideoPlayer::VideoPlayer() = default;
+
+namespace {
+
+bool spawn_pipe_reader(const std::vector<std::string>& args, int& out_fd, pid_t& out_pid) {
+    int pipefd[2]{-1, -1};
+    if (pipe2(pipefd, O_CLOEXEC) != 0) return false;
+    pid_t pid = fork();
+    if (pid < 0) {
+        close(pipefd[0]);
+        close(pipefd[1]);
+        return false;
+    }
+    if (pid == 0) {
+        close(pipefd[0]);
+        dup2(pipefd[1], STDOUT_FILENO);
+        close(pipefd[1]);
+        int devnull = open("/dev/null", O_RDWR);
+        if (devnull >= 0) {
+            dup2(devnull, STDIN_FILENO);
+            dup2(devnull, STDERR_FILENO);
+            close(devnull);
+        }
+        std::vector<char*> argv;
+        argv.reserve(args.size() + 1);
+        for (const auto& s : args) argv.push_back(const_cast<char*>(s.c_str()));
+        argv.push_back(nullptr);
+        execvp(argv[0], argv.data());
+        _exit(127);
+    }
+    close(pipefd[1]);
+    out_fd = pipefd[0];
+    out_pid = pid;
+    return true;
+}
+
+void close_pipe_reader(int& fd, pid_t& pid) {
+    if (fd >= 0) {
+        close(fd);
+        fd = -1;
+    }
+    if (pid > 0) {
+        kill(pid, SIGKILL);
+        int status = 0;
+        waitpid(pid, &status, 0);
+        pid = -1;
+    }
+}
+
+bool read_exact(int fd, void* dst, size_t bytes, size_t& out_got) {
+    out_got = 0;
+    auto* p = static_cast<uint8_t*>(dst);
+    while (out_got < bytes) {
+        ssize_t n = read(fd, p + out_got, bytes - out_got);
+        if (n > 0) {
+            out_got += static_cast<size_t>(n);
+        } else if (n == 0) {
+            return false; // EOF
+        } else {
+            if (errno == EINTR) continue;
+            return false;
+        }
+    }
+    return true;
+}
+
+std::string run_cmd_stdout(const std::vector<std::string>& args) {
+    int fd = -1;
+    pid_t pid = -1;
+    if (!spawn_pipe_reader(args, fd, pid)) return {};
+    std::string out;
+    char buf[512];
+    for (;;) {
+        ssize_t n = read(fd, buf, sizeof(buf));
+        if (n > 0) out.append(buf, static_cast<size_t>(n));
+        else if (n == 0) break;
+        else if (errno != EINTR) break;
+    }
+    close(fd);
+    int status = 0;
+    waitpid(pid, &status, 0);
+    return out;
+}
+
+} // namespace
+
+struct VideoPlayer::VideoPlayerImpl {
+    int video_fd = -1;
+    pid_t video_pid = -1;
+    int audio_fd = -1;
+    pid_t audio_pid = -1;
+    uint32_t width = 0;
+    uint32_t height = 0;
+    double frame_duration = 1.0 / 30.0;
+    int64_t frame_index = 0;
+    int64_t audio_frames_read = 0;
+    bool has_audio_stream = false;
+    bool audio_eos = false;
+    bool playing = false;
+    bool loop = false;
+    std::string filepath;
+
+    ~VideoPlayerImpl() { close(); }
+
+    bool start_decoders(double seek_sec = 0.0) {
+        close_pipe_reader(video_fd, video_pid);
+        close_pipe_reader(audio_fd, audio_pid);
+
+        std::vector<std::string> vargs = {"ffmpeg", "-v", "error", "-nostdin"};
+        if (seek_sec > 0.0) {
+            vargs.push_back("-ss");
+            vargs.push_back(std::to_string(seek_sec));
+        }
+        vargs.insert(vargs.end(), {
+            "-i", filepath, "-map", "0:v:0", "-f", "rawvideo", "-pix_fmt", "rgba", "-"
+        });
+        if (!spawn_pipe_reader(vargs, video_fd, video_pid)) {
+            return false;
+        }
+
+        audio_eos = !has_audio_stream;
+        if (has_audio_stream) {
+            std::vector<std::string> aargs = {"ffmpeg", "-v", "error", "-nostdin"};
+            if (seek_sec > 0.0) {
+                aargs.push_back("-ss");
+                aargs.push_back(std::to_string(seek_sec));
+            }
+            aargs.insert(aargs.end(), {
+                "-i", filepath, "-map", "0:a:0", "-f", "s16le", "-ac", "2", "-ar", "44100", "-"
+            });
+            if (!spawn_pipe_reader(aargs, audio_fd, audio_pid)) {
+                has_audio_stream = false;
+                audio_eos = true;
+            }
+        }
+        return true;
+    }
+
+    bool open(const std::string& path, bool loop_) {
+        close();
+        if (!std::filesystem::is_regular_file(path)) return false;
+        filepath = path;
+        loop = loop_;
+
+        // Probe video dimensions & frame rate with ffprobe
+        const std::string vinfo = run_cmd_stdout({
+            "ffprobe", "-v", "error", "-select_streams", "v:0",
+            "-show_entries", "stream=width,height,r_frame_rate",
+            "-of", "csv=p=0", filepath
+        });
+        unsigned w = 0, h = 0, fnum = 30, fden = 1;
+        if (std::sscanf(vinfo.c_str(), "%u,%u,%u/%u", &w, &h, &fnum, &fden) < 2 || w == 0 || h == 0) {
+            std::cerr << "[VideoPlayer] ffprobe failed for " << filepath << " (is ffmpeg/ffprobe installed?)\n";
+            return false;
+        }
+        width = w;
+        height = h;
+        frame_duration = (fnum > 0 && fden > 0) ? (static_cast<double>(fden) / static_cast<double>(fnum)) : (1.0 / 30.0);
+
+        const std::string ainfo = run_cmd_stdout({
+            "ffprobe", "-v", "error", "-select_streams", "a:0",
+            "-show_entries", "stream=channels",
+            "-of", "csv=p=0", filepath
+        });
+        has_audio_stream = (!ainfo.empty() && std::atoi(ainfo.c_str()) > 0);
+        frame_index = 0;
+        audio_frames_read = 0;
+
+        if (!start_decoders(0.0)) {
+            close();
+            return false;
+        }
+        playing = true;
+        std::cout << "[VideoPlayer] Opened (FFmpeg Linux): " << filepath
+                  << " (" << width << "x" << height << ", " << (1.0 / frame_duration) << " fps"
+                  << (has_audio_stream ? ", audio=yes" : ", audio=no") << ")\n";
+        return true;
+    }
+
+    void close() {
+        close_pipe_reader(video_fd, video_pid);
+        close_pipe_reader(audio_fd, audio_pid);
+        width = 0;
+        height = 0;
+        frame_index = 0;
+        audio_frames_read = 0;
+        has_audio_stream = false;
+        audio_eos = true;
+        playing = false;
+    }
+
+    bool read_frame(std::vector<uint8_t>& out_rgba, int64_t& out_timestamp_100ns) {
+        if (!playing || video_fd < 0 || width == 0 || height == 0) return false;
+        const size_t frame_bytes = static_cast<size_t>(width) * height * 4;
+        out_rgba.resize(frame_bytes);
+        size_t got = 0;
+        if (!read_exact(video_fd, out_rgba.data(), frame_bytes, got)) {
+            if (loop && start_decoders(0.0)) {
+                frame_index = 0;
+                audio_frames_read = 0;
+                if (!read_exact(video_fd, out_rgba.data(), frame_bytes, got)) {
+                    playing = false;
+                    return false;
+                }
+            } else {
+                playing = false;
+                return false;
+            }
+        }
+        out_timestamp_100ns = static_cast<int64_t>(static_cast<double>(frame_index) * frame_duration * 10000000.0);
+        ++frame_index;
+        return true;
+    }
+
+    bool read_audio_samples(std::vector<int16_t>& out_stereo_44100, int64_t& out_timestamp_100ns) {
+        if (!playing || !has_audio_stream || audio_eos || audio_fd < 0) return false;
+        constexpr size_t kChunkFrames = 2048;
+        constexpr size_t kChunkBytes = kChunkFrames * 2 * sizeof(int16_t);
+        out_stereo_44100.resize(kChunkFrames * 2);
+        size_t got = 0;
+        read_exact(audio_fd, out_stereo_44100.data(), kChunkBytes, got);
+        const size_t frames_got = got / (2 * sizeof(int16_t));
+        if (frames_got == 0) {
+            audio_eos = true;
+            out_stereo_44100.clear();
+            return false;
+        }
+        out_stereo_44100.resize(frames_got * 2);
+        out_timestamp_100ns = (audio_frames_read * 10000000LL) / 44100LL;
+        audio_frames_read += static_cast<int64_t>(frames_got);
+        return true;
+    }
+
+    void play() { playing = (video_fd >= 0); }
+    void pause() { playing = false; }
+    void seek(int64_t time_100ns) {
+        if (filepath.empty()) return;
+        const double sec = std::max(0.0, static_cast<double>(time_100ns) / 10000000.0);
+        frame_index = static_cast<int64_t>(sec / std::max(1e-6, frame_duration));
+        audio_frames_read = static_cast<int64_t>(sec * 44100.0);
+        start_decoders(sec);
+    }
+    bool is_playing() const { return playing; }
+    bool has_audio() const { return has_audio_stream; }
+    uint32_t get_width() const { return width; }
+    uint32_t get_height() const { return height; }
+    double get_frame_duration() const { return frame_duration; }
+};
+
+VideoPlayer::VideoPlayer() : pimpl(std::make_unique<VideoPlayerImpl>()) {}
 VideoPlayer::~VideoPlayer() = default;
-bool VideoPlayer::open(const std::string&, bool) { return false; }
-void VideoPlayer::close() {}
-bool VideoPlayer::read_frame(std::vector<uint8_t>&, int64_t&) { return false; }
-bool VideoPlayer::read_audio_samples(std::vector<int16_t>&, int64_t&) { return false; }
-void VideoPlayer::play() {}
-void VideoPlayer::pause() {}
-void VideoPlayer::seek(int64_t) {}
-bool VideoPlayer::is_playing() const { return false; }
-bool VideoPlayer::has_audio() const { return false; }
-uint32_t VideoPlayer::get_width() const { return 0; }
-uint32_t VideoPlayer::get_height() const { return 0; }
-double VideoPlayer::get_frame_duration() const { return 0.0; }
+bool VideoPlayer::open(const std::string& path, bool loop) { return pimpl->open(path, loop); }
+void VideoPlayer::close() { pimpl->close(); }
+bool VideoPlayer::read_frame(std::vector<uint8_t>& out_rgba, int64_t& out_timestamp_100ns) {
+    return pimpl->read_frame(out_rgba, out_timestamp_100ns);
+}
+bool VideoPlayer::read_audio_samples(std::vector<int16_t>& out_stereo_44100, int64_t& out_timestamp_100ns) {
+    return pimpl->read_audio_samples(out_stereo_44100, out_timestamp_100ns);
+}
+void VideoPlayer::play() { pimpl->play(); }
+void VideoPlayer::pause() { pimpl->pause(); }
+void VideoPlayer::seek(int64_t time_100ns) { pimpl->seek(time_100ns); }
+bool VideoPlayer::is_playing() const { return pimpl->is_playing(); }
+bool VideoPlayer::has_audio() const { return pimpl->has_audio(); }
+uint32_t VideoPlayer::get_width() const { return pimpl->get_width(); }
+uint32_t VideoPlayer::get_height() const { return pimpl->get_height(); }
+double VideoPlayer::get_frame_duration() const { return pimpl->get_frame_duration(); }
+
 } // namespace lcs::graphics
 
 #endif

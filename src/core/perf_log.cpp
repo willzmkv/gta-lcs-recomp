@@ -8,6 +8,10 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#if defined(LCS_PLATFORM_LINUX)
+#include <sys/resource.h>
+#include <unistd.h>
+#endif
 #include <ctime>
 #include <filesystem>
 #include <fstream>
@@ -22,7 +26,11 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#ifdef _WIN32
 #include <windows.h>
+#else
+#include "core/win32_compat.h"
+#endif
 #include <dxgi1_6.h>
 #include <pdh.h>
 #include <pdhmsg.h>
@@ -144,6 +152,26 @@ void sample_memory(Usage& u) {
     }
     factory->Release();
 }
+#elif defined(LCS_PLATFORM_LINUX)
+struct StretchStart {
+    Clock::time_point wall;
+    double cpu_s = 0.0;
+};
+StretchStart g_stretch;
+
+double process_cpu_seconds() {
+    rusage ru{};
+    if (getrusage(RUSAGE_SELF, &ru) != 0) return 0.0;
+    return (ru.ru_utime.tv_sec + ru.ru_stime.tv_sec) +
+           (ru.ru_utime.tv_usec + ru.ru_stime.tv_usec) * 1e-6;
+}
+
+void sample_memory(Usage& u) {
+    rusage ru{};
+    if (getrusage(RUSAGE_SELF, &ru) == 0 && ru.ru_maxrss > 0) {
+        u.ram_peak = std::max<uint64_t>(u.ram_peak, static_cast<uint64_t>(ru.ru_maxrss) * 1024ULL);
+    }
+}
 #endif
 
 // the frame time below which `fraction` of the frames fall
@@ -205,6 +233,14 @@ void write_locked() {
             out << "ram_mb=" << (g_usage.ram_peak >> 20) << "\n"
                 << "vram_mb=" << (g_usage.vram_peak >> 20) << "\n"
                 << "gpu=" << g_usage.gpu_name << "\n";
+        }
+#elif defined(LCS_PLATFORM_LINUX)
+        if (g_bench && g_usage.wall_s > 0.0) {
+            const long ncpu = sysconf(_SC_NPROCESSORS_ONLN);
+            const double cores = static_cast<double>(ncpu > 0 ? ncpu : 1);
+            std::snprintf(line, sizeof(line), "cpu_pct=%.1f\n", 100.0 * g_usage.cpu_busy_s / (g_usage.wall_s * cores));
+            out << line;
+            out << "ram_mb=" << (g_usage.ram_peak >> 20) << "\n";
         }
 #endif
         out << "api=" << s.api << "\n"
@@ -285,6 +321,14 @@ void bench_measure(bool on) {
             g_usage.gpu_pct_sum += gpu;
             g_usage.gpu_samples++;
         }
+        sample_memory(g_usage);
+    }
+#elif defined(LCS_PLATFORM_LINUX)
+    if (on) {
+        g_stretch = {Clock::now(), process_cpu_seconds()};
+    } else {
+        g_usage.wall_s += std::chrono::duration<double>(Clock::now() - g_stretch.wall).count();
+        g_usage.cpu_busy_s += std::max(0.0, process_cpu_seconds() - g_stretch.cpu_s);
         sample_memory(g_usage);
     }
 #endif

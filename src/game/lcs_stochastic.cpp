@@ -23,6 +23,8 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#else
+#include "core/win32_compat.h"
 #endif
 
 namespace lcs::game {
@@ -198,7 +200,7 @@ void on_upload_post(uint64_t lgl) {
 }
 
 void write_got(lcs::cpu::DynarmicCore& cpu, uint64_t slot_va, uint64_t new_target) {
-#if defined(LCS_PLATFORM_WINDOWS)
+#if defined(LCS_PLATFORM_WINDOWS) || defined(LCS_PLATFORM_LINUX)
     DWORD old_prot = 0;
     VirtualProtect(reinterpret_cast<void*>(slot_va), 8, PAGE_EXECUTE_READWRITE, &old_prot);
     std::memcpy(reinterpret_cast<void*>(slot_va), &new_target, 8);
@@ -215,7 +217,7 @@ void install_stochastic_texture_hooks(const lcs::cpu::ElfImage& image_game, lcs:
     g_diag_names = std::getenv("LCS_DIAG_TEXNAMES") != nullptr;
     load_whitelist();
 
-#if defined(LCS_PLATFORM_WINDOWS)
+#if defined(LCS_PLATFORM_WINDOWS) || defined(LCS_PLATFORM_LINUX)
     auto* page = static_cast<uint8_t*>(VirtualAlloc(nullptr, 0x1000, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE));
 #else
     auto* page = static_cast<uint8_t*>(std::aligned_alloc(4096, 0x1000));

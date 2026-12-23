@@ -459,7 +459,9 @@ struct GamepadDriver::Impl {
             return;
         }
 
+#if defined(LCS_PLATFORM_WINDOWS)
         SDL_PumpEvents();
+#endif
         SDL_UpdateGamepads();
         SDL_UpdateJoysticks();
         sync_all_devices();
@@ -475,6 +477,7 @@ struct GamepadDriver::Impl {
         worker_cv.notify_all();
 
         while (!stop_requested.load(std::memory_order_acquire)) {
+#if defined(LCS_PLATFORM_WINDOWS)
             SDL_PumpEvents();
             SDL_UpdateGamepads();
             SDL_UpdateJoysticks();
@@ -487,6 +490,22 @@ struct GamepadDriver::Impl {
                     close_device(ev.jdevice.which);
                 }
             }
+#else
+            // On Linux, window.cpp owns the SDL3 video/event pump on the main thread.
+            // Never call SDL_PumpEvents() or SDL_PollEvent() from this worker thread or it will
+            // steal and discard keyboard/mouse/window events! Only peep joystick/gamepad hotplug events.
+            SDL_UpdateGamepads();
+            SDL_UpdateJoysticks();
+
+            SDL_Event ev;
+            while (SDL_PeepEvents(&ev, 1, SDL_GETEVENT, SDL_EVENT_JOYSTICK_ADDED, SDL_EVENT_GAMEPAD_REMOVED) > 0) {
+                if (ev.type == SDL_EVENT_GAMEPAD_ADDED || ev.type == SDL_EVENT_JOYSTICK_ADDED) {
+                    open_device(ev.jdevice.which);
+                } else if (ev.type == SDL_EVENT_GAMEPAD_REMOVED || ev.type == SDL_EVENT_JOYSTICK_REMOVED) {
+                    close_device(ev.jdevice.which);
+                }
+            }
+#endif
 
             static uint32_t s_rescan_ticks = 0;
             if (slots.empty() || (++s_rescan_ticks % 250u == 0u)) {

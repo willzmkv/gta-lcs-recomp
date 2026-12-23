@@ -18,6 +18,9 @@
 #endif
 #include <windows.h>
 #include <timeapi.h>
+#else
+#include <unistd.h>
+#include "core/win32_compat.h"
 #endif
 #include "core/config.h"
 #include "cpu/elf_loader.h"
@@ -29,6 +32,9 @@
 #include "graphics/render_bridge.h"
 #if defined(LCS_ENABLE_D3D12)
 #include "graphics/r_d3d12/d3d12_backend.h"
+#endif
+#if defined(LCS_ENABLE_VULKAN)
+#include "graphics/r_vulkan/vulkan_backend.h"
 #endif
 #include "input/input_system.h"
 #include "core/perf_log.h"
@@ -228,7 +234,7 @@ static void setup_pc_display_menu_options(const lcs::cpu::ElfImage& image_game,
     const bool has_gamset = inject_pc_controls_entries(reinterpret_cast<GuestMenuEntry*>(scr70_entries_addr), 70);
 
     void* stub_page = nullptr;
-#if defined(LCS_PLATFORM_WINDOWS)
+#if defined(LCS_PLATFORM_WINDOWS) || defined(LCS_PLATFORM_LINUX)
     stub_page = VirtualAlloc(reinterpret_cast<void*>(0x7f00020000ULL), 0x1000,
                              MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE);
     if (!stub_page) {
@@ -398,12 +404,12 @@ static void setup_pc_display_menu_options(const lcs::cpu::ElfImage& image_game,
 
     auto patch_bytes = [&](uint64_t guest_va, const void* data, size_t sz) {
         auto* dst = reinterpret_cast<void*>(guest_va);
-#if defined(LCS_PLATFORM_WINDOWS)
+#if defined(LCS_PLATFORM_WINDOWS) || defined(LCS_PLATFORM_LINUX)
         DWORD old_prot = 0;
         VirtualProtect(dst, sz, PAGE_EXECUTE_READWRITE, &old_prot);
 #endif
         std::memcpy(dst, data, sz);
-#if defined(LCS_PLATFORM_WINDOWS)
+#if defined(LCS_PLATFORM_WINDOWS) || defined(LCS_PLATFORM_LINUX)
         VirtualProtect(dst, sz, old_prot, &old_prot);
 #endif
         cpu.invalidate_cache(guest_va, sz);
@@ -756,7 +762,7 @@ static void setup_pc_display_menu_options(const lcs::cpu::ElfImage& image_game,
 // Keeps menus edge-anchored across the full ultrawide frame while fixing stretched menu text
 // (CMenuManager::DrawFrontEnd) and cutscene/gameplay subtitles & HUD fade text (CHud::DrawAfterFade).
 static uint8_t* alloc_rwx_hook_page() {
-#if defined(LCS_PLATFORM_WINDOWS)
+#if defined(LCS_PLATFORM_WINDOWS) || defined(LCS_PLATFORM_LINUX)
     void* ptr = VirtualAlloc(nullptr, 0x1000, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE);
     if (!ptr) return nullptr;
     auto* base = reinterpret_cast<uint8_t*>(ptr);
@@ -771,7 +777,7 @@ static uint64_t patch_got_slot_entry(const lcs::cpu::ElfImage& image_game,
                                      uint64_t got_rva,
                                      uint64_t new_target,
                                      const char* fallback_sym) {
-#if defined(LCS_PLATFORM_WINDOWS)
+#if defined(LCS_PLATFORM_WINDOWS) || defined(LCS_PLATFORM_LINUX)
     const uint64_t slot_addr = image_game.get_load_bias() + got_rva;
     uint64_t orig = *reinterpret_cast<const uint64_t*>(slot_addr);
     if (!orig && fallback_sym) orig = image_game.find_symbol(fallback_sym);
@@ -1065,12 +1071,12 @@ static void setup_pc_gamepad_rumble_hooks(const lcs::cpu::ElfImage& image_game, 
     auto patch_got = [&](uint64_t got_rva, const char* svc_name, lcs::cpu::HLEFunction fn) {
         const uint64_t tramp = lcs::cpu::HLEManager::instance().register_function(svc_name, std::move(fn));
         auto* slot = reinterpret_cast<uint64_t*>(load_bias + got_rva);
-#if defined(LCS_PLATFORM_WINDOWS)
+#if defined(LCS_PLATFORM_WINDOWS) || defined(LCS_PLATFORM_LINUX)
         DWORD old_prot = 0;
         VirtualProtect(slot, sizeof(uint64_t), PAGE_READWRITE, &old_prot);
 #endif
         *slot = tramp;
-#if defined(LCS_PLATFORM_WINDOWS)
+#if defined(LCS_PLATFORM_WINDOWS) || defined(LCS_PLATFORM_LINUX)
         VirtualProtect(slot, sizeof(uint64_t), old_prot, &old_prot);
 #endif
     };
@@ -1361,7 +1367,7 @@ static void setup_pc_logical_fs_hooks(const lcs::cpu::ElfImage& image_game,
     }
 
     void* vfs_page = nullptr;
-#if defined(LCS_PLATFORM_WINDOWS)
+#if defined(LCS_PLATFORM_WINDOWS) || defined(LCS_PLATFORM_LINUX)
     vfs_page = VirtualAlloc(reinterpret_cast<void*>(0x7f00030000ULL), 0x3000,
                             MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE);
     if (!vfs_page) {
@@ -1399,13 +1405,13 @@ static void setup_pc_logical_fs_hooks(const lcs::cpu::ElfImage& image_game,
             return args[0];
         });
 
-#if defined(LCS_PLATFORM_WINDOWS)
+#if defined(LCS_PLATFORM_WINDOWS) || defined(LCS_PLATFORM_LINUX)
     DWORD old_prot = 0;
     VirtualProtect(got_slot, sizeof(uint64_t), PAGE_READWRITE, &old_prot);
 #endif
     const uint64_t orig_open = (*got_slot != 0) ? *got_slot : sym_open;
     *got_slot = page_va;
-#if defined(LCS_PLATFORM_WINDOWS)
+#if defined(LCS_PLATFORM_WINDOWS) || defined(LCS_PLATFORM_LINUX)
     VirtualProtect(got_slot, sizeof(uint64_t), old_prot, &old_prot);
 #endif
 
@@ -1742,12 +1748,12 @@ int main(int argc, char* argv[]) {
         if (!fn) return false;
         auto* insn = reinterpret_cast<uint32_t*>(fn + off);
         if (*insn != expected) return false;
-#if defined(LCS_PLATFORM_WINDOWS)
+#if defined(LCS_PLATFORM_WINDOWS) || defined(LCS_PLATFORM_LINUX)
         DWORD old_prot = 0;
         VirtualProtect(insn, sizeof(uint32_t), PAGE_EXECUTE_READWRITE, &old_prot);
 #endif
         *insn = replacement;
-#if defined(LCS_PLATFORM_WINDOWS)
+#if defined(LCS_PLATFORM_WINDOWS) || defined(LCS_PLATFORM_LINUX)
         VirtualProtect(insn, sizeof(uint32_t), old_prot, &old_prot);
 #endif
         cpu.invalidate_cache(fn + off, sizeof(uint32_t));
@@ -1764,14 +1770,14 @@ int main(int argc, char* argv[]) {
         auto* insn_mov = reinterpret_cast<uint32_t*>(fn_timer_upd + 0x134);
         auto* insn_fmov = reinterpret_cast<uint32_t*>(fn_timer_upd + 0x138);
         if (*insn_cmp == 0x1e2c1004u && *insn_mov == 0x52a7e00au && *insn_fmov == 0x1e2c1000u) {
-#if defined(LCS_PLATFORM_WINDOWS)
+#if defined(LCS_PLATFORM_WINDOWS) || defined(LCS_PLATFORM_LINUX)
             DWORD old_prot = 0;
             VirtualProtect(insn_cmp, 0x60, PAGE_EXECUTE_READWRITE, &old_prot);
 #endif
             *insn_cmp = 0x1e281004u;  // fmov s4, #0.125
             *insn_mov = 0x52a7c00au;  // mov  w10, #0x3e000000 (0.125f)
             *insn_fmov = 0x1e281000u; // fmov s0, #0.125
-#if defined(LCS_PLATFORM_WINDOWS)
+#if defined(LCS_PLATFORM_WINDOWS) || defined(LCS_PLATFORM_LINUX)
             VirtualProtect(insn_cmp, 0x60, old_prot, &old_prot);
 #endif
             cpu.invalidate_cache(fn_timer_upd, 0x200);
@@ -1993,8 +1999,13 @@ int main(int argc, char* argv[]) {
         native_window = lcs::graphics::get_native_window_handle();
     }
 
+#if defined(LCS_ENABLE_D3D12)
+    constexpr auto kDefaultBackend = lcs::graphics::RenderBackend::Direct3D12;
+#else
+    constexpr auto kDefaultBackend = lcs::graphics::RenderBackend::Vulkan;
+#endif
     if (!lcs::graphics::RenderBridge::instance().initialize(
-            lcs::graphics::RenderBackend::Direct3D12,
+            kDefaultBackend,
             native_window,
             win_width,
             win_height)) {
@@ -2471,7 +2482,7 @@ int main(int argc, char* argv[]) {
                     }
                     pc_controls.set_scope_zoom_context(scope);
                 }
-#if defined(LCS_ENABLE_D3D12)
+#if defined(LCS_ENABLE_D3D12) || defined(LCS_ENABLE_VULKAN)
                 {
                     // Pre-HUD screen rain droplets (ported from VCS Xbox Rain Droplets).
                     // LCS_RAIN_DROPS=0 disables; LCS_DIAG_RAIN_DROPS=1 forces rain=1.0 for rig verification.
@@ -2486,7 +2497,12 @@ int main(int argc, char* argv[]) {
                     static const uint64_t s_sym_cam  = image_game.find_symbol("TheCamera");
                     static const uint64_t s_sym_area = image_game.find_symbol("_ZN5CGame8currAreaE");
                     static const uint64_t s_sym_upause = image_game.find_symbol("_ZN6CTimer11m_UserPauseE");
-                    if (s_drops_enabled && lcs::graphics::d3d12::is_d3d12_initialized()) {
+#if defined(LCS_ENABLE_D3D12)
+                    const bool gpu_ready_for_rain = lcs::graphics::d3d12::is_d3d12_initialized();
+#else
+                    const bool gpu_ready_for_rain = lcs::graphics::vulkan::is_vulkan_initialized();
+#endif
+                    if (s_drops_enabled && gpu_ready_for_rain) {
                         const auto now_r = std::chrono::steady_clock::now();
                         const float dt_r = std::chrono::duration<float>(now_r - s_rain_prev).count();
                         s_rain_prev = now_r;
@@ -2511,9 +2527,15 @@ int main(int argc, char* argv[]) {
                         s_rain_sim.step(rin);
                         const auto drops = s_rain_sim.droplets();
                         static_assert(sizeof(lcs::game::RainDropletGpu) == 7 * sizeof(float));
+#if defined(LCS_ENABLE_D3D12)
                         lcs::graphics::d3d12::set_d3d12_rain_droplets(
                             drops.empty() ? nullptr : reinterpret_cast<const float*>(drops.data()),
                             drops.size());
+#else
+                        lcs::graphics::vulkan::set_vulkan_rain_droplets(
+                            drops.empty() ? nullptr : reinterpret_cast<const float*>(drops.data()),
+                            drops.size());
+#endif
                     }
                 }
 #endif
@@ -2626,9 +2648,13 @@ int main(int argc, char* argv[]) {
                         lcs::input::InputSystem::instance().queue_joy_button_up(0, 0);
                     } else if (in_mm && !s_smoke_entered) {
                         s_smoke_entered = true;
+#if defined(LCS_PLATFORM_WINDOWS)
                         HWND hwnd_smoke = static_cast<HWND>(lcs::graphics::get_native_window_handle());
                         PostMessageW(hwnd_smoke, WM_KEYDOWN, VK_RETURN, 1);
                         PostMessageW(hwnd_smoke, WM_KEYUP, VK_RETURN, 0xC0000001);
+#else
+                        lcs::platform::set_vk_state(VK_RETURN, true);
+#endif
                     } else if (rendered_frames == 260) {
                         std::cout << "  [SmokeTest] Testing mid-game resize 1024x600...\n" << std::flush;
                         apply_runtime_resolution(1024, 600);
@@ -3022,7 +3048,7 @@ int main(int argc, char* argv[]) {
                             s_bmark = BClock::now();
                         } else if (since_mark > 3.0) {
                             lcs::perf::bench_measure(true);
-#if defined(LCS_ENABLE_D3D12)
+#if defined(LCS_ENABLE_D3D12) || defined(LCS_ENABLE_VULKAN)
                             // LCS_BENCH_SHOTS=prefix: one capture near the end of each spot (prefix_N.bmp), to
                             // compare renderer changes
                             static int s_shot_spot = -1;
@@ -3030,7 +3056,11 @@ int main(int argc, char* argv[]) {
                                 if (const char* sp = std::getenv("LCS_BENCH_SHOTS"); sp && *sp) {
                                     s_shot_spot = s_spot;
                                     const std::string path = std::string(sp) + "_" + std::to_string(s_spot) + ".bmp";
+#if defined(LCS_ENABLE_D3D12)
                                     lcs::graphics::d3d12::set_d3d12_screenshot_request(path.c_str());
+#elif defined(LCS_ENABLE_VULKAN)
+                                    lcs::graphics::vulkan::set_vulkan_screenshot_request(path.c_str());
+#endif
                                 }
                             }
 #endif
@@ -3263,10 +3293,14 @@ int main(int argc, char* argv[]) {
                     auto& tr = lcs::game::LCSTrainer::instance();
                     HWND hwnd_mm = static_cast<HWND>(lcs::graphics::get_native_window_handle());
                     auto post_key = [&](WPARAM vk) {
+#ifdef _WIN32
                         if (!hwnd_mm) return;
                         const UINT sc = MapVirtualKeyA(static_cast<UINT>(vk), MAPVK_VK_TO_VSC);
                         SendMessageA(hwnd_mm, WM_KEYDOWN, vk, 1 | (static_cast<LPARAM>(sc) << 16));
                         SendMessageA(hwnd_mm, WM_KEYUP, vk, 1 | (static_cast<LPARAM>(sc) << 16) | (1LL << 30) | (1LL << 31));
+#else
+                        (void)hwnd_mm; (void)vk;
+#endif
                     };
                     if (lcs::os::JNIBridge::instance().is_video_playing()) {
                         lcs::os::JNIBridge::instance().update_video(true);
@@ -3344,6 +3378,7 @@ int main(int argc, char* argv[]) {
                     static float s_car_c0 = -1.0f, s_car_c1 = -1.0f;
                     const uint64_t lb = image_game.get_load_bias();
                     auto& tr = lcs::game::LCSTrainer::instance();
+#if defined(LCS_PLATFORM_WINDOWS)
                     if (!s_hwnd) {
                         EnumWindows([](HWND h, LPARAM lp) -> BOOL {
                             DWORD pid = 0;
@@ -3356,6 +3391,7 @@ int main(int argc, char* argv[]) {
                             return TRUE;
                         }, reinterpret_cast<LPARAM>(&s_hwnd));
                     }
+#endif
                     auto cap_frame = [&](const char* path) {
 #if defined(LCS_ENABLE_D3D12)
                         if (lcs::graphics::d3d12::is_d3d12_initialized()) {
@@ -3363,15 +3399,27 @@ int main(int argc, char* argv[]) {
                             return;
                         }
 #endif
+#if defined(LCS_ENABLE_VULKAN)
+                        if (lcs::graphics::vulkan::is_vulkan_initialized()) {
+                            lcs::graphics::vulkan::set_vulkan_screenshot_request(path);
+                            return;
+                        }
+#endif
                         lcs::graphics::capture_window_bmp(path);
                     };
                     auto send_vk = [&](WPARAM vk, bool down, bool extended = false) {
+#if defined(LCS_PLATFORM_WINDOWS)
                         if (!s_hwnd) return;
                         const UINT sc = MapVirtualKeyA(static_cast<UINT>(vk), MAPVK_VK_TO_VSC);
                         LPARAM lp = 1 | (static_cast<LPARAM>(sc) << 16);
                         if (extended) lp |= (1LL << 24);
                         if (!down) lp |= (1LL << 30) | (1LL << 31);
                         SendMessageA(s_hwnd, down ? WM_KEYDOWN : WM_KEYUP, vk, lp);
+#else
+                        (void)extended;
+                        lcs::platform::set_vk_state(static_cast<int>(vk), down);
+                        pc_controls.on_key_event(static_cast<int>(vk), down);
+#endif
                     };
                     static bool s_vhold[256]{};
                     auto set_hold_vk = [&](int vk, bool down) {
@@ -3453,10 +3501,12 @@ int main(int argc, char* argv[]) {
                             s_vstage = 5; s_vframes = 0;
                         } else if (s_vstage == 5 && s_vframes == 4) {
                             lcs::input::InputSystem::instance().queue_joy_button_up(0, 12);
+#if defined(LCS_PLATFORM_WINDOWS)
                             CURSORINFO ci{}; ci.cbSize = sizeof(ci);
                             GetCursorInfo(&ci);
                             std::cout << "  [VerifyMenuPadCursor] ci.flags=" << ci.flags
                                       << " dev=" << static_cast<int>(lcs::game::LCSPrompts::instance().active_device()) << "\n" << std::flush;
+#endif
                             send_vk(VK_ESCAPE, true);
                             s_vstage = 6; s_vframes = 0;
                         } else if (s_vstage == 6) {
@@ -3509,6 +3559,10 @@ int main(int argc, char* argv[]) {
                             } else if (s_vframes == 43) {
                                 lcs::settings::get().game_language = s_saved_lang;
                                 send_vk(VK_ESCAPE, true);
+#ifndef _WIN32
+                                ui::closeGlobalMenu();
+                                lcs::graphics::set_menu_active(false);
+#endif
                             } else if (s_vframes == 45) {
                                 send_vk(VK_ESCAPE, false);
                                 const int rslot = tr.get_recent_save_slot();
@@ -4674,6 +4728,7 @@ int main(int argc, char* argv[]) {
                             // Through the real window procedure (ImGui overlay, then PCControls),
                             // which also works while the window is hidden.
                             auto send_vk = [](WPARAM vk, bool down, bool extended = false) {
+#if defined(LCS_PLATFORM_WINDOWS)
                                 HWND hw = static_cast<HWND>(lcs::graphics::get_native_window_handle());
                                 if (!hw) return;
                                 const UINT sc = MapVirtualKeyA(static_cast<UINT>(vk), MAPVK_VK_TO_VSC);
@@ -4681,6 +4736,11 @@ int main(int argc, char* argv[]) {
                                 if (extended) lp |= (1LL << 24);
                                 if (!down) lp |= (1LL << 30) | (1LL << 31);
                                 SendMessageA(hw, down ? WM_KEYDOWN : WM_KEYUP, vk, lp);
+#else
+                                (void)extended;
+                                lcs::platform::set_vk_state(static_cast<int>(vk), down);
+                                lcs::input::PCControls::instance().on_key_event(static_cast<int>(vk), down);
+#endif
                             };
                             const uint64_t legal_a = image_game.find_symbol("shownLegalScreen");
                             const uint64_t radar_a = image_game.find_symbol("GRadarMap");

@@ -20,6 +20,11 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#else
+#include <SDL3/SDL.h>
+#include "core/win32_compat.h"
+#include "stb/stb_image.h"
+#include <filesystem>
 #endif
 
 namespace lcs::graphics {
@@ -46,6 +51,11 @@ struct WindowState {
     bool menu_touch_down = false;
     float last_menu_nx = 0.0f;
     float last_menu_ny = 0.0f;
+#else
+    SDL_Window* sdl_window = nullptr;
+    bool menu_touch_down = false;
+    float last_menu_nx = 0.0f;
+    float last_menu_ny = 0.0f;
 #endif
     uint32_t width = 1280;
     uint32_t height = 720;
@@ -63,6 +73,34 @@ WindowState g_win;
 static bool s_cursor_locked = false;
 static bool s_os_cursor_hidden = false;
 static bool s_reset_mouse_wake = false;
+
+#if !defined(LCS_PLATFORM_WINDOWS)
+static bool hidden_window_mode() {
+    static const bool enabled = []() {
+        const char* env = std::getenv("LCS_HIDDEN_WINDOW");
+        return env && env[0] == '1';
+    }();
+    return enabled;
+}
+
+static void lock_cursor_to_window() {
+    if (hidden_window_mode() || !g_win.sdl_window) return;
+    SDL_SetWindowRelativeMouseMode(g_win.sdl_window, true);
+    s_cursor_locked = true;
+}
+
+static void unlock_cursor_from_window() {
+    if (g_win.sdl_window) {
+        SDL_SetWindowRelativeMouseMode(g_win.sdl_window, false);
+        const bool pad_active =
+            (lcs::game::LCSPrompts::instance().active_device() != lcs::game::PromptDevice::KeyboardMouse);
+        if (pad_active) SDL_HideCursor();
+        else SDL_ShowCursor();
+    }
+    s_cursor_locked = false;
+    lcs::input::MouseAim::instance().reset();
+}
+#endif
 
 #if defined(LCS_PLATFORM_WINDOWS)
 static void set_os_cursor_visible(bool visible) {
@@ -534,6 +572,12 @@ void set_gameplay_context(bool in_menu, bool in_vehicle, bool in_cutscene) {
             lcs::input::InputSystem::instance().queue_touch_up(0, g_win.last_menu_nx, g_win.last_menu_ny);
         }
         lock_cursor_to_window();
+#else
+        if (g_win.menu_touch_down) {
+            g_win.menu_touch_down = false;
+            lcs::input::InputSystem::instance().queue_touch_up(0, g_win.last_menu_nx, g_win.last_menu_ny);
+        }
+        lock_cursor_to_window();
 #endif
     }
 }
@@ -552,6 +596,21 @@ void sync_menu_cursor_visibility() {
             set_os_cursor_visible(!pad_active);
         } else if (!in_menu) {
             set_os_cursor_visible(false);
+        }
+    }
+#else
+    if (g_win.sdl_window && !hidden_window_mode()) {
+        const bool in_menu = lcs::input::PCControls::instance().in_menu() || lcs::ui_overlay::is_blocking_game_input();
+        if (in_menu) {
+            if (s_cursor_locked) {
+                unlock_cursor_from_window();
+            }
+            const bool pad_active =
+                (lcs::game::LCSPrompts::instance().active_device() != lcs::game::PromptDevice::KeyboardMouse);
+            if (pad_active) SDL_HideCursor();
+            else SDL_ShowCursor();
+        } else if (!s_cursor_locked) {
+            SDL_HideCursor();
         }
     }
 #endif
@@ -674,11 +733,65 @@ bool create_game_window(int width, int height, const char* title, bool fullscree
               << (g_win.fullscreen ? ", borderless fullscreen" : ", windowed") << ")\n";
     return true;
 #else
-    (void)title;
-    g_win.width = static_cast<uint32_t>(width);
-    g_win.height = static_cast<uint32_t>(height);
-    g_win.fullscreen = fullscreen;
+    if (g_win.sdl_window) return true;
+    if (!SDL_WasInit(SDL_INIT_VIDEO)) {
+        if (!SDL_InitSubSystem(SDL_INIT_VIDEO)) {
+            std::cerr << "[Window] SDL_InitSubSystem(SDL_INIT_VIDEO) failed: " << SDL_GetError() << "\n";
+            return false;
+        }
+    }
+    SDL_WindowFlags flags = SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE;
+    if (hidden_window_mode()) {
+        flags |= SDL_WINDOW_HIDDEN;
+    } else if (fullscreen) {
+        flags |= SDL_WINDOW_FULLSCREEN;
+    }
+    g_win.sdl_window = SDL_CreateWindow(
+        title ? title : "GTA: Liberty City Stories",
+        width > 0 ? width : 1280,
+        height > 0 ? height : 720,
+        flags
+    );
+    if (!g_win.sdl_window) {
+        std::cerr << "[Window] SDL_CreateWindow failed: " << SDL_GetError() << "\n";
+        return false;
+    }
+    // Set the LCS window icon on Linux (X11/Wayland) from launcher/launcher.png
+    {
+        const char* root_env = std::getenv("LCS_ROOT_DIR");
+        std::vector<std::filesystem::path> icon_cands;
+        if (root_env && *root_env) {
+            icon_cands.push_back(std::filesystem::path(root_env) / "launcher" / "launcher.png");
+            icon_cands.push_back(std::filesystem::path(root_env) / "launcher" / "assets" / "icone.png");
+        }
+        icon_cands.push_back("launcher/launcher.png");
+        icon_cands.push_back("launcher/assets/icone.png");
+        for (const auto& p : icon_cands) {
+            std::error_code ec;
+            if (!std::filesystem::is_regular_file(p, ec)) continue;
+            int iw = 0, ih = 0, ic = 0;
+            if (unsigned char* px = stbi_load(p.string().c_str(), &iw, &ih, &ic, 4)) {
+                if (SDL_Surface* surf = SDL_CreateSurfaceFrom(iw, ih, SDL_PIXELFORMAT_RGBA32, px, iw * 4)) {
+                    SDL_SetWindowIcon(g_win.sdl_window, surf);
+                    SDL_DestroySurface(surf);
+                }
+                stbi_image_free(px);
+                break;
+            }
+        }
+    }
+    int pw = width, ph = height;
+    SDL_GetWindowSizeInPixels(g_win.sdl_window, &pw, &ph);
+    g_win.width = static_cast<uint32_t>(std::max(1, pw));
+    g_win.height = static_cast<uint32_t>(std::max(1, ph));
+    g_win.new_width = g_win.width;
+    g_win.new_height = g_win.height;
+    g_win.pending_resize = false;
+    g_win.fullscreen = (!hidden_window_mode() && fullscreen);
     g_win.open = true;
+    std::cout << "[Window] Created native Linux SDL3+Vulkan window (" << g_win.width << "x" << g_win.height
+              << (hidden_window_mode() ? ", hidden" : (g_win.fullscreen ? ", fullscreen" : ", windowed"))
+              << ")\n";
     return true;
 #endif
 }
@@ -693,6 +806,13 @@ void destroy_game_window() {
         UnregisterClassA(kWindowClassName, g_win.hinstance);
         g_win.class_registered = false;
     }
+#else
+    if (g_win.sdl_window) {
+        SDL_SetWindowRelativeMouseMode(g_win.sdl_window, false);
+        SDL_DestroyWindow(g_win.sdl_window);
+        g_win.sdl_window = nullptr;
+    }
+    lcs::platform::clear_all_vk_states();
 #endif
     g_win.open = false;
 }
@@ -800,6 +920,145 @@ bool poll_window_events() {
 
     return g_win.open;
 #else
+    auto& controls = lcs::input::PCControls::instance();
+    controls.tick_frame();
+
+    if (g_win.sdl_window) {
+        int pw = 0, ph = 0;
+        SDL_GetWindowSizeInPixels(g_win.sdl_window, &pw, &ph);
+        if (pw > 0 && ph > 0 &&
+            (static_cast<uint32_t>(pw) != g_win.width || static_cast<uint32_t>(ph) != g_win.height)) {
+            g_win.width = static_cast<uint32_t>(pw);
+            g_win.height = static_cast<uint32_t>(ph);
+            g_win.new_width = g_win.width;
+            g_win.new_height = g_win.height;
+            g_win.pending_resize = true;
+            if (g_win.on_resize) {
+                g_win.on_resize(g_win.width, g_win.height);
+            }
+        }
+    }
+
+    SDL_Event ev{};
+    int processed = 0;
+    while (processed++ < 256 && SDL_PollEvent(&ev)) {
+        if (ev.type != SDL_EVENT_QUIT && ev.type != SDL_EVENT_WINDOW_CLOSE_REQUESTED &&
+            ev.type != SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED && ev.type != SDL_EVENT_WINDOW_RESIZED &&
+            ev.type != SDL_EVENT_WINDOW_FOCUS_GAINED && ev.type != SDL_EVENT_WINDOW_FOCUS_LOST) {
+#if defined(LCS_ENABLE_VULKAN)
+            if (lcs::ui_overlay::handle_sdl_event(&ev)) {
+                continue;
+            }
+#endif
+        }
+        switch (ev.type) {
+            case SDL_EVENT_QUIT:
+            case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
+                g_win.open = false;
+                return false;
+            case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
+            case SDL_EVENT_WINDOW_RESIZED: {
+                if (g_win.sdl_window) {
+                    int pw = 0, ph = 0;
+                    SDL_GetWindowSizeInPixels(g_win.sdl_window, &pw, &ph);
+                    if (pw > 0 && ph > 0) {
+                        g_win.width = static_cast<uint32_t>(pw);
+                        g_win.height = static_cast<uint32_t>(ph);
+                        g_win.new_width = g_win.width;
+                        g_win.new_height = g_win.height;
+                        g_win.pending_resize = true;
+                        if (g_win.on_resize) {
+                            g_win.on_resize(g_win.width, g_win.height);
+                        }
+                    }
+                }
+                break;
+            }
+            case SDL_EVENT_KEY_DOWN:
+            case SDL_EVENT_KEY_UP: {
+                const bool down = (ev.type == SDL_EVENT_KEY_DOWN);
+                const int vk = lcs::platform::sdl_scancode_to_vk(static_cast<int>(ev.key.scancode));
+                if (down && ev.button.button == SDL_BUTTON_LEFT && lcs::os::JNIBridge::instance().is_video_playing()) {
+                    lcs::os::JNIBridge::instance().skip_video();
+                    break;
+                }
+                if (vk > 0) {
+                    lcs::platform::set_vk_state(vk, down);
+                    if (down && !ev.key.repeat && vk == VK_RETURN && (ev.key.mod & SDL_KMOD_ALT)) {
+                        toggle_fullscreen();
+                        break;
+                    }
+                    if (down && !ev.key.repeat && lcs::os::JNIBridge::instance().is_video_playing() &&
+                        (vk == VK_ESCAPE || vk == VK_SPACE || vk == VK_RETURN)) {
+                        lcs::os::JNIBridge::instance().skip_video();
+                        break;
+                    }
+                    controls.on_key_event(vk, down);
+                    if (down) {
+                        lcs::game::LCSPrompts::instance().notify_keyboard_mouse();
+                    }
+                }
+                break;
+            }
+            case SDL_EVENT_MOUSE_MOTION: {
+                if (s_cursor_locked && !controls.in_menu() && !lcs::ui_overlay::is_blocking_game_input()) {
+                    lcs::input::MouseAim::instance().add_delta(static_cast<int>(ev.motion.xrel), static_cast<int>(ev.motion.yrel));
+                } else if (g_win.width > 0 && g_win.height > 0) {
+                    g_win.last_menu_nx = std::clamp(ev.motion.x / static_cast<float>(g_win.width), 0.0f, 1.0f);
+                    g_win.last_menu_ny = std::clamp(ev.motion.y / static_cast<float>(g_win.height), 0.0f, 1.0f);
+                    if (g_win.menu_touch_down) {
+                        lcs::input::InputSystem::instance().queue_touch_move(0, g_win.last_menu_nx, g_win.last_menu_ny);
+                    }
+                }
+                break;
+            }
+            case SDL_EVENT_MOUSE_BUTTON_DOWN:
+            case SDL_EVENT_MOUSE_BUTTON_UP: {
+                const bool down = (ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN);
+                int vk = 0;
+                if (ev.button.button == SDL_BUTTON_LEFT) vk = VK_LBUTTON;
+                else if (ev.button.button == SDL_BUTTON_RIGHT) vk = VK_RBUTTON;
+                else if (ev.button.button == SDL_BUTTON_MIDDLE) vk = VK_MBUTTON;
+                else if (ev.button.button == SDL_BUTTON_X1) vk = VK_XBUTTON1;
+                else if (ev.button.button == SDL_BUTTON_X2) vk = VK_XBUTTON2;
+                if (down && ev.button.button == SDL_BUTTON_LEFT && lcs::os::JNIBridge::instance().is_video_playing()) {
+                    lcs::os::JNIBridge::instance().skip_video();
+                    break;
+                }
+                if (vk > 0) {
+                    lcs::platform::set_vk_state(vk, down);
+                    controls.on_key_event(vk, down);
+                    if (down) {
+                        lcs::game::LCSPrompts::instance().notify_keyboard_mouse();
+                    }
+                }
+                if (controls.in_menu() && ev.button.button == SDL_BUTTON_LEFT && g_win.width > 0 && g_win.height > 0) {
+                    float nx = std::clamp(ev.button.x / static_cast<float>(g_win.width), 0.0f, 1.0f);
+                    float ny = std::clamp(ev.button.y / static_cast<float>(g_win.height), 0.0f, 1.0f);
+                    g_win.last_menu_nx = nx;
+                    g_win.last_menu_ny = ny;
+                    if (down) {
+                        g_win.menu_touch_down = true;
+                        lcs::input::InputSystem::instance().queue_touch_down(0, nx, ny);
+                    } else if (g_win.menu_touch_down) {
+                        g_win.menu_touch_down = false;
+                        lcs::input::InputSystem::instance().queue_touch_up(0, nx, ny);
+                    }
+                } else if (!controls.in_menu() && down && !s_cursor_locked && !lcs::ui_overlay::is_blocking_game_input()) {
+                    lock_cursor_to_window();
+                }
+                break;
+            }
+            case SDL_EVENT_MOUSE_WHEEL: {
+                if (ev.wheel.y != 0.0f) {
+                    controls.on_mouse_wheel(static_cast<int>(ev.wheel.y * 120.0f));
+                }
+                break;
+            }
+            default:
+                break;
+        }
+    }
     return g_win.open;
 #endif
 }
@@ -830,6 +1089,29 @@ bool pump_loading_events() {
     }
     return g_win.open;
 #else
+    SDL_Event ev{};
+    int processed = 0;
+    while (processed++ < 64 && SDL_PollEvent(&ev)) {
+        if (ev.type == SDL_EVENT_QUIT || ev.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
+            g_win.open = false;
+            return false;
+        }
+        if ((ev.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED || ev.type == SDL_EVENT_WINDOW_RESIZED) && g_win.sdl_window) {
+            int pw = 0, ph = 0;
+            SDL_GetWindowSizeInPixels(g_win.sdl_window, &pw, &ph);
+            if (pw > 0 && ph > 0 &&
+                (static_cast<uint32_t>(pw) != g_win.width || static_cast<uint32_t>(ph) != g_win.height)) {
+                g_win.width = static_cast<uint32_t>(pw);
+                g_win.height = static_cast<uint32_t>(ph);
+                g_win.new_width = g_win.width;
+                g_win.new_height = g_win.height;
+                g_win.pending_resize = true;
+                if (g_win.on_resize) {
+                    g_win.on_resize(g_win.width, g_win.height);
+                }
+            }
+        }
+    }
     return g_win.open;
 #endif
 }
@@ -838,7 +1120,7 @@ void* get_native_window_handle() {
 #if defined(LCS_PLATFORM_WINDOWS)
     return static_cast<void*>(g_win.hwnd);
 #else
-    return nullptr;
+    return static_cast<void*>(g_win.sdl_window);
 #endif
 }
 
@@ -863,6 +1145,15 @@ void get_desktop_resolution(uint32_t& width, uint32_t& height) {
     width = static_cast<uint32_t>(std::max(1, GetSystemMetrics(SM_CXSCREEN)));
     height = static_cast<uint32_t>(std::max(1, GetSystemMetrics(SM_CYSCREEN)));
 #else
+    if (SDL_WasInit(SDL_INIT_VIDEO)) {
+        SDL_DisplayID disp = g_win.sdl_window ? SDL_GetDisplayForWindow(g_win.sdl_window) : SDL_GetPrimaryDisplay();
+        if (const SDL_DisplayMode* dm = SDL_GetDesktopDisplayMode(disp); dm && dm->w > 0 && dm->h > 0) {
+            const float scale = (dm->pixel_density > 0.0f) ? dm->pixel_density : 1.0f;
+            width = static_cast<uint32_t>(std::lround(dm->w * scale));
+            height = static_cast<uint32_t>(std::lround(dm->h * scale));
+            return;
+        }
+    }
     width = 1920;
     height = 1080;
 #endif
@@ -926,8 +1217,19 @@ void set_window_size(uint32_t width, uint32_t height) {
         }
     }
 #else
-    g_win.width = width;
-    g_win.height = height;
+    if (g_win.sdl_window && !g_win.fullscreen) {
+        SDL_SetWindowSize(g_win.sdl_window, static_cast<int>(width), static_cast<int>(height));
+        int pw = static_cast<int>(width), ph = static_cast<int>(height);
+        SDL_GetWindowSizeInPixels(g_win.sdl_window, &pw, &ph);
+        g_win.width = static_cast<uint32_t>(std::max(1, pw));
+        g_win.height = static_cast<uint32_t>(std::max(1, ph));
+        g_win.new_width = g_win.width;
+        g_win.new_height = g_win.height;
+        g_win.pending_resize = true;
+    } else {
+        g_win.width = width;
+        g_win.height = height;
+    }
 #endif
 }
 
@@ -941,7 +1243,9 @@ void set_window_title(const char* title) {
         SetWindowTextA(g_win.hwnd, title);
     }
 #else
-    (void)title;
+    if (g_win.sdl_window && title) {
+        SDL_SetWindowTitle(g_win.sdl_window, title);
+    }
 #endif
 }
 
@@ -1007,6 +1311,19 @@ void set_fullscreen(bool fullscreen) {
     }
 #else
     g_win.fullscreen = fullscreen;
+    if (g_win.sdl_window) {
+        SDL_SetWindowFullscreen(g_win.sdl_window, fullscreen);
+        int pw = static_cast<int>(g_win.width), ph = static_cast<int>(g_win.height);
+        SDL_GetWindowSizeInPixels(g_win.sdl_window, &pw, &ph);
+        if (pw > 0 && ph > 0 &&
+            (static_cast<uint32_t>(pw) != g_win.width || static_cast<uint32_t>(ph) != g_win.height)) {
+            g_win.width = static_cast<uint32_t>(pw);
+            g_win.height = static_cast<uint32_t>(ph);
+            g_win.new_width = g_win.width;
+            g_win.new_height = g_win.height;
+            g_win.pending_resize = true;
+        }
+    }
 #endif
     std::cout << "[Window] Mode -> " << (g_win.fullscreen ? "Fullscreen" : "Windowed")
               << " (" << g_win.width << "x" << g_win.height << ")\n" << std::flush;

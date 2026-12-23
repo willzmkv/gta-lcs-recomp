@@ -17,6 +17,8 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#else
+#include "core/win32_compat.h"
 #endif
 
 namespace lcs::game {
@@ -244,7 +246,7 @@ bool LCSFreeAim::install(const lcs::cpu::ElfImage& image_game, lcs::cpu::Dynarmi
     m_fire_hit_end = fn_fire_hit + 3056ULL;
 
     void* stub_page = nullptr;
-#if defined(_WIN32)
+#if defined(LCS_PLATFORM_WINDOWS) || defined(LCS_PLATFORM_LINUX)
     stub_page = VirtualAlloc(reinterpret_cast<void*>(0x7f00040000ULL), 0x1000,
                              MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE);
     if (!stub_page) {
@@ -277,12 +279,12 @@ bool LCSFreeAim::install(const lcs::cpu::ElfImage& image_game, lcs::cpu::Dynarmi
 
     auto patch_bytes = [&](uint64_t guest_va, const void* data, size_t sz) {
         auto* dst = reinterpret_cast<void*>(guest_va);
-#if defined(_WIN32)
+#if defined(LCS_PLATFORM_WINDOWS) || defined(LCS_PLATFORM_LINUX)
         DWORD old_prot = 0;
         VirtualProtect(dst, sz, PAGE_EXECUTE_READWRITE, &old_prot);
 #endif
         std::memcpy(dst, data, sz);
-#if defined(_WIN32)
+#if defined(LCS_PLATFORM_WINDOWS) || defined(LCS_PLATFORM_LINUX)
         VirtualProtect(dst, sz, old_prot, &old_prot);
 #endif
         cpu.invalidate_cache(guest_va, sz);

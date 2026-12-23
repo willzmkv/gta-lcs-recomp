@@ -244,12 +244,112 @@ def render(size, pixels_only=False, pal=DUSK):
             + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b""))
 
 
+def _decode_png_rgba(png_path):
+    """Pure-stdlib RGBA PNG decoder (8-bit RGB/RGBA, non-interlaced) for launcher/launcher.png."""
+    with open(png_path, "rb") as f:
+        data = f.read()
+    if data[:8] != b"\x89PNG\r\n\x1a\n":
+        raise ValueError("Not a PNG file")
+    pos = 8
+    w = h = bit_depth = color_type = 0
+    idat = bytearray()
+    while pos + 8 <= len(data):
+        length, ctype = struct.unpack(">I4s", data[pos:pos + 8])
+        chunk = data[pos + 8:pos + 8 + length]
+        pos += 12 + length
+        if ctype == b"IHDR":
+            w, h, bit_depth, color_type, _, _, interlace = struct.unpack(">IIBBBBB", chunk)
+            if bit_depth != 8 or interlace != 0 or color_type not in (2, 6):
+                raise ValueError(f"Unsupported PNG format: depth={bit_depth} type={color_type} interlace={interlace}")
+        elif ctype == b"IDAT":
+            idat.extend(chunk)
+        elif ctype == b"IEND":
+            break
+    bpp = 4 if color_type == 6 else 3
+    stride = w * bpp
+    raw = zlib.decompress(bytes(idat))
+    recon = bytearray(h * stride)
+    for y in range(h):
+        ftype = raw[y * (stride + 1)]
+        row_in = y * (stride + 1) + 1
+        row_out = y * stride
+        for x in range(stride):
+            val = raw[row_in + x]
+            a = recon[row_out + x - bpp] if x >= bpp else 0
+            b = recon[row_out - stride + x] if y > 0 else 0
+            c = recon[row_out - stride + x - bpp] if (y > 0 and x >= bpp) else 0
+            if ftype == 0:
+                p = 0
+            elif ftype == 1:
+                p = a
+            elif ftype == 2:
+                p = b
+            elif ftype == 3:
+                p = (a + b) >> 1
+            elif ftype == 4:
+                pa = abs(b - c)
+                pb = abs(a - c)
+                pc = abs(a + b - 2 * c)
+                p = a if (pa <= pb and pa <= pc) else (b if pb <= pc else c)
+            else:
+                raise ValueError(f"Unsupported PNG filter {ftype}")
+            recon[row_out + x] = (val + p) & 0xFF
+    if bpp == 4:
+        return w, h, bytes(recon)
+    out = bytearray(w * h * 4)
+    for i in range(w * h):
+        out[i * 4:i * 4 + 3] = recon[i * 3:i * 3 + 3]
+        out[i * 4 + 3] = 255
+    return w, h, bytes(out)
+
+
+def _resize_rgba(src_w, src_h, src, dst_s):
+    """High-quality area-average resize from src_w x src_h RGBA to dst_s x dst_s RGBA."""
+    out = bytearray(dst_s * dst_s * 4)
+    for dy in range(dst_s):
+        y0 = (dy * src_h) // dst_s
+        y1 = max(y0 + 1, ((dy + 1) * src_h) // dst_s)
+        for dx in range(dst_s):
+            x0 = (dx * src_w) // dst_s
+            x1 = max(x0 + 1, ((dx + 1) * src_w) // dst_s)
+            ra = ga = ba = aa = cnt = 0
+            for sy in range(y0, y1):
+                base = sy * src_w * 4
+                for sx in range(x0, x1):
+                    o = base + sx * 4
+                    a = src[o + 3]
+                    ra += src[o] * a
+                    ga += src[o + 1] * a
+                    ba += src[o + 2] * a
+                    aa += a
+                    cnt += 1
+            do = (dy * dst_s + dx) * 4
+            if aa > 0:
+                out[do] = min(255, (ra + aa // 2) // aa)
+                out[do + 1] = min(255, (ga + aa // 2) // aa)
+                out[do + 2] = min(255, (ba + aa // 2) // aa)
+                out[do + 3] = min(255, (aa + cnt // 2) // cnt)
+    return bytes(out)
+
+
 def write_header(path):
     """_NET_WM_ICON's layout: width, height, then ARGB pixels, one per `unsigned long` (Xlib's 32-bit format), for
-    each size."""
+    each size. Reads launcher/launcher.png when present so Linux X11/Wayland matches the real LCS icon."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    png_path = os.path.join(here, "launcher.png")
+    src_img = None
+    if os.path.isfile(png_path):
+        try:
+            src_img = _decode_png_rgba(png_path)
+        except Exception as e:
+            print(f"make_icon.py: warning: failed to decode {png_path} ({e}); falling back to procedural icon",
+                  file=sys.stderr)
     words = []
     for s in (32, 64, 128):
-        rgba = render(s, pixels_only=True)
+        if src_img is not None:
+            rgba = _resize_rgba(src_img[0], src_img[1], src_img[2], s)
+        else:
+            rgba = render(s, pixels_only=True)
         words += [s, s]
         for i in range(0, len(rgba), 4):
             r, g, b, a = rgba[i:i + 4]

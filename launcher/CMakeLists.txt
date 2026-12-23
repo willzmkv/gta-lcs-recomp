@@ -84,6 +84,45 @@ else()
     find_path(LCS_VULKAN_INCLUDE vulkan/vulkan_core.h HINTS "$ENV{VULKAN_SDK}/include")
     find_program(LCS_GLSLANG NAMES glslangValidator glslang HINTS "$ENV{VULKAN_SDK}/bin")
 
+    set(LCS_WAYLAND_GEN "${CMAKE_CURRENT_BINARY_DIR}/wayland_gen")
+    file(MAKE_DIRECTORY "${LCS_WAYLAND_GEN}")
+    set(LCS_WAYLAND_PROTO_SRCS "")
+    set(_lcs_wl_protos
+        "stable/xdg-shell/xdg-shell.xml|xdg-shell"
+        "stable/viewporter/viewporter.xml|viewporter"
+        "staging/fractional-scale/fractional-scale-v1.xml|fractional-scale-v1"
+        "staging/cursor-shape/cursor-shape-v1.xml|cursor-shape-v1"
+        "stable/tablet/tablet-v2.xml|tablet-v2"
+        "staging/xdg-activation/xdg-activation-v1.xml|xdg-activation-v1"
+        "unstable/xdg-decoration/xdg-decoration-unstable-v1.xml|xdg-decoration-unstable-v1"
+    )
+    set(_lcs_have_toplevel_icon OFF)
+    if(EXISTS "${LCS_WAYLAND_PROTOCOLS_DIR}/staging/xdg-toplevel-icon/xdg-toplevel-icon-v1.xml")
+        list(APPEND _lcs_wl_protos "staging/xdg-toplevel-icon/xdg-toplevel-icon-v1.xml|xdg-toplevel-icon-v1")
+        set(_lcs_have_toplevel_icon ON)
+    endif()
+    foreach(_entry IN LISTS _lcs_wl_protos)
+        string(REPLACE "|" ";" _pair "${_entry}")
+        list(GET _pair 0 _rel_xml)
+        list(GET _pair 1 _base)
+        set(_xml "${LCS_WAYLAND_PROTOCOLS_DIR}/${_rel_xml}")
+        set(_hdr "${LCS_WAYLAND_GEN}/${_base}-client-protocol.h")
+        set(_src "${LCS_WAYLAND_GEN}/${_base}-protocol.c")
+        add_custom_command(
+            OUTPUT "${_hdr}"
+            COMMAND "${LCS_WAYLAND_SCANNER}" client-header "${_xml}" "${_hdr}"
+            DEPENDS "${_xml}"
+            COMMENT "wayland-scanner client-header ${_base}"
+            VERBATIM)
+        add_custom_command(
+            OUTPUT "${_src}"
+            COMMAND "${LCS_WAYLAND_SCANNER}" private-code "${_xml}" "${_src}"
+            DEPENDS "${_xml}"
+            COMMENT "wayland-scanner private-code ${_base}"
+            VERBATIM)
+        list(APPEND LCS_WAYLAND_PROTO_SRCS "${_hdr}" "${_src}")
+    endforeach()
+
     foreach(stage vs ps)
         if(stage STREQUAL "vs")
             set(_glsl_stage vert)
@@ -103,7 +142,7 @@ else()
     add_custom_command(
         OUTPUT "${LCS_LAUNCHER_SHADERS}/launcher_icon.h"
         COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/make_icon.py" --header "${LCS_LAUNCHER_SHADERS}/launcher_icon.h"
-        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/make_icon.py"
+        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/make_icon.py" "${CMAKE_CURRENT_SOURCE_DIR}/launcher.png"
         COMMENT "make_icon.py --header"
         VERBATIM)
 
@@ -120,8 +159,12 @@ else()
         "${LCS_LAUNCHER_SHADERS}/ui_vs.spv.h"
         "${LCS_LAUNCHER_SHADERS}/ui_ps.spv.h"
         "${LCS_LAUNCHER_SHADERS}/launcher_icon.h"
+        ${LCS_WAYLAND_PROTO_SRCS}
     )
-    target_include_directories(LCSLauncher PRIVATE "${LCS_VULKAN_INCLUDE}")
+    target_include_directories(LCSLauncher PRIVATE "${LCS_VULKAN_INCLUDE}" "${LCS_WAYLAND_GEN}")
+    if(_lcs_have_toplevel_icon)
+        target_compile_definitions(LCSLauncher PRIVATE VCS_HAVE_TOPLEVEL_ICON=1)
+    endif()
     target_link_libraries(LCSLauncher PRIVATE PkgConfig::LCS_LAUNCHER_LIBS ${CMAKE_DL_LIBS})
     target_compile_options(LCSLauncher PRIVATE -Wall -Wextra -Wno-missing-field-initializers -fvisibility=hidden)
 endif()

@@ -18,6 +18,8 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#else
+#include "core/win32_compat.h"
 #endif
 
 namespace lcs::game {
@@ -469,7 +471,7 @@ bool LCSPs2Effects::install(const lcs::cpu::ElfImage& image_game, lcs::cpu::Dyna
     m_players_arr_addr    = *reinterpret_cast<const uint64_t*>(m_load_bias + kGotPlayersArr);
 
     void* stub_page = nullptr;
-#if defined(_WIN32)
+#if defined(LCS_PLATFORM_WINDOWS) || defined(LCS_PLATFORM_LINUX)
     stub_page = VirtualAlloc(reinterpret_cast<void*>(0x7f00060000ULL), 0x1000,
                              MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE);
     if (!stub_page) {
@@ -566,12 +568,12 @@ bool LCSPs2Effects::install(const lcs::cpu::ElfImage& image_game, lcs::cpu::Dyna
 
     auto patch_got = [&](uint64_t got_rva, uint64_t target_va) {
         const uint64_t slot_va = m_load_bias + got_rva;
-#if defined(_WIN32)
+#if defined(LCS_PLATFORM_WINDOWS) || defined(LCS_PLATFORM_LINUX)
         DWORD old_prot = 0;
         VirtualProtect(reinterpret_cast<void*>(slot_va), sizeof(uint64_t), PAGE_EXECUTE_READWRITE, &old_prot);
 #endif
         std::memcpy(reinterpret_cast<void*>(slot_va), &target_va, sizeof(uint64_t));
-#if defined(_WIN32)
+#if defined(LCS_PLATFORM_WINDOWS) || defined(LCS_PLATFORM_LINUX)
         VirtualProtect(reinterpret_cast<void*>(slot_va), sizeof(uint64_t), old_prot, &old_prot);
 #endif
         cpu.invalidate_cache(slot_va, sizeof(uint64_t));

@@ -17,6 +17,8 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#else
+#include "core/win32_compat.h"
 #endif
 
 namespace lcs::game {
@@ -121,7 +123,7 @@ void install_speed_camera(const lcs::cpu::ElfImage& image_game, lcs::cpu::Dynarm
             return 0;
         });
     auto* slot = reinterpret_cast<uint64_t*>(g.load_bias + kGotSetFov);
-#if defined(LCS_PLATFORM_WINDOWS)
+#if defined(LCS_PLATFORM_WINDOWS) || defined(LCS_PLATFORM_LINUX)
     DWORD old_prot = 0;
     VirtualProtect(slot, sizeof(uint64_t), PAGE_EXECUTE_READWRITE, &old_prot);
     *slot = hook;
