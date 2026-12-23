@@ -284,6 +284,8 @@ namespace launcher::perf
             static const std::pair<const char *, const char *> kSettingKeys[] = {
                 {"fps_limit", "display.fps"},
                 {"vsync", "display.vsync"},
+                {"msaa", "display.msaa"},
+                {"scale", "display.scale"},
                 {"aniso", "display.aniso"},
                 {"hd_radius", "world.hd_radius"},
                 {"view_distance", "world.view_distance"},
@@ -358,20 +360,22 @@ namespace launcher::perf
         // runs (low 3.85 ms, defaults 5.01, everything up 9.46, that with HD radius 0 8.50), within their +-7 % noise:
         // the crowd (population distance squared times the densities) weighs most, then the HD radius. Memory
         // re-measured after the fix of an 8 GB table the renderer had grown by mistake (9.5 GB -> 1.5 GB in use).
+        // Anti-aliasing and the internal resolution: seven short runs on 2026-12-23 (one each), the card's time being its
+        // load times the frame time.
         struct Calib
         {
             float c0, aHd, bDist, kCrowd;                 // the main core, ms
-            float g0, gShadows, gPs2, refPixels; // the graphics card, ms at refPixels
+            float g0, gShadows, gPs2, gMsaa2, gMsaa4, gMsaa8, gScale, refPixels; // the graphics card, ms at refPixels
             float lowRatio;                               // 1% low / average
             float coresUsed;                              // cores kept busy, uncapped
-            float ramBaseMb, ramPerHdMb, vramBaseMb, vramPerHdMb;
+            float ramBaseMb, ramPerHdMb, vramBaseMb, vramPerHdMb, vramPerSampleMb;
         };
         constexpr Calib kCalib = {
             3.61f, 0.32f, 0.39f, 4.49f,
-            0.26f, 0.15f, 0.15f, 1280.0f * 720.0f,
+            0.26f, 0.15f, 0.15f, 0.11f, 0.13f, 0.16f, 0.15f, 1280.0f * 720.0f,
             0.58f,
             1.07f,
-            1430.0f, 30.0f, 2362.0f, 115.0f,
+            1430.0f, 30.0f, 2362.0f, 115.0f, 8.5f,
         };
 
         // the reference PC's main-core time per frame with these settings
@@ -385,8 +389,10 @@ namespace launcher::perf
         // the reference PC's graphics card time per frame with these settings at this many pixels
         float gpuMsRef(const lcs::settings::RuntimeSettings &s, float pixels)
         {
-            return (kCalib.g0 + kCalib.gShadows * float(s.ipad_shadows) + kCalib.gPs2 * float(s.ps2_pipeline)) * pixels /
-                   kCalib.refPixels;
+            const float scale = float(std::max(1, s.display_scale)), extra = scale * scale - 1.0f; // window-sized pictures more
+            const float msaa = s.display_msaa >= 8 ? kCalib.gMsaa8 : s.display_msaa >= 4 ? kCalib.gMsaa4 : s.display_msaa >= 2 ? kCalib.gMsaa2 : 0.0f;
+            return (kCalib.g0 + kCalib.gShadows * float(s.ipad_shadows) + kCalib.gPs2 * float(s.ps2_pipeline) +
+                    kCalib.gScale * extra + msaa * scale * scale) * pixels / kCalib.refPixels;
         }
 
         // how much faster than the reference this PC's processor runs one thread, and its graphics card: from their
@@ -475,7 +481,8 @@ namespace launcher::perf
 
         bool sameWeight(const lcs::settings::RuntimeSettings &a, const lcs::settings::RuntimeSettings &b)
         {
-            return a.display_fps == b.display_fps && a.display_vsync == b.display_vsync &&
+            return a.display_fps == b.display_fps && a.display_vsync == b.display_vsync && a.display_msaa == b.display_msaa &&
+                   a.display_scale == b.display_scale &&
                    a.world_hd_radius == b.world_hd_radius && a.view_distance == b.view_distance &&
                    a.detail_distance == b.detail_distance && a.population_distance == b.population_distance &&
                    a.traffic_density == b.traffic_density && a.ped_density == b.ped_density && a.ipad_shadows == b.ipad_shadows &&
@@ -568,7 +575,9 @@ namespace launcher::perf
         e.gpuPct = std::min(100.0f, 100.0f * gpuMs * e.fps / 1000.0f);
         const float hd = float(s.world_hd_radius);
         e.ramGb = (kCalib.ramBaseMb + kCalib.ramPerHdMb * hd + float(s.streaming_memory - 128)) / 1024.0f;
-        e.vramGb = (kCalib.vramBaseMb + kCalib.vramPerHdMb * hd) /
+        const float scale = float(std::max(1, s.display_scale));
+        const float samples = s.display_msaa > 1 || scale > 1.0f ? float(std::max(1, s.display_msaa)) * scale * scale : 0.0f;
+        e.vramGb = (kCalib.vramBaseMb + kCalib.vramPerHdMb * hd + kCalib.vramPerSampleMb * samples * pixels / kCalib.refPixels) /
                    1024.0f;
         return e;
     }

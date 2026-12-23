@@ -2724,6 +2724,14 @@ namespace ui
 #endif
                 cycleRow("##ren", "API gráfica", cfg.display_renderer, kRenO, kRenV, static_cast<int>(std::size(kRenV)),
                          "API GRÁFICA", "Qual API desenha o jogo. A imagem é a mesma nas duas; troque se uma delas falhar ou travar no seu computador. Vale na próxima vez que o jogo abrir.");
+                static const char *kMsaaO[] = {"Desligado", "2x MSAA", "4x MSAA", "8x MSAA"};
+                static const int kMsaaV[] = {1, 2, 4, 8};
+                cycleRow("##msaa", "Antisserrilhamento (MSAA)", cfg.display_msaa, kMsaaO, kMsaaV, 4,
+                         "ANTISSERRILHAMENTO", "Suaviza bordas serrilhadas em veículos, prédios e postes.");
+                static const char *kScaO[] = {"Da janela", "2x", "3x", "4x"};
+                static const int kScaV[] = {0, 2, 3, 4};
+                cycleRow("##sca", "Resolução interna", cfg.display_scale, kScaO, kScaV, 4,
+                         "RESOLUÇÃO INTERNA", "Desenha a cidade em resolução maior que a da janela e reduz: imagem mais nítida, com mais trabalho para a placa de vídeo.");
                 static const char *kAniO[] = {"Desligado", "2x", "4x", "8x", "16x"};
                 static const int kAniV[] = {0, 2, 4, 8, 16};
                 cycleRow("##ani", "Filtro anisotrópico", cfg.display_aniso, kAniO, kAniV, 5,
@@ -2802,7 +2810,7 @@ namespace ui
                     "English", "Français", "Deutsch", "Italiano", "Español", "Русский", "日本語", "Português (Brasil)"
                 };
                 // Without its text file, Portuguese covers the menus and the game's own text stays in English
-                static const bool ptText = std::filesystem::exists("assets/lang/portuguese.gxt");
+                static const bool ptText = lcs::vfs::portuguese_text_path() != nullptr;
                 if (!ptText) kLangO[7] = "Português (só menus)";
                 static const int kLangV[] = {0, 1, 2, 3, 4, 5, 6, 7};
                 const int prevLang = cfg.game_language;
@@ -2849,6 +2857,14 @@ namespace ui
                 static const int kFntV[] = {90, 100, 110, 120, 130, 140};
                 cycleRow("##fnt", "Tamanho das fontes", cfg.ui_font_scale, kFntO, kFntV, 6,
                          "TAMANHO DAS FONTES", "Acessibilidade: ajusta a escala de textos, listas e avisos em todos os menus.");
+                static const char *kAspO[] = {"Automático", "16:9", "21:9", "4:3"};
+                static const int kAspV[] = {0, 169, 219, 43};
+                cycleRow("##asp", "Proporção da tela", cfg.display_aspect, kAspO, kAspV, 4,
+                         "PROPORÇÃO DA TELA", "Define a proporção de exibição do viewport.");
+                static const char *kHudO[] = {"Esticado", "Centralizado 4:3", "Widescreen"};
+                static const int kHudV[] = {0, 1, 2};
+                cycleRow("##hud", "Layout do HUD", cfg.display_hud, kHudO, kHudV, 3,
+                         "LAYOUT DO HUD", "Widescreen mantém radar, dinheiro e armas perfeitamente proporcionais.");
                 static const char *kPrmO[] = {"Automático", "PlayStation", "Xbox", "Teclado"};
                 static const int kPrmV[] = {1, 2, 3, 4};
                 cycleRow("##prm", "Ícones de botões", cfg.button_prompts, kPrmO, kPrmV, 4,

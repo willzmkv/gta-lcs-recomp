@@ -1131,6 +1131,15 @@ namespace screens
                   "API GRÁFICA", "GRAPHICS API",
                   "Qual API desenha o jogo. A imagem é a mesma nas duas; troque se uma delas falhar ou travar no seu computador. Vale na próxima vez que o jogo abrir.",
                   "Which API draws the game. The picture is the same with both; switch if one fails or stutters on your PC. Takes effect the next time the game starts.");
+            cycle("#msaa", "Antisserrilhamento (MSAA)", "Anti-Aliasing (MSAA)", s.display_msaa,
+                  {{1, "Desligado", "Off"}, {2, "2x MSAA", "2x MSAA"}, {4, "4x MSAA", "4x MSAA"}, {8, "8x MSAA", "8x MSAA"}},
+                  "ANTISSERRILHAMENTO", "ANTI-ALIASING", "Suaviza bordas serrilhadas em veículos, prédios e postes.",
+                  "Smooths jagged edges on vehicles, buildings, and poles.");
+            cycle("#sca", "Resolução interna", "Internal Resolution", s.display_scale,
+                  {{0, "Da janela", "Window's"}, {2, "2x", "2x"}, {3, "3x", "3x"}, {4, "4x", "4x"}},
+                  "RESOLUÇÃO INTERNA", "INTERNAL RESOLUTION",
+                  "Desenha a cidade em resolução maior que a da janela e reduz: imagem mais nítida, com mais trabalho para a placa de vídeo.",
+                  "Draws the city at a higher resolution than the window's and scales it down: a sharper picture, with more work for the graphics card.");
             cycle("#ani", "Filtro anisotrópico", "Anisotropic Filtering", s.display_aniso,
                   {{0, "Desligado", "Off"}, {2, "2x", "2x"}, {4, "4x", "4x"}, {8, "8x", "8x"}, {16, "16x", "16x"}},
                   "FILTRO ANISOTRÓPICO", "ANISOTROPIC FILTERING", "Mantém asfalto e fachadas nítidos em ângulos inclinados.",
@@ -1242,7 +1251,8 @@ namespace screens
         case 3: // INTERFACE
             section("IDIOMA", "LANGUAGE");
             // without its text file, Portuguese covers the menus and the game's own text stays in English
-            static const bool ptText = std::filesystem::exists(app.root / "assets" / "lang" / "portuguese.gxt");
+            static const bool ptText = std::filesystem::exists(app.root / "assets" / "lang" / "portuguese.gxt") ||
+                                       std::filesystem::exists(app.root / "launcher" / "assets" / "lang" / "portuguese.gxt");
             cycle("#lang", "Idioma do jogo e menus", "Game & Menu Language", s.game_language,
                   {{0, "English", "English"},
                    {1, "Français", "Français"},
@@ -1289,6 +1299,14 @@ namespace screens
                   "TAMANHO DAS FONTES", "FONT SCALE",
                   "Acessibilidade: ajusta a escala de textos, listas e avisos em todos os menus.",
                   "Accessibility: adjusts the scale of text, lists and prompts across all menus.");
+            cycle("#asp", "Proporção da tela", "Aspect Ratio", s.display_aspect,
+                  {{0, "Automático", "Auto"}, {169, "16:9", "16:9"}, {219, "21:9", "21:9"}, {43, "4:3", "4:3"}},
+                  "PROPORÇÃO DA TELA", "ASPECT RATIO", "Define a proporção de exibição do viewport.",
+                  "Sets the viewport display aspect ratio.");
+            cycle("#hud", "Layout do HUD", "HUD Layout", s.display_hud,
+                  {{0, "Esticado", "Stretched"}, {1, "Centralizado 4:3", "Centered 4:3"}, {2, "Widescreen", "Widescreen"}},
+                  "LAYOUT DO HUD", "HUD LAYOUT", "Widescreen mantém radar, dinheiro e armas perfeitamente proporcionais.",
+                  "Widescreen keeps radar, cash and weapon HUD elements unstretched.");
             cycle("#prm", "Ícones de botões", "Button Prompts", s.button_prompts,
                   {{1, "Automático", "Auto"}, {2, "PlayStation", "PlayStation"}, {3, "Xbox", "Xbox"}, {4, "Teclado", "Keyboard"}},
                   "ÍCONES DE BOTÕES", "BUTTON PROMPTS", "Escolhe qual família de ícones de botão aparece na interface.",
@@ -1309,6 +1327,11 @@ namespace screens
                    "On: as in the game, the camera swings back behind the vehicle shortly after you stop moving the mouse. "
                    "Off: no spring - the camera keeps pointing where it is and does not turn with the vehicle; only the mouse "
                    "moves it. Looking back or leaving the vehicle releases it.");
+            section("CÂMERA LIVRE (F6)", "FREE CAMERA (F6)");
+            slider("#fcs", "Velocidade da câmera livre", "Free Camera Speed", s.free_cam_speed, 25, 400, 25, "%",
+                   "VELOCIDADE DA CÂMERA LIVRE", "FREE CAMERA SPEED",
+                   "Multiplicador de velocidade de deslocamento quando a Câmera Livre (F6) está ativa.",
+                   "Movement speed multiplier while Free Camera (F6) is active.");
             break;
 
         default: // ÁUDIO

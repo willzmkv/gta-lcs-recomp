@@ -249,6 +249,7 @@ void write_locked() {
             << "fps_limit=" << cfg.display_fps << "\n"
             << "vsync=" << cfg.display_vsync << "\n"
             << "msaa=" << cfg.display_msaa << "\n"
+            << "scale=" << cfg.display_scale << "\n"
             << "aniso=" << cfg.display_aniso << "\n"
             << "hd_radius=" << cfg.world_hd_radius << "\n"
             << "view_distance=" << cfg.view_distance << "\n"

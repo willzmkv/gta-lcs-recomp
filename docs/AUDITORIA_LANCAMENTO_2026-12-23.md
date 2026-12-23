@@ -94,7 +94,7 @@ mais borrado; a hipótese é o driver por software, a confirmar no notebook.
 | 6 | `libGame.so` não era conferido | corrigido: outra versão é recusada, com mensagem |
 | 7 | Falhas ao abrir eram mudas | corrigido: mensagem em português ou inglês |
 | 8 | Pasta sem permissão de escrita | corrigido: o jogo avisa e não abre |
-| 9 | Dez opções sem efeito | volume, música, pular abertura e as duas chaves de mods funcionam; as outras cinco saíram |
+| 9 | Dez opções sem efeito | todas funcionam: volume, música, pular abertura, mods, MSAA, resolução interna, proporção, layout do HUD e câmera livre (F6) |
 | 10 | Arte do launcher | não é bloqueio: é do usuário, feita por fã |
 | 11 | Licenças das bibliotecas | corrigido: `THIRD_PARTY_LICENSES.txt` vai no pacote. O código da versão precisa estar público (GPLv3) |
 | 12 | Fechamentos de 18/12 (`abort` em `ucrtbase.dll`) | causa não confirmada |
@@ -116,9 +116,8 @@ carregamento, e a parada 5 do benchmark, que ficava dentro da água.
   botão do mouse num evento de teclado saiu.
 - Vídeos dependem do `ffmpeg` instalado (`tools/build.py --check-deps` avisa).
 - Estouro de pilha fora da thread principal não gera relatório.
-- `tools/build_appimage.py` ainda empacota um `lcs` pronto, contra a decisão acima: refazer ou remover na fase do Linux.
-- No AppImage, o launcher chama `update.py install` (`launcher/model/tasks.cpp`), comando que o `update.py` não tem.
-- O launcher não foi compilado no Linux depois das mudanças de 23/12.
+- Corrigido: o AppImage leva o launcher e o código do port, nunca o `lcs` (`tools/build_appimage.py`, chamado pelo
+  `release.py`), e o `update.py` tem `install`.
 - O trabalho do notebook segue **sem commit** (47 entradas no `git status`): se o disco falhar, some.
 
 ### 4.4 Manutenção
@@ -133,8 +132,8 @@ carregamento, e a parada 5 do benchmark, que ficava dentro da água.
 |---|---|---|
 | Ultrawide | funciona (testado em 3818×1492) | — |
 | Latência | D3D12 com swapchain de espera; Vulkan sem | `VK_KHR_present_wait` |
-| Antisserrilhado | não existe (a opção MSAA, que não fazia nada, saiu) | começar por SMAA ou FXAA, que não mexem nos passes PS2; MSAA depois |
-| Escala interna | não existe (a opção, que não fazia nada, saiu) | a GPU sobra: ligar supersampling de 1,5× e 2× dá ganho visível a custo baixo |
+| Antisserrilhado | MSAA 2x, 4x e 8x em D3D12 e Vulkan | — |
+| Escala interna | 2x, 3x e 4x a janela em D3D12 e Vulkan | — |
 | HDR e VRR | não verificados | VRR: testar em tela cheia. HDR: depois do lançamento |
 | Vários núcleos | a CPU inteira fica em 6,5% | seção 7: é onde está o FPS |
 | Portáteis (Steam Deck) | não testado | depois do Linux |

@@ -101,7 +101,7 @@ namespace launcher
     GraphicsPreset recommendPreset(const HardwareInfo &hw, std::string &why)
     {
         // each part's ceiling: 0 Original (PS2), 1 Low, 2 Medium, 3 High. The heavy settings are the
-        // resolution (the graphics card) and the detailed city and population (the game thread: the
+        // resolution and MSAA (the graphics card) and the detailed city and population (the game thread: the
         // processor), so each preset is taken one step below what the part could just about hold.
         int gpu = 2; // no card read (Linux): Medium
         if (!hw.gpuName.empty())

@@ -17,6 +17,10 @@ ser sobrescritos.
 | `display.vsync` | 0..1 | V-Sync |
 | `display.fps_counter` | 0..2 | Desligado, simples, detalhado |
 | `display.renderer` | 0..1 | 0 = Direct3D 12, 1 = Vulkan. Lido ao abrir o jogo; se a API escolhida não iniciar, o jogo usa a outra. `LCS_RENDERER=d3d12` ou `vulkan` vale por cima. No Linux só existe Vulkan |
+| `display.msaa` | 1, 2, 4, 8 | Antisserrilhamento da cena 3D (1 = desligado; padrão 4) |
+| `display.scale` | 0..4 | Resolução interna: 0 = a da janela (padrão), N = N vezes a da janela em cada direção |
+| `display.aspect` | 0, 169, 219, 43 | Proporção da imagem: automática, 16:9, 21:9, 4:3 |
+| `display.hud` | 0..2 | Layout do HUD: esticado, 4:3 centralizado, widescreen (padrão) |
 | `display.aniso` | 0..16 | Filtro anisotrópico das texturas com mips (0 = trilinear; padrão 16) |
 | `display.skip_intro` | 0..1 | Pular vídeos de abertura |
 
@@ -64,7 +68,7 @@ e gravadas no perfil de controles `gtalcs/controls.ini` a cada troca.
 | `enhance.subtitle_font` | 0..1 | Original / Oswald |
 | `enhance.subtitle_outline`, `_size`, `_shadow`, `_background`, `_colour` | — | Estilo de legenda |
 | `ui.font_scale` | 90..140 | Escala da fonte dos menus |
-| `game.language` | 0..7 | EN, FR, DE, IT, ES, RU, JA, PT-BR. Em PT-BR os textos do jogo vêm de `assets/lang/portuguese.gxt`; sem ele, só os menus ficam em português |
+| `game.language` | 0..7 | EN, FR, DE, IT, ES, RU, JA, PT-BR. Em PT-BR os textos do jogo vêm de `assets/lang/portuguese.gxt`, se existir, ou do que acompanha o port, `launcher/assets/lang/portuguese.gxt` (tradução da comunidade "Tradução Definitiva GTA LCS Android", extraída com `tools/extract_ptbr_gxt.py`) |
 | `mods.enabled` | 0..1 | Todos os arquivos de `modloader/` |
 
 ## Câmera livre (F6)
@@ -74,12 +78,18 @@ espaço sobe, Q desce, o mouse olha, Shift x4, Ctrl x0,25, Z/X afasta/aproxima; 
 (sobe/desce), A rápido, B lento, direcional cima/baixo zoom. O jogo continua e o personagem fica parado. É outra coisa a
 câmera do mouse em volta do personagem e do veículo (`camera.vehicle_recenter`), que não mudou.
 
-## Opções de volta, ainda sem código (em andamento desde 2026-12-23)
+## Antisserrilhamento, resolução interna, proporção e HUD
 
-`display.aspect` (0, 169, 219, 43), `display.hud` (0..2), `display.scale` (0..4) e `display.msaa` (1..8) voltaram a ser
-lidas e gravadas, mas **ainda não mudam a imagem** e não aparecem nos menus. Plano: alvo de cena próprio (janela x
-escala, N amostras) resolvido logo antes de `Display::ClearDepthOnly`, onde já entra o passe do PS2; proporção ajustada
-em `compute_guest_dimensions`, com barras pretas; HUD pelos botões do `Touchscreen` e pelos ganchos de `CHud`.
+As quatro valem na hora, no jogo, em Direct3D 12 e em Vulkan.
+
+- `display.msaa` e `display.scale`: a cena 3D é desenhada num alvo próprio (janela x escala, N amostras) e reduzida para a
+  janela antes do visual de PS2 e do HUD, que continuam na resolução da janela. Se a placa não tiver a contagem de
+  amostras, o tamanho ou a memória, o jogo usa a combinação mais próxima que couber e escreve `Scene:` no registro. Com
+  MSAA 1 e escala 0 a cena vai direto para a janela, como antes. Código: `src/graphics/scene_target.h`.
+- `display.aspect`: a imagem do jogo fica com essa proporção, centralizada, com barras pretas no resto da janela.
+- `display.hud`: 0 estica o layout 4:3 até as bordas (o radar fica oval), 1 mantém as proporções dentro de uma área 4:3 no
+  meio, 2 mantém as proporções nas bordas da imagem (padrão). Mensagens grandes centralizadas não mudam. Código:
+  `src/game/lcs_hud_layout.*`.
 
 ## Chaves antigas
 
