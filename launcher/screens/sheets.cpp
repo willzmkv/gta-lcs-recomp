@@ -1116,8 +1116,15 @@ namespace screens
 
         case 2: // GRÁFICOS
             section("RENDERIZADOR & QUALIDADE", "RENDERER & QUALITY");
-            cycle("#ren", "API gráfica", "Graphics API", s.display_renderer, {{0, "Direct3D 12", "Direct3D 12"}}, "API GRÁFICA",
-                  "GRAPHICS API", "O port renderiza em Direct3D 12. Um renderizador Vulkan ainda não existe neste port.", "The port renders with Direct3D 12. A Vulkan renderer does not exist in this port yet.");
+            cycle("#ren", "API gráfica", "Graphics API", s.display_renderer,
+#if defined(_WIN32)
+                  {{0, "Direct3D 12", "Direct3D 12"}, {1, "Vulkan", "Vulkan"}},
+#else
+                  {{1, "Vulkan", "Vulkan"}},
+#endif
+                  "API GRÁFICA", "GRAPHICS API",
+                  "Qual API desenha o jogo. A imagem é a mesma nas duas; troque se uma delas falhar ou travar no seu computador. Vale na próxima vez que o jogo abrir.",
+                  "Which API draws the game. The picture is the same with both; switch if one fails or stutters on your PC. Takes effect the next time the game starts.");
             cycle("#msaa", "Antisserrilhamento (MSAA)", "Anti-Aliasing (MSAA)", s.display_msaa,
                   {{1, "Desligado", "Off"}, {2, "2x MSAA", "2x MSAA"}, {4, "4x MSAA", "4x MSAA"}, {8, "8x MSAA", "8x MSAA"}},
                   "ANTISSERRILHAMENTO", "ANTI-ALIASING", "Suaviza bordas serrilhadas em veículos, prédios e postes.",

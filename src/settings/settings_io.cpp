@@ -35,7 +35,7 @@ constexpr Key kKeys[] = {
     {"enhance.subtitle_shadow", &RuntimeSettings::subtitle_shadow, 0, 1},
     {"enhance.subtitle_background", &RuntimeSettings::subtitle_background, 0, 100},
     {"enhance.subtitle_colour", &RuntimeSettings::subtitle_colour, 0, 1},
-    {"display.renderer", &RuntimeSettings::display_renderer, 0, 0}, // Direct3D 12 only (no Vulkan backend yet)
+    {"display.renderer", &RuntimeSettings::display_renderer, 0, 1},
     {"display.scale", &RuntimeSettings::display_scale, 0, 8},
     {"display.msaa", &RuntimeSettings::display_msaa, 1, 8},
     {"display.aniso", &RuntimeSettings::display_aniso, 0, 16},

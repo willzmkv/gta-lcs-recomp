@@ -247,10 +247,15 @@ namespace ui
             case 1: // Graphics
             {
                 sectionHeader("RENDERER & IPAD HD ENHANCEMENTS");
-                // Direct3D 12 only: the Vulkan backend (src/graphics/r_vulkan) is an empty stub so far
-                static const char *kRenOpts[] = {"Direct3D 12"};
-                static const int kRenVals[] = {0};
-                cycleRow("##ren", "Graphics Backend", s.display_renderer, kRenOpts, kRenVals, 1, "The port renders with Direct3D 12. A Vulkan renderer does not exist in this port yet.");
+                // Linux builds have Vulkan alone; whatever is saved, the game falls back to a renderer that starts
+#if defined(LCS_PLATFORM_WINDOWS)
+                static const char *kRenOpts[] = {"Direct3D 12", "Vulkan"};
+                static const int kRenVals[] = {0, 1};
+#else
+                static const char *kRenOpts[] = {"Vulkan"};
+                static const int kRenVals[] = {1};
+#endif
+                cycleRow("##ren", "Graphics Backend", s.display_renderer, kRenOpts, kRenVals, static_cast<int>(std::size(kRenVals)), "Which API draws the game. The picture is the same with both; switch if one fails or stutters on your PC. Takes effect the next time the game starts.");
 
                 static const char *kMsaaOpts[] = {"Off", "2x MSAA", "4x MSAA", "8x MSAA"};
                 static const int kMsaaVals[] = {1, 2, 4, 8};

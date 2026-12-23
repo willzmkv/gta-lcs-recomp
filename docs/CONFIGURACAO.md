@@ -18,7 +18,7 @@ ser sobrescritos.
 | `display.fps` | 0..500 | Limite de FPS (0 = sem limite / V-Sync) |
 | `display.vsync` | 0..1 | V-Sync |
 | `display.fps_counter` | 0..2 | Desligado, simples, detalhado |
-| `display.renderer` | 0..2 | 0 = Direct3D 12, 1 = Vulkan (backend Vulkan ainda é esqueleto) |
+| `display.renderer` | 0..1 | 0 = Direct3D 12, 1 = Vulkan. Lido ao abrir o jogo; se a API escolhida não iniciar, o jogo usa a outra. `LCS_RENDERER=d3d12` ou `vulkan` vale por cima. No Linux só existe Vulkan |
 | `display.scale` | 0..8 | Escala interna (0 = igual à janela) |
 | `display.msaa` | 1..8 | MSAA |
 | `display.aniso` | 0..16 | Filtro anisotrópico das texturas com mips (0 = trilinear; padrão 16) |

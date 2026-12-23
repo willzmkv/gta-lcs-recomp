@@ -23,7 +23,7 @@ struct RuntimeSettings {
     int subtitle_colour = 0;      // 0=Game's, 1=White
 
     // Graphics
-    int display_renderer = 0;     // 0 = Direct3D 12 (the only renderer: src/graphics/r_vulkan is an empty stub)
+    int display_renderer = 0;     // 0 = Direct3D 12, 1 = Vulkan (read when the game starts)
     int display_scale = 0;        // 0 = Match Window, 1..4
     int display_msaa = 4;         // 1, 2, 4, 8
     int display_aniso = 16;       // 0, 2, 4, 8, 16

@@ -2714,11 +2714,16 @@ namespace ui
             case 4: // GRÁFICOS & MUNDO
             {
                 section("RENDERIZADOR & QUALIDADE");
-                // Direct3D 12 only: the Vulkan backend (src/graphics/r_vulkan) is an empty stub so far
-                static const char *kRenO[] = {"Direct3D 12"};
-                static const int kRenV[] = {0};
-                cycleRow("##ren", "API gráfica", cfg.display_renderer, kRenO, kRenV, 1,
-                         "API GRÁFICA", "O port renderiza em Direct3D 12. Um renderizador Vulkan ainda não existe neste port.");
+                // Linux builds have Vulkan alone; whatever is saved, the game falls back to a renderer that starts
+#if defined(LCS_PLATFORM_WINDOWS)
+                static const char *kRenO[] = {"Direct3D 12", "Vulkan"};
+                static const int kRenV[] = {0, 1};
+#else
+                static const char *kRenO[] = {"Vulkan"};
+                static const int kRenV[] = {1};
+#endif
+                cycleRow("##ren", "API gráfica", cfg.display_renderer, kRenO, kRenV, static_cast<int>(std::size(kRenV)),
+                         "API GRÁFICA", "Qual API desenha o jogo. A imagem é a mesma nas duas; troque se uma delas falhar ou travar no seu computador. Vale na próxima vez que o jogo abrir.");
                 static const char *kMsaaO[] = {"Desligado", "2x MSAA", "4x MSAA", "8x MSAA"};
                 static const int kMsaaV[] = {1, 2, 4, 8};
                 cycleRow("##msaa", "Antisserrilhamento (MSAA)", cfg.display_msaa, kMsaaO, kMsaaV, 4,

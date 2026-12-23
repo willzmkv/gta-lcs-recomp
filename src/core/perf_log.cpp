@@ -260,7 +260,7 @@ void write_locked() {
             << "ipad_shadows=" << cfg.ipad_shadows << "\n"
             << "stochastic_textures=" << cfg.stochastic_textures << "\n"
             << "ps2_pipeline=" << cfg.ps2_pipeline << "\n"
-            << "renderer=" << cfg.display_renderer << "\n";
+            << "renderer=" << (std::string_view(s.api) == "Vulkan" ? 1 : 0) << "\n"; // the one that ran, not the one asked for
     }
     std::error_code ec;
     std::filesystem::rename(tmp, path, ec);
