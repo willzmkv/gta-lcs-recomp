@@ -169,7 +169,7 @@ struct SamplerKeyHash {
 struct DescSetKey {
     uint32_t views[kMaxSamplers]{};
     VkSampler samplers[kMaxSamplers]{};
-    VkBuffer ubo0_buffer = VK_NULL_HANDLE; // the upload chunk that holds the draw's uniforms
+    VkBuffer ubo0_buffer = VK_NULL_HANDLE; // the upload chunk with the draw's uniforms (freeing one resets the sets)
     uint32_t ubo0_range = 0;
     uint32_t sto_mask = 0;
 };
@@ -503,6 +503,7 @@ MainTarget main_target();
 
 // Rendering pass helpers (vulkan_backend.cpp)
 void upload_color_grading(FrameContext& f);
+void reset_descriptor_sets(FrameContext& f); // forgets every set of a frame the GPU is done with
 bool ensure_frame_open(); // Direct3D 12 opens a frame on the first draw outside one: so does this backend
 void ensure_rendering_begun(); // g_vk.active describes the pass; it stays closed when the target is not ready
 void end_rendering_if_active();

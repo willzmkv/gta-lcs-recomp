@@ -318,6 +318,7 @@ void begin_frame_uploads(FrameContext& frame) {
     // A busy frame (a new island) grows the uploads; the extra chunks go after five quiet seconds or so.
     if (frame.chunks.size() > 1 && frame.chunk_idx + 1 < frame.chunks.size()) {
         if (++frame.idle_chunk_frames > 150) {
+            reset_descriptor_sets(frame); // some point to it, and a later chunk may get the same handle
             vmaDestroyBuffer(g_vk.allocator, frame.chunks.back().buffer, frame.chunks.back().alloc);
             frame.chunks.pop_back();
             frame.idle_chunk_frames = 0;

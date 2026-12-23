@@ -5796,16 +5796,25 @@ int main(int argc, char* argv[]) {
     }
 
     lcs::audio::shutdown_audio_system();
+#if defined(LCS_HAS_GPU_BACKEND)
+    const bool gpu_lost = lcs::graphics::gfx::device_lost();
+#else
+    const bool gpu_lost = false;
+#endif
     lcs::graphics::RenderBridge::instance().shutdown();
     if (!headless) {
         lcs::graphics::destroy_game_window();
     }
+    if (gpu_lost) {
+        lcs::show_fatal_message("The graphics card stopped responding and the game had to close.\n\n"
+                                "If it happens again, update the graphics driver or choose the other graphics API in the settings.");
+    }
 
 #if defined(_WIN32)
     timeEndPeriod(1);
-    ExitProcess(0);
+    ExitProcess(gpu_lost ? 1 : 0);
 #else
-    _exit(0);
+    _exit(gpu_lost ? 1 : 0);
 #endif
     return 0;
 }

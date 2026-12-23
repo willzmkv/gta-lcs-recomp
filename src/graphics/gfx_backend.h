@@ -59,6 +59,14 @@ inline bool init_device(void* window, uint32_t w, uint32_t h) {
 }
 inline void shutdown() { LCS_GFX_CALL(shutdown_d3d12(), shutdown_vulkan()); }
 inline bool is_initialized() { LCS_GFX_CALL(is_d3d12_initialized(), is_vulkan_initialized()); }
+// True when the game is closing because the GPU stopped answering (Vulkan only: Direct3D 12 does not check yet).
+inline bool device_lost() {
+#if defined(LCS_ENABLE_VULKAN)
+    return active_backend() == RenderBackend::Vulkan && vulkan::is_vulkan_device_lost();
+#else
+    return false;
+#endif
+}
 
 inline void wait_frame_latency() { LCS_GFX_CALL(wait_d3d12_frame_latency(), wait_vulkan_frame_latency()); }
 inline void begin_frame() { LCS_GFX_CALL(begin_d3d12_frame(), begin_vulkan_frame()); }

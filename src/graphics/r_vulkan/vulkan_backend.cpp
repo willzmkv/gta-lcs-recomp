@@ -49,7 +49,7 @@ const char* result_name(VkResult r) {
 }
 
 // The GPU stopped answering (driver crash or update, overclock, reset). Nothing can be drawn any more:
-// say so and close the game the normal way, so that the settings are saved.
+// say so and close the game the normal way, so that the settings are saved (main tells the player why).
 void on_device_lost() {
     if (g_vk.device_lost) return;
     g_vk.device_lost = true;
@@ -511,6 +511,8 @@ void refresh_targets() {
     if (resized || !g_vk.main_depth.image) {
         create_main_depth(g_vk.main_extent.width, g_vk.main_extent.height);
         retire_texture_image(g_vk.main_color);
+    }
+    if (g_vk.viewport.width <= 0.0f) { // the first time; a resize already set the bridge's letterboxed viewport
         g_vk.viewport = {0.0f, 0.0f, static_cast<float>(g_vk.main_extent.width),
                          static_cast<float>(g_vk.main_extent.height), 0.0f, 1.0f};
         g_vk.scissor = {{0, 0}, g_vk.main_extent};
@@ -814,6 +816,13 @@ bool vk_check(VkResult result, const char* what) {
     return false;
 }
 
+void reset_descriptor_sets(FrameContext& f) {
+    for (const VkDescriptorPool pool : f.desc_pools) vkResetDescriptorPool(g_vk.device, pool, 0);
+    f.desc_pool_idx = 0;
+    f.desc_cache.clear();
+    f.last_desc_valid = false;
+}
+
 // b1 of every shader: the colour grading, and in w which textures use stochastic sampling (one copy per value).
 void upload_color_grading(FrameContext& f) {
     const size_t stride = uniform_alignment();
@@ -937,7 +946,11 @@ void begin_vulkan_frame() {
 
     g_vk.image_acquired = acquire_image(f);
     if (g_vk.targets_dirty && !g_vk.image_acquired) refresh_targets(); // off screen or minimised: the new size
-    if (g_vk.device_lost || !g_vk.main_depth.image) return;
+    if (g_vk.device_lost) return;
+    if (!g_vk.main_depth.image) {
+        on_device_lost(); // no memory for the depth buffer
+        return;
+    }
     if (!g_vk.image_acquired && !g_vk.offscreen_only) {
         std::this_thread::sleep_for(std::chrono::milliseconds(5)); // nothing paces a minimised window
     }
@@ -957,18 +970,17 @@ void begin_vulkan_frame() {
     if (g_vk.image_acquired) g_vk.swapchain_layouts[g_vk.current_image_index] = VK_IMAGE_LAYOUT_UNDEFINED;
 
     vkResetCommandPool(g_vk.device, f.cmd_pool, 0);
-    if (f.desc_cache.full()) {
-        for (const VkDescriptorPool pool : f.desc_pools) vkResetDescriptorPool(g_vk.device, pool, 0);
-        f.desc_pool_idx = 0;
-        f.desc_cache.clear();
-    }
+    if (f.desc_cache.full()) reset_descriptor_sets(f);
     f.dyn_buf_cache.clear();
     f.last_desc_valid = false;
     f.upload_cmd_open = false;
 
     VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-    if (!vk_check(vkBeginCommandBuffer(f.cmd, &bi), "vkBeginCommandBuffer")) return;
+    if (!vk_check(vkBeginCommandBuffer(f.cmd, &bi), "vkBeginCommandBuffer")) {
+        on_device_lost(); // no memory left; the acquired image cannot be given back either
+        return;
+    }
 
     g_vk.frame_active = true;
     g_vk.rendering_active = false;
@@ -1126,6 +1138,7 @@ void shutdown_vulkan() {
 }
 
 bool is_vulkan_initialized() { return g_vk.initialized; }
+bool is_vulkan_device_lost() { return g_vk.device_lost; }
 
 void set_vulkan_screenshot_request(const char* filepath) {
     if (filepath && filepath[0] != '\0') g_vk.screenshot_path = filepath;

@@ -90,6 +90,7 @@ void set_vulkan_video_frame(uint32_t width, uint32_t height, const void* rgba_pi
 void clear_vulkan_video_frame();
 void shutdown_vulkan();
 bool is_vulkan_initialized();
+bool is_vulkan_device_lost(); // the GPU stopped answering: the game is closing
 void set_vulkan_screenshot_request(const char* filepath);
 void set_vulkan_pre_overlay_hook(std::function<void()> hook);
 bool capture_vulkan_thumbnail(uint32_t out_w, uint32_t out_h,
