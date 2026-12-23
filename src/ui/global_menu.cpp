@@ -2967,6 +2967,10 @@ namespace ui
                 static const int kPrmV[] = {1, 2, 3, 4};
                 cycleRow("##prm", "Ícones de botões", cfg.button_prompts, kPrmO, kPrmV, 4,
                          "ÍCONES DE BOTÕES", "Escolhe qual família de ícones de botão aparece na interface.");
+                static const char *kPstO[] = {"Kenney", "Clássico"};
+                static const int kPstV[] = {0, 1};
+                cycleRow("##pst", "Estilo dos ícones", cfg.prompt_style, kPstO, kPstV, 2,
+                         "ESTILO DOS ÍCONES", "Kenney: ícones modernos e coloridos para cada controle e tecla. Clássico: os botões desenhados no estilo do próprio jogo.");
                 static const char *kCntO[] = {"Desligado", "Simples", "Detalhado"};
                 static const int kCntV[] = {0, 1, 2};
                 cycleRow("##fpsc", "Contador de FPS", cfg.display_fps_counter, kCntO, kCntV, 3,

@@ -1417,6 +1417,10 @@ namespace screens
                   {{1, "Automático", "Auto"}, {2, "PlayStation", "PlayStation"}, {3, "Xbox", "Xbox"}, {4, "Teclado", "Keyboard"}},
                   "ÍCONES DE BOTÕES", "BUTTON PROMPTS", "Escolhe qual família de ícones de botão aparece na interface.",
                   "Selects which controller or keyboard prompt family appears across the UI.");
+            cycle("#pst", "Estilo dos ícones", "Icon Style", s.prompt_style,
+                  {{0, "Kenney", "Kenney"}, {1, "Clássico", "Classic"}}, "ESTILO DOS ÍCONES", "ICON STYLE",
+                  "Kenney: ícones modernos e coloridos para cada controle e tecla. Clássico: os botões desenhados no estilo do próprio jogo.",
+                  "Kenney: modern coloured icons for every controller and key. Classic: the buttons drawn in the game's own style.");
             cycle("#fpsc", "Contador de FPS", "FPS Counter", s.display_fps_counter,
                   {{0, "Desligado", "Off"}, {1, "Simples", "Simple"}, {2, "Detalhado", "Detailed"}}, "CONTADOR DE FPS",
                   "FPS COUNTER", "Exibe a taxa de quadros e tempo de frame no canto superior direito.",

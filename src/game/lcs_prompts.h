@@ -1,6 +1,8 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
+#include <vector>
 
 namespace lcs::cpu {
 class ElfImage;
@@ -19,6 +21,15 @@ enum class PromptDevice {
 // zero external Kenney PNG dependencies). Automatically switches all 20 GTA: LCS tut_controller_*
 // HUD/tutorial prompt sprites between Keyboard+Mouse (reflecting live controls.ini keybinds and
 // on-foot / vehicle / menu context) and PlayStation / Xbox / Switch controller icons.
+//
+// The menus and the help texts use the same drawings with enhance.prompt_style = 1 (Classic).
+
+constexpr int kClassicPromptSize = 128;
+// A button or key drawn in the classic style, RGBA with kClassicPromptSize on each side; null when it cannot be drawn.
+// `platform` as in ui::assets::inputPromptTexture (0 Xbox, 1 and 2 PlayStation, 3 keyboard, 4 Switch) and `key` as
+// ui::assets::promptKeyForToken returns it. UI thread only; the pointer stays valid.
+const std::vector<uint8_t>* classic_prompt(int platform, const std::string& key);
+
 class LCSPrompts {
 public:
     static LCSPrompts& instance();

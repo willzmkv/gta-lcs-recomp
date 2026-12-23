@@ -473,8 +473,7 @@ VkLabel vkToLabel(int vk) {
     }
 }
 
-void drawVkPrompt(Canvas& c, int vk) {
-    const VkLabel l = vkToLabel(vk);
+void drawKey(Canvas& c, const VkLabel& l) {
     if (l.mouse_lit > 0) {
         drawMouseIcon(c, 0.5f, 0.5f, 0.96f, l.mouse_lit, -1, false);
         return;
@@ -486,6 +485,8 @@ void drawVkPrompt(Canvas& c, int vk) {
     const float x1 = wide ? 0.96f : 0.92f;
     drawKeycapRect(c, x0, y0, x1, y1, l.text, l.arrow);
 }
+
+void drawVkPrompt(Canvas& c, int vk) { drawKey(c, vkToLabel(vk)); }
 
 // Bleed RGB into transparent pixels so bilinear filtering never produces dark fringes.
 std::vector<uint8_t> finalizeCanvasRGBA8(const Canvas& c) {
@@ -550,7 +551,7 @@ std::vector<uint8_t> finalizeCanvasRGBA8(const Canvas& c) {
     return out;
 }
 
-constexpr int kPromptTexSize = 128;
+constexpr int kPromptTexSize = kClassicPromptSize;
 
 const std::vector<uint8_t>& renderCachedSpec(const std::string& spec) {
     static std::unordered_map<std::string, std::vector<uint8_t>> s_cache;
@@ -568,6 +569,12 @@ const std::vector<uint8_t>& renderCachedSpec(const std::string& spec) {
         drawMouseIcon(c, 0.5f, 0.5f, 0.80f, 0, -1, true);
     } else if (spec == "kb:scroll") {
         drawMouseIcon(c, 0.5f, 0.5f, 0.96f, 3, -1, false);
+    } else if (spec.rfind("kb:key:", 0) == 0) {
+        drawKey(c, {spec.substr(7), -1, 0});
+    } else if (spec.rfind("kb:arrow:", 0) == 0) {
+        drawKey(c, {"", spec[9] - '0', 0});
+    } else if (spec.rfind("kb:mouse:", 0) == 0) {
+        drawKey(c, {"", -1, spec[9] - '0'});
     } else if (spec.rfind("kb:vk:", 0) == 0) {
         drawVkPrompt(c, std::atoi(spec.c_str() + 6));
     } else if (spec.rfind("pad:", 0) == 0) {
@@ -595,6 +602,12 @@ const std::vector<uint8_t>& renderCachedSpec(const std::string& spec) {
             drawPillSquare(c, dev == PromptDevice::Xbox ? "MENU" : (dev == PromptDevice::Switch ? "+" : "START"), false);
         } else if (btn == "back") {
             drawPillSquare(c, dev == PromptDevice::Xbox ? "VIEW" : (dev == PromptDevice::Switch ? "-" : "SELECT"), false);
+        } else if (btn == "touchpad") {
+            drawPillSquare(c, "TOUCH", false);
+        } else if (btn == "options") {
+            drawPillSquare(c, "OPTIONS", false);
+        } else if (btn == "dpad") {
+            drawDpad(c, 0);
         } else if (btn == "lstick") {
             drawStick(c, dev, true);
         } else if (btn == "rstick") {
@@ -725,6 +738,38 @@ uint32_t extractSpriteGLTexId(uint64_t sprite_ptr) {
 }
 
 } // namespace
+
+const std::vector<uint8_t>* classic_prompt(int platform, const std::string& key) {
+    static const std::unordered_map<std::string, const char*> kXbox = {
+        {"A", "south"}, {"B", "east"}, {"X", "west"}, {"Y", "north"}, {"LB", "l1"}, {"RB", "r1"}, {"LT", "l2"},
+        {"RT", "r2"}, {"L3", "l3"}, {"R3", "r3"}, {"LS", "lstick"}, {"RS", "rstick"}, {"VIEW", "back"},
+        {"MENU", "start"}, {"D-PAD", "dpad"}};
+    static const std::unordered_map<std::string, const char*> kPlayStation = {
+        {"X", "south"}, {"CIRCLE", "east"}, {"SQUARE", "west"}, {"TRIANGLE", "north"}, {"L1", "l1"}, {"R1", "r1"},
+        {"L2", "l2"}, {"R2", "r2"}, {"L3", "l3"}, {"R3", "r3"}, {"L", "lstick"}, {"R", "rstick"},
+        {"TOUCHPAD", "touchpad"}, {"OPTIONS", "options"}, {"SELECT", "back"}, {"START", "start"}, {"D-PAD", "dpad"}};
+    static const std::unordered_map<std::string, const char*> kSwitch = {
+        {"B", "south"}, {"A", "east"}, {"Y", "west"}, {"X", "north"}, {"L", "l1"}, {"R", "r1"}, {"ZL", "l2"},
+        {"ZR", "r2"}, {"L3", "l3"}, {"R3", "r3"}, {"LS", "lstick"}, {"RS", "rstick"}, {"MINUS", "back"},
+        {"PLUS", "start"}, {"D-PAD", "dpad"}};
+    static const std::unordered_map<std::string, const char*> kKeyboard = {
+        {"LMB", "kb:mouse:1"}, {"RMB", "kb:mouse:2"}, {"MMB", "kb:mouse:3"}, {"SCROLL", "kb:scroll"},
+        {"MOUSE", "kb:mouse_move"}, {"WASD", "kb:wasd"}, {"BACKSPACE", "kb:key:BKSP"},
+        {"UP", "kb:arrow:0"}, {"DOWN", "kb:arrow:1"}, {"LEFT", "kb:arrow:2"}, {"RIGHT", "kb:arrow:3"}};
+    if (key.empty()) return nullptr;
+    if (platform != 3) {
+        const bool xbox = platform == 0, nintendo = platform == 4;
+        const auto& names = xbox ? kXbox : nintendo ? kSwitch : kPlayStation;
+        if (const auto it = names.find(key); it != names.end())
+            return &renderCachedSpec(std::string("pad:") + (xbox ? "xbox:" : nintendo ? "switch:" : "ps:") + it->second);
+    }
+    if (const auto it = kKeyboard.find(key); it != kKeyboard.end()) return &renderCachedSpec(it->second);
+    // Any other key by its name, if the stroke font has every letter of it.
+    if (key.size() > 8) return nullptr;
+    for (const char ch : key)
+        if (!strokeFont().count(static_cast<char>(std::toupper(static_cast<unsigned char>(ch))))) return nullptr;
+    return &renderCachedSpec("kb:key:" + key);
+}
 
 LCSPrompts& LCSPrompts::instance() {
     static LCSPrompts s_inst;

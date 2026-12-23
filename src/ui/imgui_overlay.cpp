@@ -1435,6 +1435,19 @@ const RealTexture& inputPromptTexture(int platformPreset, const char* token) {
 
     k = promptKeyForToken(platformPreset, k.c_str());
 
+    if (lcs::settings::get().prompt_style == 1) {  // Classic: drawn by the port, uploaded on the first use
+        const std::string name = "classic:" + std::to_string(platformPreset) + ":" + k;
+        auto& textures = lcs::ui_overlay::g_prompt_textures;
+        auto it = textures.find(name);
+        if (it == textures.end()) {
+            lcs::ui_overlay::UploadedTexture ut;
+            if (const auto* px = lcs::game::classic_prompt(platformPreset, k))
+                lcs::ui_overlay::upload_rgba(px->data(), lcs::game::kClassicPromptSize, lcs::game::kClassicPromptSize, ut);
+            it = textures.emplace(name, std::move(ut)).first;
+        }
+        if (it->second.tex.valid()) return it->second.tex;
+    }
+
     const char* fname = nullptr;
     if (platformPreset == 0) { // Xbox (Monochrome Outline)
         if (k == "VIEW") fname = "xbox_button_view_outline.png";
