@@ -8,6 +8,7 @@
     python tools/build.py --build-dir DIR          build in DIR this time (tools/build_dir.py keeps one)
     python tools/build.py --clean                  delete the build's files (build logs and settings stay)
     python tools/build.py --check-deps             Linux: the missing packages and the command that installs them
+                                                   (with --launcher: those of the launcher too)
     python tools/build.py --install-deps           Linux: install them (the desktop's password prompt)
 
 Windows: Visual Studio 2022 or newer, or its Build Tools, with the C++ tools (tools/setup_vs.py installs them). Its own
@@ -87,13 +88,16 @@ LINUX_DEPS = [
       "pipewire libpulse alsa-lib")),
     ("gamepads", "pc:libudev dbus-1", ("libudev-dev libdbus-1-dev", "systemd-devel dbus-devel", "systemd-libs dbus")),
 ]
+# only to compile the launcher itself (--launcher): a release brings it compiled
+LAUNCHER_DEPS = [("fonts", "pc:freetype2 fontconfig", ("libfreetype-dev libfontconfig-dev", "freetype-devel fontconfig-devel",
+                                                       "freetype2 fontconfig"))]
 
 
-def linux_missing():
+def linux_missing(launcher=False):
     from linux_packages import family
     which = family()
     missing = []
-    for label, check, packages in LINUX_DEPS:
+    for label, check, packages in LINUX_DEPS + (LAUNCHER_DEPS if launcher else []):
         if check.startswith("pc:"):
             ok = bool(shutil.which("pkg-config")) and subprocess.run(
                 ["pkg-config", "--exists"] + check[3:].split()).returncode == 0
@@ -110,19 +114,19 @@ def packages_command(missing, elevate):
         " ".join(p for _, p in missing).split()
 
 
-def check_deps():
-    missing = [] if c.IS_WINDOWS else linux_missing()
+def check_deps(launcher=False):
+    missing = [] if c.IS_WINDOWS else linux_missing(launcher)
     for label, packages in missing:
         print("[deps] missing: %s (%s)" % (label, packages))
     print("[deps] " + ("install them with:\n    " + " ".join(packages_command(missing, "sudo")) if missing else "nothing missing"))
     return not missing
 
 
-def install_deps():
+def install_deps(launcher=False):
     if c.IS_WINDOWS:
         c.fail("--install-deps is for Linux (Windows: tools/setup_vs.py install)", "install_failed")
     c.stage("packages", tr("Instalando os pacotes da compilação", "Installing the packages the build needs"))
-    missing = linux_missing()
+    missing = linux_missing(launcher)
     if missing:
         terminal = " ".join(packages_command(missing, "sudo"))
         if not shutil.which("pkexec"):
@@ -133,7 +137,7 @@ def install_deps():
                       "The password prompt was cancelled; nothing was installed."), "elevation_denied")
         if code == 127:
             c.fail("no password prompt could be shown: run this in a terminal, then check again:\n    " + terminal, "no_polkit")
-        still = linux_missing()
+        still = linux_missing(launcher)
         if code != 0 or still:
             c.fail("the package manager ended with code %d; missing: %s" % (code, ", ".join(m[0] for m in still) or "-"),
                    "install_failed")
@@ -355,9 +359,9 @@ def main():
     opt = "quick" if a.quick else a.opt
     build_dir = os.path.abspath(a.build_dir) if a.build_dir else c.BUILD
     if a.check_deps:
-        sys.exit(0 if check_deps() else 1)
+        sys.exit(0 if check_deps(a.launcher) else 1)
     if a.install_deps:
-        install_deps()
+        install_deps(a.launcher)
     elif a.clean:
         clean(build_dir)
     elif a.launcher:
