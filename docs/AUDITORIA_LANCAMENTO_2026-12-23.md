@@ -117,7 +117,9 @@ carregamento, e a parada 5 do benchmark, que ficava dentro da água.
 - Vídeos dependem do `ffmpeg` instalado (`tools/build.py --check-deps` avisa).
 - Estouro de pilha fora da thread principal não gera relatório.
 - Corrigido: o AppImage leva o launcher e o código do port, nunca o `lcs` (`tools/build_appimage.py`, chamado pelo
-  `release.py`), e o `update.py` tem `install`.
+  `release.py`), e o `update.py` tem `install`. No notebook (CachyOS, Radeon integrada) o AppImage extraiu, compilou e
+  rodou o benchmark com janela escondida; no Ubuntu 24.04 (WSL) passou no autoteste.
+- Corrigido: Inter e Oswald, que vão no pacote, só eram usadas se estivessem instaladas no sistema (também no Windows).
 - O trabalho do notebook segue **sem commit** (47 entradas no `git status`): se o disco falhar, some.
 
 ### 4.4 Manutenção
@@ -213,7 +215,7 @@ As metas são alvos, não previsões.
 
 ### Fase 3 — Engasgos, FPS e imagem
 
-Troca de ilha → escala interna e SMAA → gravação paralela → funções nativas → texturas na GPU → PGO. Medir antes e
+Troca de ilha → gravação paralela → funções nativas → texturas na GPU → PGO. Medir antes e
 depois, em execuções intercaladas; reverter o que não atingir a meta.
 
 ### Fase 4 — Base
@@ -223,7 +225,7 @@ auditoria das missões; piloto em Rust.
 
 ## 9. O que está fraco ou não foi verificado
 
-**Não testado:** janela visível e tela cheia; NVIDIA, Intel e Windows 10; Linux em GPU real com este código; máquina
+**Não testado:** janela visível e tela cheia; NVIDIA, Intel e Windows 10; máquina
 limpa; missões completas; save e load em Vulkan; perda real de GPU
 (só simulada); controles e áudio.
 

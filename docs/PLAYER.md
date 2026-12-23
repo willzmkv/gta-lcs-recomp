@@ -31,6 +31,14 @@ STEP BY STEP
 6. Play.
 
 
+ON LINUX
+
+Download the .AppImage, allow it to run (the file's properties, or chmod +x) and open it. It needs a system from 2024 or
+newer (glibc 2.38), Python 3 and a graphics card with Vulkan 1.3; steps 3 to 6 are the same. The compiler comes from your
+distribution's packages: the launcher installs them with your password. The game is put together in
+~/.local/share/LCSRecomp/install. To see the game's videos, have ffmpeg installed.
+
+
 IF WINDOWS SAYS "WINDOWS PROTECTED YOUR PC"
 
 The launcher has no paid digital signature, so SmartScreen warns about it. Check that the file came from the
