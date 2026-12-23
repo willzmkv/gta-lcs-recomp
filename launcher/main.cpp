@@ -261,7 +261,7 @@ namespace
                           iniContent.find("custom.keep_me=42") != std::string::npos,
                       "GameConfig: lcs.ini load/save roundtrip preserves unknown keys");
 
-                // the old spellings come in as the game's keys; the Vice City Stories launcher's keys go
+                // the old spellings come in as the game's keys; keys the game does not have go
                 {
                     std::ofstream out(tmpIni, std::ios::binary | std::ios::trunc);
                     out << "world.vehicle_density=70\naudio.movie_volume=40\nmemory.streaming=30\npad.ds_police=1\n"
@@ -274,9 +274,9 @@ namespace
                 const std::string migrated((std::istreambuf_iterator<char>(migratedIn)), {});
                 auto has = [&](const char *line) { return migrated.find(line) != std::string::npos; };
                 check(has("world.traffic_density=70") && has("audio.music_volume=40") && has("mods.some_mod=0") &&
-                          !has("world.vehicle_density") && !has("memory.streaming") && !has("pad.ds_police") &&
-                          !has("display.timing") && has("world.streaming_memory=128"),
-                      "GameConfig: old spellings under the game's keys, the Vice City Stories launcher's keys dropped");
+                          !has("world.vehicle_density") && !has("memory.streaming") && has("pad.ds_police=1") &&
+                          has("display.timing=1") && has("world.streaming_memory=128"),
+                      "GameConfig: old spellings under the game's keys, the game's keys kept, the others dropped");
 
                 const fs::path modGood = tmpDir / "mod_good";
                 const fs::path modBad = tmpDir / "mod_bad";

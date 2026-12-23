@@ -4,6 +4,7 @@
 #include "shell.h"
 
 #include "model/controls_ini.h"
+#include "settings/settings_io.h"
 #include "model/perf.h"
 
 #include "model/os.h"
