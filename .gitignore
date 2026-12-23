@@ -42,12 +42,8 @@ converted_textures/
 /Tradução Definitiva GTA LCS Android/
 /Upscaled LCS Artworks/
 
-# Game imagery used by the launcher (extracted/upscaled from the game, or game maps)
-launcher/assets/characters/
+# Pictures copied from the game, for comparison only. The rest of launcher/assets is this project's own fan art.
 launcher/assets/characters_orig/
-launcher/assets/mainmenu/
-launcher/assets/menu_backdrop.png
-launcher/assets/liberty_city_hd_map.png
 /*.jpg
 /*.webp
 
@@ -62,6 +58,12 @@ saves/
 /perf_last.ini.tmp
 /launcher.ini
 /testwrite
+/perf_bench.ini
+/backups/
+/reports/
+/thumbs/
+/update/
+/.lcs-build-dir
 
 # Build directories
 /build/
