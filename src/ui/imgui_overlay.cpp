@@ -880,6 +880,12 @@ bool handle_win32_message(void* hwnd, uint32_t msg, uintptr_t wparam, intptr_t l
             }
             return true;
         }
+        if (wparam == VK_F6 && tr.is_in_gameplay()) {
+            auto& mtr = lcs::game::LCSTrainer::instance();
+            mtr.free_camera = !mtr.free_camera;
+            mtr.push_notice(mtr.free_camera ? "Câmera livre (F6): ON" : "Câmera livre (F6): OFF");
+            return true;
+        }
     }
 
     if (is_blocking_game_input()) {
@@ -1164,6 +1170,12 @@ bool handle_sdl_event(const void* sdl_event_ptr) {
         }
         if (ev.key.scancode == SDL_SCANCODE_F3 && tr.is_in_gameplay()) {
             lcs::ui_diag::toggle();
+            return true;
+        }
+        if (ev.key.scancode == SDL_SCANCODE_F6 && tr.is_in_gameplay()) {
+            auto& mtr = lcs::game::LCSTrainer::instance();
+            mtr.free_camera = !mtr.free_camera;
+            mtr.push_notice(mtr.free_camera ? "Câmera livre (F6): ON" : "Câmera livre (F6): OFF");
             return true;
         }
     }

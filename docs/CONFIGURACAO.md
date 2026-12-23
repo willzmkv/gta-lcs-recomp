@@ -67,9 +67,21 @@ e gravadas no perfil de controles `gtalcs/controls.ini` a cada troca.
 | `game.language` | 0..7 | EN, FR, DE, IT, ES, RU, JA, PT-BR. Em PT-BR os textos do jogo vêm de `assets/lang/portuguese.gxt`; sem ele, só os menus ficam em português |
 | `mods.enabled` | 0..1 | Todos os arquivos de `modloader/` |
 
+## Câmera livre (F6)
+
+`enhance.free_cam_speed` (25..400 %, 100 % = 20 m/s). F6 ou Trainer > Câmera liga e desliga. W/A/S/D movem, E ou
+espaço sobe, Q desce, o mouse olha, Shift x4, Ctrl x0,25, Z/X afasta/aproxima; no controle: analógicos, gatilhos
+(sobe/desce), A rápido, B lento, direcional cima/baixo zoom. O jogo continua e o personagem fica parado. É outra coisa a
+câmera do mouse em volta do personagem e do veículo (`camera.vehicle_recenter`), que não mudou.
+
+## Opções de volta, ainda sem código (em andamento desde 2026-12-23)
+
+`display.aspect` (0, 169, 219, 43), `display.hud` (0..2), `display.scale` (0..4) e `display.msaa` (1..8) voltaram a ser
+lidas e gravadas, mas **ainda não mudam a imagem** e não aparecem nos menus. Plano: alvo de cena próprio (janela x
+escala, N amostras) resolvido logo antes de `Display::ClearDepthOnly`, onde já entra o passe do PS2; proporção ajustada
+em `compute_guest_dimensions`, com barras pretas; HUD pelos botões do `Touchscreen` e pelos ganchos de `CHud`.
+
 ## Chaves antigas
 
-Chaves herdadas do launcher do Vice City Stories e as que o jogo oferecia sem cumprir
-(`display.aspect`, `display.hud`, `display.scale`, `display.msaa`, `enhance.free_cam_speed`) são
-ignoradas na leitura e apagadas do `lcs.ini` na próxima gravação. A lista está em `obsolete()`, em
-`src/settings/settings_io.cpp`. Desde 2026-12-23 toda chave desta página tem efeito.
+Chaves herdadas do launcher do Vice City Stories são ignoradas na leitura e apagadas do `lcs.ini` na próxima gravação.
+A lista está em `obsolete()`, em `src/settings/settings_io.cpp`.

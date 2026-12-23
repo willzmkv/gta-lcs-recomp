@@ -49,6 +49,7 @@
 #include "game/lcs_volume.h"
 #include "game/lcs_texture_loader.h"
 #include "game/lcs_speed_cam.h"
+#include "game/lcs_free_camera.h"
 #include "game/lcs_save_thumbs.h"
 #include "game/lcs_stochastic.h"
 #include "game/lcs_subtitles.h"
@@ -2024,6 +2025,7 @@ int main(int argc, char* argv[]) {
     lcs::game::install_texture_loader_fix(image_game, cpu);
     lcs::game::install_shadow_quality(image_game, cpu);
     lcs::game::install_speed_camera(image_game, cpu);
+    lcs::game::free_camera::install(image_game, cpu);
     lcs::game::install_stochastic_texture_hooks(image_game, cpu);
     lcs::game::save_thumbs::install(image_game, cpu);  // after physics timing: wraps its CHud::Draw wrapper
     lcs::subtitles::install_hooks(image_game, cpu);
@@ -2438,7 +2440,8 @@ int main(int argc, char* argv[]) {
                     s_prev_pad_start = pad_start;
                 }
                 const bool overlay_blocking = lcs::ui_overlay::is_blocking_game_input();
-                input.set_block_guest_presses(overlay_blocking && !smoke_test);
+                const bool free_cam = lcs::game::free_camera::flying();
+                input.set_block_guest_presses((overlay_blocking && !smoke_test) || free_cam);
                 auto& pc_controls = lcs::input::PCControls::instance();
 #if defined(LCS_PLATFORM_WINDOWS)
                 HWND hwnd_focus = static_cast<HWND>(lcs::graphics::get_native_window_handle());
@@ -2454,7 +2457,8 @@ int main(int argc, char* argv[]) {
                     lcs::graphics::set_menu_active(true);
                 }
                 auto& free_aim = lcs::game::LCSFreeAim::instance();
-                free_aim.set_kb_look_flags(pc_controls.kb_look_left(), pc_controls.kb_look_right(), pc_controls.kb_look_behind());
+                free_aim.set_kb_look_flags(!free_cam && pc_controls.kb_look_left(), !free_cam && pc_controls.kb_look_right(),
+                                           !free_cam && pc_controls.kb_look_behind());
                 {
                     // Camera modes 7, 8, 34, 45 and 46 run CCam::Process_M16_1stPerson (sniper, rocket
                     // launcher, M16 scope), which zooms on D-pad up / down: the mouse wheel zooms there.
@@ -2517,15 +2521,15 @@ int main(int argc, char* argv[]) {
                 }
 #endif
                 free_aim.set_classic_ps2_triggers(input.classic_ps2_triggers());
-                const float pad_l2 = input.get_pad_axis(0, 4);
-                const float pad_r2 = input.get_pad_axis(0, 5);
+                const float pad_l2 = free_cam ? 0.0f : input.get_pad_axis(0, 4);
+                const float pad_r2 = free_cam ? 0.0f : input.get_pad_axis(0, 5);
                 const bool want_free_aim =
-                    !pc_controls.in_menu() &&
+                    !free_cam && !pc_controls.in_menu() &&
                     !s_in_vehicle_ctx &&
                     pc_controls.options().free_aim &&
                     (pc_controls.is_aiming() || input.is_joy_button_held(0, 7) || pad_l2 > 0.35f);
-                const float pad_rx = input.get_pad_axis(0, 2);
-                const float pad_ry = input.get_pad_axis(0, 3);
+                const float pad_rx = free_cam ? 0.0f : input.get_pad_axis(0, 2);
+                const float pad_ry = free_cam ? 0.0f : input.get_pad_axis(0, 3);
 
                 float look_turn = 0.0f, look_tilt = 0.0f;
                 lcs::input::MouseAim::instance().consume_look_radians(
@@ -2533,6 +2537,8 @@ int main(int argc, char* argv[]) {
                 if (look_turn != 0.0f || look_tilt != 0.0f) {
                     lcs::game::LCSPrompts::instance().notify_keyboard_mouse();
                 }
+                lcs::game::free_camera::frame(look_turn, look_tilt, dt, pc_controls.in_menu() || overlay_blocking);
+                if (free_cam) look_turn = look_tilt = 0.0f;
                 const bool mouse_look_mode =
                     (lcs::game::LCSPrompts::instance().active_device() == lcs::game::PromptDevice::KeyboardMouse);
                 free_aim.update_frame_input(

@@ -9,6 +9,8 @@ namespace lcs::settings {
 struct RuntimeSettings {
     // Display
     int display_window = 1;       // 0 = Borderless Fullscreen, 1 = Windowed
+    int display_aspect = 0;       // 0 = Auto, 169 = 16:9, 219 = 21:9, 43 = 4:3
+    int display_hud = 2;          // 0 = Stretched, 1 = Centered 4:3, 2 = Widescreen
     int display_fps = 0;          // 0 = Monitor V-Sync / Unlimited, 30, 60, 120, 144, 240
     int display_vsync = 1;        // 0 = Off, 1 = On
     int display_fps_counter = 0;  // 0 = Off, 1 = Simple, 2 = Detailed
@@ -22,6 +24,8 @@ struct RuntimeSettings {
 
     // Graphics
     int display_renderer = 0;     // 0 = Direct3D 12, 1 = Vulkan (read when the game starts)
+    int display_scale = 0;        // 0 = Match Window, 1..4
+    int display_msaa = 4;         // 1, 2, 4, 8
     int display_aniso = 16;       // 0, 2, 4, 8, 16
     int ipad_shadows = 1;         // 0 = Off, 1 = Dynamic iPad Shadows (_SDWMAP)
     int stochastic_textures = 1;  // 0 = Off, 1 = SkyGfx (linear blend), 2 = Sharpened blend (more contrast)
@@ -72,6 +76,7 @@ struct RuntimeSettings {
 
     // Enhancements
     int skip_intro = 0;           // 0 = Off, 1 = On
+    int free_cam_speed = 100;     // 25..400%
 
     // Mods
     int mods_enabled = 1;         // 0 = Off, 1 = On

@@ -2864,6 +2864,9 @@ namespace ui
                 toggleRow("##cam_recenter", "Recentralizar câmera do veículo", cfg.camera_vehicle_recenter,
                           "RECENTRALIZAR CÂMERA DO VEÍCULO",
                           "Ligado: como no jogo, a câmera volta para trás do veículo pouco depois de você parar de mexer o mouse. Desligado: sem mola, a câmera fica apontada para onde está e não gira junto com o veículo; só o mouse a move. Olhar para trás ou sair do veículo a solta.");
+                section("CÂMERA LIVRE (F6)");
+                sliderRow("##fcs", "Velocidade da câmera livre", cfg.free_cam_speed, 25, 400, 25, "%",
+                          "VELOCIDADE DA CÂMERA LIVRE", "Multiplicador de velocidade de deslocamento quando a Câmera Livre (F6) está ativa.");
                 break;
 
             case 7: // ÁUDIO
@@ -3338,6 +3341,8 @@ namespace ui
                 break;
 
             case 4: // CÂMERA
+                trToggle("##tg_fc", "Câmera Livre (F6)", tr.free_camera,
+                         "CÂMERA LIVRE", "Solta a câmera do personagem para explorar Liberty City livremente.");
                 trToggle("##tg_hud", "Ocultar HUD", tr.hide_hud,
                          "OCULTAR HUD", "Esconde radar, dinheiro, vida e armas para capturas limpas.");
                 break;

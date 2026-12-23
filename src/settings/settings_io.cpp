@@ -22,6 +22,10 @@ struct Key {
 
 constexpr Key kKeys[] = {
     {"display.window", &RuntimeSettings::display_window, 0, 1},
+    {"display.aspect", &RuntimeSettings::display_aspect, 0, 219},
+    {"display.hud", &RuntimeSettings::display_hud, 0, 2},
+    {"display.scale", &RuntimeSettings::display_scale, 0, 4},
+    {"display.msaa", &RuntimeSettings::display_msaa, 1, 8},
     {"display.fps", &RuntimeSettings::display_fps, 0, 500},
     {"display.vsync", &RuntimeSettings::display_vsync, 0, 1},
     {"display.fps_counter", &RuntimeSettings::display_fps_counter, 0, 2},
@@ -75,6 +79,7 @@ constexpr Key kKeys[] = {
     {"pad.ds_haptics_gain_db", &RuntimeSettings::ds_haptics_gain_db, 0, 14},
     {"enhance.prompts", &RuntimeSettings::button_prompts, 1, 4},
     {"display.skip_intro", &RuntimeSettings::skip_intro, 0, 1},
+    {"enhance.free_cam_speed", &RuntimeSettings::free_cam_speed, 25, 400},
     {"mods.enabled", &RuntimeSettings::mods_enabled, 0, 1},
     {"graphics.texture_replacements", &RuntimeSettings::texture_replacements, 0, 1},
 };
@@ -99,8 +104,7 @@ const std::map<std::string, std::string>& aliases() {
     return k;
 }
 
-// Settings nothing reads: the Vice City Stories launcher's (this launcher began as its copy), then those this
-// game offered and never carried out.
+// The Vice City Stories launcher's settings (this launcher began as its copy): nothing in this game reads them.
 const std::set<std::string>& obsolete() {
     static const std::set<std::string> k = {
         "display.cutscene_bars", "display.timing", "graphics.exposure", "memory.streaming", "world.crowd_bands",
@@ -109,7 +113,6 @@ const std::set<std::string>& obsolete() {
         "pad.free_aim", "pad.aim_assist", "pad.deadzone_left", "pad.deadzone_right", "pad.camera_speed",
         "pad.invert_y", "pad.ds_police", "pad.ds_speaker", "mouse.camera",
         "mouse.wheel",
-        "display.aspect", "display.hud", "display.scale", "display.msaa", "enhance.free_cam_speed",
     };
     return k;
 }

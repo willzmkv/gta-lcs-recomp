@@ -147,6 +147,7 @@ public:
     bool unlimited_ammo = false;
     bool no_reload = false;
     bool vehicle_invincible = false;
+    bool free_camera = false;  // lcs_free_camera
     bool hide_hud = false;
     bool freeze_time = false;
     int frozen_hour = 12;

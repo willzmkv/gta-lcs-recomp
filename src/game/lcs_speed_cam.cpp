@@ -3,6 +3,7 @@
 #include "cpu/callbacks.h"
 #include "cpu/dynarmic_core.h"
 #include "cpu/elf_loader.h"
+#include "game/lcs_free_camera.h"
 #include "settings/settings.h"
 
 #include <algorithm>
@@ -118,7 +119,7 @@ void install_speed_camera(const lcs::cpu::ElfImage& image_game, lcs::cpu::Dynarm
             auto* core = lcs::cpu::DynarmicCore::current();
             if (!core) return 0;
             float fov = core->get_fp_float(0);
-            if (core->get_reg(30) == g.load_bias + kSetFovRetInProcess) fov = apply_speed_camera(fov);
+            if (core->get_reg(30) == g.load_bias + kSetFovRetInProcess) fov = free_camera::field_of_view(apply_speed_camera(fov));
             *g.fov = fov;  // CDraw::SetFOV
             return 0;
         });

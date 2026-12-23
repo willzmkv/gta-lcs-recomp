@@ -117,6 +117,7 @@ set(SOURCES
     src/game/lcs_volume.cpp
     src/game/lcs_texture_loader.cpp
     src/game/lcs_speed_cam.cpp
+    src/game/lcs_free_camera.cpp
     src/game/lcs_stochastic.cpp
     src/game/lcs_save_thumbs.cpp
     src/game/lcs_dialogue_speakers.cpp

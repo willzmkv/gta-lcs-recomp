@@ -94,6 +94,8 @@ public:
     // cycling weapons.
     void set_scope_zoom_context(bool scope) { m_scope_zoom = scope; }
     bool is_aiming() const;
+    // A key or mouse button by its Win32 code, whatever it is bound to.
+    bool is_key_held(int vk) const { return vk > 0 && vk < 256 && m_vk_held[static_cast<size_t>(vk)]; }
 
     // Raw desktop key/mouse transitions (vk follows Win32 virtual key codes: 1=LMB, 2=RMB, 4=MMB).
     void on_key_event(int vk, bool down);
