@@ -1594,6 +1594,14 @@ float LcsDistance::traffic_outer_radius() const {
     return std::clamp(now.VehicleFadeDist - 10.0f, 120.0f, 205.0f);
 }
 
+float LcsDistance::people_outer_radius(bool made) const {
+    if (!m_has_base_lod) return 130.0f;
+    GuestLodSettings now{};
+    std::memcpy(&now, reinterpret_cast<const void*>(m_va_scaled_lod_struct), sizeof(now));
+    if (made) return std::clamp(now.PopulationAddMaxRadius + 20.0f, 80.0f, 140.0f);
+    return std::clamp(std::min(now.PopulationCullRange, now.PedFadeDist) - 10.0f, 80.0f, 250.0f);
+}
+
 float LcsDistance::frame_budget() const { return g_frame_budget.value(); }
 
 void LcsDistance::sync_settings_now() {

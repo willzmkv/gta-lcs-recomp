@@ -26,6 +26,8 @@ public:
     float frame_budget() const;
     // Where the game's own traffic ends: metres from the camera.
     float traffic_outer_radius() const;
+    // The same for its people: where they are taken away, and with `made` where new ones stop appearing.
+    float people_outer_radius(bool made) const;
     void adjust_fog_parameters(float in_out[4]) const;
 
     float last_lod_scale() const { return m_last_lod_scale; }

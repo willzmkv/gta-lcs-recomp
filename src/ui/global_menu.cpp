@@ -2867,6 +2867,10 @@ namespace ui
                           "DENSIDADE DE PEDESTRES", "Ajusta a quantidade de pedestres caminhando pelas calçadas de Liberty City.");
                 sliderRow("##dtr", "Trânsito distante", cfg.distant_traffic, 0, 100, 5, "%",
                           "TRÂNSITO DISTANTE", "Carros nas ruas ao longe, além do trânsito real, com faróis à noite. São só desenhados: seguem as vias, sem física nem IA. 0% desliga.");
+                sliderRow("##dcr", "Multidões distantes", cfg.distant_crowds, 0, 100, 5, "%",
+                          "MULTIDÕES DISTANTES", "Pedestres andando nas calçadas ao longe, além dos reais. São só desenhados, com o corpo e o passo dos que estão por perto. 0% desliga.");
+                toggleRow("##cbd", "Troca com pedestres reais", cfg.crowd_bands,
+                          "TROCA COM PEDESTRES REAIS", "O pedestre distante que chega perto vira um real no mesmo lugar, e o real que se afasta vira distante. Ninguém some, e o jogo simula menos gente. Precisa das multidões distantes.");
                 static const char *kFtO[] = {"Desligado", "30 FPS", "45 FPS", "60 FPS", "75 FPS", "90 FPS", "120 FPS", "144 FPS"};
                 static const int kFtV[] = {0, 30, 45, 60, 75, 90, 120, 144};
                 cycleRow("##ftgt", "Meta de quadros por segundo", cfg.fps_target, kFtO, kFtV, 8,

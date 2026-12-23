@@ -56,6 +56,8 @@ e gravadas no perfil de controles `gtalcs/controls.ini` a cada troca.
 | `world.traffic_density` (alias `vehicle_density`) | 0..100 | Densidade de trânsito |
 | `world.ped_density` (alias `pedestrian_density`) | 0..100 | Densidade de pedestres |
 | `world.distant_traffic` | 0..100 | Trânsito distante (0 = desligado, padrão): até 60 carros só desenhados nas vias, de onde o trânsito real acaba (~205 m) até +500 m, com faróis das 20h às 7h |
+| `world.distant_crowds` | 0..100 | Multidões distantes (0 = desligado, padrão): até 100 pedestres só desenhados nas calçadas, de onde os reais somem (~130 m) até +200 m |
+| `world.crowd_bands` | 0/1 | Troca com pedestres reais (padrão 0): os distantes começam mais perto (80 a 140 m) e viram reais ao chegar perto; os reais que se afastam viram distantes. Só com `world.distant_crowds` |
 | `world.fps_target` | 0..240 | Meta de FPS (0 = desligado, padrão). Abaixo dela, reduz distância de visão, detalhe, tráfego e pedestres até o piso; com folga, volta aos valores escolhidos. Nunca passa do limite de FPS nem da tela; desligado no teste de desempenho |
 | `world.streaming_memory` | 64..512 | MiB retidos pelo streaming |
 | `fog.distance` | 10..100 | Fim da neblina (% do far clip base) |

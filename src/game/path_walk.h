@@ -68,6 +68,7 @@ struct PathWalker {
     float side = 0.0f;    // metres to the right of the link's middle
     float x = 0.0f, y = 0.0f, z = 0.0f;
     float fx = 0.0f, fy = 1.0f, fz = 0.0f; // where it is heading, one metre long
+    float age = 0.0f;     // seconds since it appeared
     int look = 0;         // whoever draws it: which model
     uint8_t colour1 = 0, colour2 = 0;
 };
@@ -134,6 +135,7 @@ void spawn_walker(const PathNetwork& net, const WalkBand& b, PathWalker& w, Rng&
         face_link(net, w);
         w.t = static_cast<float>(rng() % 1000u) / 1000.0f;
         place_on_link(net, w, 1.0f);
+        w.age = 0.0f;
         w.alive = true;
         return;
     }
@@ -142,6 +144,7 @@ void spawn_walker(const PathNetwork& net, const WalkBand& b, PathWalker& w, Rng&
 // One step of `seconds`. It dies when it leaves the band or falls well behind the camera.
 template <class Rng>
 void move_walker(const PathNetwork& net, const WalkBand& b, PathWalker& w, float seconds, Rng& rng) {
+    w.age += seconds;
     w.t += w.speed * seconds / w.length;
     for (int hops = 0; w.t >= 1.0f; ++hops) {
         if (hops == 8) { w.t = 0.0f; break; }

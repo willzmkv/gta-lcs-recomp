@@ -52,8 +52,9 @@ Todas são lidas por `lcs.exe` (`src/core/main.cpp`, salvo indicação).
 | `LCS_LARGE_OBJ_FAR=0` | Desliga a regra de objetos grandes (raio de colisão ≥ 15 m desenhados até 30× o raio, máx. 1500 m; `src/game/lcs_distance.cpp`, `large_object_far`) |
 | `LCS_SET="chave=valor;…"` | Opções do `lcs.ini` só nesta execução |
 | `LCS_DIAG_BACKGROUND=a,b` | Finge que outra janela está em uso entre os segundos `a` e `b` (`game.background`) |
-| `LCS_DIAG_DISTANT=1` | Loga o trânsito distante: quantos vivos/desenhados, anel, coronas, custo por quadro (`[Distant]`) |
+| `LCS_DIAG_DISTANT=1` | Loga o trânsito e as multidões distantes: quantos vivos/desenhados, anel, coronas, custo por quadro (`[Distant]`) |
 | `LCS_DISTANT_BAND=a,b` | Põe o anel do trânsito distante entre `a` e `b` metros, para vê-lo de perto |
+| `LCS_CROWD_BAND=a,b` | O mesmo para as multidões distantes |
 | `LCS_DIAG_CLONE=1` | Desenha o carro mais próximo outra vez, 4 m ao lado, em vermelho (`[Clone]`) |
 | `LCS_DIAG_FPS_TARGET=1` | Loga cada mudança do orçamento de `world.fps_target` (`[FpsTarget]`) |
 | `LCS_DIAG_DRIVEBY=1` | Loga a hora de cada tiro dado de um veículo (`[DriveBy]`; `enhance.driveby_rate`) |
