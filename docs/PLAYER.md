@@ -1,0 +1,62 @@
+GTA: LIBERTY CITY STORIES ON PC: HOW TO INSTALL
+
+This is a port made by fans. It brings nothing of the game: you hand over your own copies of the Android and
+iPad versions, and the launcher puts the game together on your computer.
+
+
+WHAT YOU NEED
+
+- Windows 10 or 11, 64-bit.
+- A graphics card with Direct3D 12 or Vulkan 1.3, and an up-to-date driver.
+- 8 GB of memory.
+- About 6 GB free on the game's drive, and 8 GB more on the Windows drive if Microsoft's compiler isn't
+  installed yet.
+- Internet the first time, to download the compiler.
+- The game's Android file, version 2.4.379, 64-bit (arm64-v8a): .apk, .apks, .apkm or .xapk.
+- The .ipa file of the iPad version.
+
+Python is included. The C++ compiler isn't: it is free, but Microsoft is who distributes it. The launcher
+downloads the official installer and opens it with the right options; Windows asks for your permission.
+
+
+STEP BY STEP
+
+1. Extract the whole .zip to a folder of yours, such as Documents or Games. Don't use "Program Files", and don't
+   open the launcher from inside the .zip. (With the single .exe, just open it: it extracts itself next to it.)
+2. Open LCSLauncher.exe.
+3. YOUR COPIES OF THE GAME: drop the Android file and the .ipa on the window, or click "Choose".
+4. BUILD TOOLS: if the compiler is missing, click "Install build tools".
+5. BUILD THE GAME: click "Build the game". Only the first time is slow; later, only what changes is redone.
+6. Play.
+
+
+IF WINDOWS SAYS "WINDOWS PROTECTED YOUR PC"
+
+The launcher has no paid digital signature, so SmartScreen warns about it. Check that the file came from the
+official page (its SHA-256 is next to the download), then use "More info" and "Run anyway". Don't turn your
+antivirus off.
+
+
+IN THE GAME
+
+- Esc opens the menu: video, graphics, controls and sound.
+- Mods: make a folder for each one inside "modloader" (see modloader/README.md).
+- Your saves are in gtalcs/userdata. The launcher backs them up when you ask ("Backup now").
+- To move the game, move the whole folder.
+
+
+WHAT WE KNOW
+
+- This is an alpha version: keep copies of your saves.
+- Other versions of the game don't work: the port was made for 2.4.379.
+- The first time you play, the game may stutter a little while it prepares the effects for your graphics card.
+
+
+IF SOMETHING GOES WRONG
+
+The launcher has a problem report: it gathers the logs and the state of the computer in one file, without the
+game's files and without your saves. Read it before you send it, and attach it at
+https://github.com/willzmkv/gta-lcs-recomp/issues
+
+
+This project is not connected to Rockstar Games or Take-Two. Buy the game.
