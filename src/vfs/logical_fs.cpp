@@ -183,14 +183,11 @@ const char* LogicalFS::resolve_bundle_path(const char* guest_path, char* scratch
     const auto& settings = lcs::settings::get();
     const bool mods_on = settings.mods_enabled && (settings.texture_replacements || key.rfind("textures_", 0) != 0);
     std::string resolved;
-    for (size_t i = 0; mods_on && i < cand_count; ++i) {
-        if (ModLoader::instance().resolve_override(candidates[i], resolved)) {
-            if (resolved.size() + 1 <= scratch_cap) {
-                std::memcpy(scratch_buf, resolved.c_str(), resolved.size() + 1);
-                m_mod_hits.fetch_add(1, std::memory_order_relaxed);
-                return scratch_buf;
-            }
-        }
+    if (mods_on && ModLoader::instance().resolve_override(std::span<const std::string>(candidates.data(), cand_count), resolved) &&
+        resolved.size() + 1 <= scratch_cap) {
+        std::memcpy(scratch_buf, resolved.c_str(), resolved.size() + 1);
+        m_mod_hits.fetch_add(1, std::memory_order_relaxed);
+        return scratch_buf;
     }
 
     if (const char* no_ipad = std::getenv("LCS_DIAG_NO_IPAD"); no_ipad && *no_ipad == '1') {

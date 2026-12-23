@@ -91,6 +91,7 @@ set(SOURCES
     src/vfs/logical_fs.cpp
     src/vfs/wad_archive.cpp
     src/vfs/mod_loader.cpp
+    src/vfs/mod_texture.cpp
 
     # Input
     src/input/input_system.cpp

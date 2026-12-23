@@ -68,3 +68,8 @@ add_test(NAME scene_target COMMAND test_scene_target)
 add_executable(test_options test_options.cpp "${LCS_SRC_DIR}/settings/settings_io.cpp")
 target_include_directories(test_options PRIVATE "${LCS_SRC_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}")
 add_test(NAME options COMMAND test_options)
+
+add_executable(test_mod_textures test_mod_textures.cpp "${LCS_SRC_DIR}/vfs/mod_loader.cpp"
+    "${LCS_SRC_DIR}/vfs/mod_texture.cpp" "${LCS_SRC_DIR}/settings/settings_io.cpp")
+target_include_directories(test_mod_textures PRIVATE "${LCS_SRC_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}")
+add_test(NAME mod_textures COMMAND test_mod_textures)

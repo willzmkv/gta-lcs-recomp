@@ -86,6 +86,7 @@ e gravadas no perfil de controles `gtalcs/controls.ini` a cada troca.
 | `ui.font_scale` | 90..140 | Escala da fonte dos menus |
 | `game.language` | 0..7 | EN, FR, DE, IT, ES, RU, JA, PT-BR. Em PT-BR os textos do jogo vêm de `assets/lang/portuguese.gxt`, se existir, ou do que acompanha o port, `launcher/assets/lang/portuguese.gxt` (tradução da comunidade "Tradução Definitiva GTA LCS Android", extraída com `tools/extract_ptbr_gxt.py`) |
 | `mods.enabled` | 0..1 | Todos os arquivos de `modloader/` |
+| `mods.<nome>` | 0..1 | Um mod só (`<nome>` = a pasta em minúsculas, com `_` no lugar do que não é letra ou número) |
 
 ## Câmera livre (F6)
 

@@ -153,6 +153,17 @@ bool parse_int(const std::string& s, int& out) {
 
 } // namespace
 
+std::string mod_key(std::string_view folder) {
+    std::string out;
+    out.reserve(folder.size());
+    for (const char c : folder) {
+        const auto u = static_cast<unsigned char>(c);
+        const bool plain = (u >= '0' && u <= '9') || (u >= 'a' && u <= 'z') || (u >= 'A' && u <= 'Z');
+        out.push_back(plain ? static_cast<char>(std::tolower(u)) : '_');
+    }
+    return out.empty() ? "mod" : out;
+}
+
 void apply_pad_preset(RuntimeSettings& s, int preset) {
     s.pad_preset = preset;
     if (preset == kPadPresetCustom) return;

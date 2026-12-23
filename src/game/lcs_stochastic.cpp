@@ -214,6 +214,18 @@ void write_got(lcs::cpu::DynarmicCore& cpu, uint64_t slot_va, uint64_t new_targe
 } // namespace
 
 void install_stochastic_texture_hooks(const lcs::cpu::ElfImage& image_game, lcs::cpu::DynarmicCore& cpu) {
+    // uploadPVRTexture leaves out the largest level of textures without compression, to save memory on a phone.
+    // Only textures from mods are like that (vfs/mod_texture.h): eor w9, w20, #1 -> mov w9, wzr keeps it.
+    if (const uint64_t skip = image_game.get_load_bias() + 0x597fd0ULL; *reinterpret_cast<const uint32_t*>(skip) == 0x52000289u) {
+        const uint32_t none = 0x2a1f03e9u;
+        DWORD prot = 0;
+        VirtualProtect(reinterpret_cast<void*>(skip), 4, PAGE_EXECUTE_READWRITE, &prot);
+        std::memcpy(reinterpret_cast<void*>(skip), &none, 4);
+        VirtualProtect(reinterpret_cast<void*>(skip), 4, prot, &prot);
+        cpu.invalidate_cache(skip, 4);
+    } else {
+        std::cerr << "[Stochastic] Unknown uploadPVRTexture: texture mods load at half their size.\n";
+    }
     g_diag_names = std::getenv("LCS_DIAG_TEXNAMES") != nullptr;
     load_whitelist();
 

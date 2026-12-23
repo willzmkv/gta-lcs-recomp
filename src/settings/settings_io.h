@@ -7,6 +7,7 @@
 
 #include <filesystem>
 #include <string>
+#include <string_view>
 
 namespace lcs::settings {
 
@@ -31,6 +32,9 @@ void settle_pad_preset(RuntimeSettings& s, int before);
 // Rewrites path: each setting in place (or appended), every other line kept as it was (the launcher's own keys,
 // mods.<name>), and the keys this file no longer uses dropped: the old spellings read above as aliases and the
 // Vice City Stories launcher's settings, which this game never had.
+// The name of a mod's own switch in lcs.ini: "mods." + mod_key(folder name in UTF-8).
+std::string mod_key(std::string_view folder);
+
 bool write_ini(const std::filesystem::path& path, const RuntimeSettings& s);
 
 } // namespace lcs::settings

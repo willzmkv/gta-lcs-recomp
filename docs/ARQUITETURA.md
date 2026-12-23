@@ -127,7 +127,10 @@ Toda RVA vem de disassembly do `libGame.so` (llvm-objdump; os dumps usados estã
 
 `LogicalFS` (`src/vfs/logical_fs.cpp`) resolve cada caminho pedido pelo jogo nesta ordem:
 `modloader/<mod>/` → `assets/ipad/` (assets Retina do iPad) → WADs base (`data_main.wad`).
-O `ModLoader` indexa `modloader/` uma vez (prioridade por pasta). Ao sair, o log mostra
+O `ModLoader` indexa `modloader/` uma vez. A prioridade vem de `modloader/modloader.ini` (launcher) ou do `priority.txt`
+da pasta, e `mods.<nome>=0` no `lcs.ini` desliga um mod. Texturas `.png` e `.dds` (`src/vfs/mod_texture.cpp`, decodificador
+`third_party/bcdec`) são convertidas no primeiro uso para `build/textures/`: `.pvr` RGBA para o que o jogo pede em PVR, `.png`
+para menus e HUD; no `uploadPVRTexture` um patch impede o jogo de descartar o maior nível dessas texturas. Ao sair, o log mostra
 `[LogicalFS] Session asset hits: modloader=…, ipad_retina=…`.
 
 ## 7. Mapa de módulos
@@ -182,3 +185,4 @@ nada fora do repositório:
 | `boost/` (subconjunto header-only) | 1.92.0 | Requisito do Dynarmic (`icl`, `variant`) |
 | `SDL3/` | 3.4.20 | Gamepads, DualSense, áudio |
 | `imgui/`, `stb/` | — | Overlay/menus, imagens e fontes |
+| `bcdec/` | 0.985 | Texturas DDS dos mods |

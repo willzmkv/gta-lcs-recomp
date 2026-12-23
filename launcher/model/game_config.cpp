@@ -65,16 +65,7 @@ namespace launcher
 
     std::string GameConfig::normalizeModKey(std::string_view folderName)
     {
-        std::string out;
-        out.reserve(folderName.size());
-        for (unsigned char c : folderName)
-        {
-            if (std::isalnum(c))
-                out.push_back(char(std::tolower(c)));
-            else
-                out.push_back('_');
-        }
-        return out.empty() ? "mod" : out;
+        return lcs::settings::mod_key(folderName);
     }
 
     namespace
@@ -304,7 +295,7 @@ namespace launcher
         static const std::set<std::string> kCompatibleExts = {
             ".wad", ".chk", ".xtx", ".gxt", ".dat", ".cfg", ".ped", ".ide", ".ipl", ".zon", ".cut",
             ".dir", ".img", ".col", ".ifp", ".txd", ".dff", ".fxt", ".scm", ".adf", ".vag",
-            ".nam", ".sfx", ".raw", ".sdt", ".wav", ".ogg", ".mp3", ".png", ".dds", ".glsl",
+            ".nam", ".sfx", ".raw", ".sdt", ".wav", ".ogg", ".mp3", ".png", ".dds", ".pvr", ".glsl",
             ".lcs", ".mdl"
         };
         static const std::set<std::string> kIncompatibleCodeExts = {
@@ -421,6 +412,9 @@ namespace launcher
             ModEntry entry = classifyModFolder(it->path());
             if (auto pit = priorities.find(toLowerAscii(name)); pit != priorities.end())
                 entry.priority = pit->second;
+            else if (std::ifstream own(it->path() / "priority.txt"); own)
+                if (int p = 0; own >> p)
+                    entry.priority = std::clamp(p, 1, 100);
             if (auto sit = modStates.find(entry.key); sit != modStates.end())
                 entry.enabled = sit->second != 0;
             else
