@@ -117,6 +117,7 @@ constexpr uint64_t kGotColorEqRva               = 0x7FF110ULL; // LgGlAPI::color
 constexpr uint64_t kGotAlphaEqRva               = 0x7FF118ULL; // LgGlAPI::alphaEq
 constexpr uint64_t kGotFireTvHackRva            = 0x7FD240ULL; // gDoFireTVFirstGenHack (uint8)
 constexpr uint64_t kGotLastZBiasRva             = 0x7FEDE8ULL; // Display::gLastZBias (float)
+constexpr uint64_t kGotZBiasDepthOffsetRva      = 0x7FEDF0ULL; // dv_ZBiasDepthOffset (+0x4c float)
 constexpr uint64_t kGotDrawCallCountRva         = 0x7FD260ULL; // Display::gDrawCallCount (uint32)
 constexpr uint64_t kGotPendingRenderStateRva    = 0x7FC4B8ULL; // Display::gPendingRenderState
 
@@ -455,6 +456,7 @@ struct LcsBatchedFast::Impl {
     uint64_t g_alpha_eq = 0;
     uint64_t g_firetv_hack = 0;
     uint64_t g_last_zbias = 0;
+    uint64_t g_zbias_depth_offset = 0;
     uint64_t g_draw_call_count = 0;
     uint64_t g_pending_render_state = 0;
     uint64_t g_loading_tex = 0;
@@ -787,8 +789,12 @@ struct LcsBatchedFast::Impl {
         if (*last == bias) return;
         if (bias == 0.0f) {
             if (*last != 0.0f) rb.gl_disable(0x8037u);
-        } else if (*last == 0.0f) {
-            rb.gl_enable(0x8037u);
+        } else {
+            if (*last == 0.0f) rb.gl_enable(0x8037u);
+            const float factor = g_zbias_depth_offset
+                ? *reinterpret_cast<const float*>(g_zbias_depth_offset + 0x4CULL)
+                : 0.0f;
+            rb.gl_polygon_offset(factor, bias);
         }
         *last = bias;
     }
@@ -2215,6 +2221,7 @@ void LcsBatchedFast::initialize(const lcs::cpu::ElfImage& image_game,
     m_impl->g_alpha_eq          = read_got_ptr(load_bias, kGotAlphaEqRva);
     m_impl->g_firetv_hack       = read_got_ptr(load_bias, kGotFireTvHackRva);
     m_impl->g_last_zbias        = read_got_ptr(load_bias, kGotLastZBiasRva);
+    m_impl->g_zbias_depth_offset = read_got_ptr(load_bias, kGotZBiasDepthOffsetRva);
     m_impl->g_draw_call_count       = read_got_ptr(load_bias, kGotDrawCallCountRva);
     m_impl->g_pending_render_state  = read_got_ptr(load_bias, kGotPendingRenderStateRva);
     m_impl->g_loading_tex       = read_got_ptr(load_bias, kGotLoadingTextureRva);

@@ -258,6 +258,7 @@ public:
     void gl_blend_equation_separate(uint32_t mode_rgb, uint32_t mode_alpha);
     void gl_depth_func(uint32_t func);
     void gl_depth_mask(uint8_t flag);
+    void gl_polygon_offset(float factor, float units);
     void gl_stencil_func(uint32_t func, int32_t ref, uint32_t mask);
     void gl_stencil_op(uint32_t sfail, uint32_t zfail, uint32_t zpass);
     void gl_stencil_mask(uint32_t mask);
@@ -420,6 +421,9 @@ private:
     bool m_depth_test = false;
     bool m_depth_write = true;
     uint32_t m_depth_func = 0x0201;
+    bool m_polygon_offset_fill = false;
+    float m_polygon_offset_factor = 0.0f;
+    float m_polygon_offset_units = 0.0f;
     bool m_stencil_test = false;
     uint32_t m_stencil_func = 0x0207;   // GL_ALWAYS
     uint8_t m_stencil_ref = 0;

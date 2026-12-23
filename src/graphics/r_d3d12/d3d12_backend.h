@@ -39,6 +39,9 @@ struct D3D12RenderState {
 
     bool scissor_enabled = false;
     uint8_t color_mask = 0xF;
+    bool polygon_offset_fill = false;
+    float polygon_offset_factor = 0.0f;
+    float polygon_offset_units = 0.0f;
 };
 
 struct D3D12VertexAttrDraw {

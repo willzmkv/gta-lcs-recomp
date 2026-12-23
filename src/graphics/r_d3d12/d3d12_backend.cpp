@@ -18,6 +18,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -109,10 +110,13 @@ struct PSOKey {
     uint8_t color_mask = 0xF;
     uint8_t topology_type = 3; // D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE
     uint8_t depth_only_fbo = 0;
+    uint8_t polygon_offset_fill = 0;
     uint8_t stencil_read_mask = 0xFF;
     uint8_t stencil_write_mask = 0xFF;
     uint8_t attr_native_mask = 0;
     std::array<uint8_t, 8> attr_dxgi_formats{};
+    int32_t polygon_offset_units = 0;
+    uint32_t polygon_offset_factor_bits = 0;
     uint32_t blend_src_rgb = 1;
     uint32_t blend_dst_rgb = 0;
     uint32_t blend_src_alpha = 1;
@@ -163,6 +167,9 @@ struct PSOKeyHash {
         mix_u(k.stencil_zpass);
         mix_u(k.cull_mode);
         mix_u(k.front_face);
+        mix_u(k.polygon_offset_fill);
+        mix_u(static_cast<uint32_t>(k.polygon_offset_units));
+        mix_u(k.polygon_offset_factor_bits);
         return h;
     }
 };
@@ -1952,6 +1959,13 @@ ID3D12PipelineState* get_or_create_pso(const PSOKey& key, const D3D12ProgramEntr
         pso_desc.NumRenderTargets = 1;
         pso_desc.RTVFormats[0] = DXGI_FORMAT_R8G8B8A8_UNORM;
         pso_desc.DSVFormat = DXGI_FORMAT_D24_UNORM_S8_UINT;
+        if (key.polygon_offset_fill) {
+            float factor = 0.0f;
+            std::memcpy(&factor, &key.polygon_offset_factor_bits, sizeof(float));
+            pso_desc.RasterizerState.DepthBias = key.polygon_offset_units;
+            pso_desc.RasterizerState.SlopeScaledDepthBias = factor;
+            pso_desc.RasterizerState.DepthBiasClamp = 0.0f;
+        }
     }
     pso_desc.SampleDesc.Count = 1;
 
@@ -4268,6 +4282,15 @@ PSOKey build_pso_key(uint32_t prog_id, const D3D12RenderState& state,
     }
     pso_key.cull_mode = state.cull_mode;
     pso_key.front_face = state.front_face;
+    if (state.polygon_offset_fill && pso_key.depth_only_fbo == 0) {
+        pso_key.polygon_offset_fill = 1;
+        const float units = std::isfinite(state.polygon_offset_units)
+            ? std::clamp(state.polygon_offset_units, -100000.0f, 100000.0f) : 0.0f;
+        pso_key.polygon_offset_units = static_cast<int32_t>(std::lround(units));
+        const float factor = (std::isfinite(state.polygon_offset_factor) && state.polygon_offset_factor != 0.0f)
+            ? state.polygon_offset_factor : 0.0f;
+        std::memcpy(&pso_key.polygon_offset_factor_bits, &factor, sizeof(float));
+    }
     return pso_key;
 }
 

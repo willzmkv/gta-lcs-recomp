@@ -2910,6 +2910,7 @@ void RenderBridge::gl_enable(uint32_t cap) {
         case 0x0B90: if (!m_stencil_test) { m_stencil_test = true; ++m_render_state_seq; } break;     // GL_STENCIL_TEST
         case 0x0B44: if (!m_cull_enabled) { m_cull_enabled = true; ++m_render_state_seq; } break;     // GL_CULL_FACE
         case 0x0C11: if (!m_scissor_enabled) { m_scissor_enabled = true; ++m_render_state_seq; } break; // GL_SCISSOR_TEST
+        case 0x8037: if (!m_polygon_offset_fill) { m_polygon_offset_fill = true; ++m_render_state_seq; } break; // GL_POLYGON_OFFSET_FILL
         default: break;
     }
 }
@@ -2921,6 +2922,7 @@ void RenderBridge::gl_disable(uint32_t cap) {
         case 0x0B90: if (m_stencil_test) { m_stencil_test = false; ++m_render_state_seq; } break;
         case 0x0B44: if (m_cull_enabled) { m_cull_enabled = false; ++m_render_state_seq; } break;
         case 0x0C11: if (m_scissor_enabled) { m_scissor_enabled = false; ++m_render_state_seq; } break;
+        case 0x8037: if (m_polygon_offset_fill) { m_polygon_offset_fill = false; ++m_render_state_seq; } break;
         default: break;
     }
 }
@@ -2976,6 +2978,18 @@ void RenderBridge::gl_depth_mask(uint8_t flag) {
     if (m_depth_write != w) {
         m_depth_write = w;
         ++m_render_state_seq;
+    }
+}
+
+void RenderBridge::gl_polygon_offset(float factor, float units) {
+    const float nf = (factor == 0.0f) ? 0.0f : factor;
+    const float nu = (units == 0.0f) ? 0.0f : units;
+    if (m_polygon_offset_factor != nf || m_polygon_offset_units != nu) {
+        m_polygon_offset_factor = nf;
+        m_polygon_offset_units = nu;
+        if (m_polygon_offset_fill) {
+            ++m_render_state_seq;
+        }
     }
 }
 
@@ -3296,6 +3310,9 @@ void RenderBridge::dispatch_d3d12_draw(uint32_t mode, int32_t first_vertex, int3
         s_cached_state.depth_test = m_depth_test;
         s_cached_state.depth_write = m_depth_write;
         s_cached_state.depth_func = m_depth_func;
+        s_cached_state.polygon_offset_fill = m_polygon_offset_fill;
+        s_cached_state.polygon_offset_factor = m_polygon_offset_factor;
+        s_cached_state.polygon_offset_units = m_polygon_offset_units;
         s_cached_state.stencil_enable = m_stencil_test;
         s_cached_state.stencil_func = m_stencil_func;
         s_cached_state.stencil_ref = m_stencil_ref;

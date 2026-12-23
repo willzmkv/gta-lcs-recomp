@@ -2111,7 +2111,14 @@ void HLEManager::register_default_stubs() {
     register_function("glCopyTexSubImage2D", [](const uint64_t*) -> uint64_t { return 0; });
     register_function("glReadPixels", [](const uint64_t*) -> uint64_t { return 0; });
     register_function("glDepthRangef", [](const uint64_t*) -> uint64_t { return 0; });
-    register_function("glPolygonOffset", [](const uint64_t*) -> uint64_t { return 0; });
+    register_function("glPolygonOffset", [this](const uint64_t*) -> uint64_t {
+        auto* cpu = get_active_cpu();
+        if (cpu) {
+            lcs::graphics::RenderBridge::instance().gl_polygon_offset(
+                cpu->get_fp_float(0), cpu->get_fp_float(1));
+        }
+        return 0;
+    });
     register_function("glStencilFunc", [](const uint64_t* args) -> uint64_t {
         lcs::graphics::RenderBridge::instance().gl_stencil_func(
             static_cast<uint32_t>(args[0]),
