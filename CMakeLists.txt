@@ -23,7 +23,7 @@ endif()
 
 # Configuration options
 option(ENABLE_D3D12 "Enable Direct3D 12 rendering backend (Windows only)" ON)
-option(ENABLE_VULKAN "Enable Vulkan 1.4 rendering backend" ON)
+option(ENABLE_VULKAN "Enable Vulkan 1.3 rendering backend" ON)
 option(ENABLE_LTO "Enable Link-Time Optimization (LTO) for release builds" OFF)
 option(ENABLE_NATIVE_ARCH "Enable -march=native on GCC/Clang for host CPU tuning" OFF)
 option(ENABLE_TESTS "Build internal test harness" OFF)
@@ -128,19 +128,9 @@ set(SOURCES
 )
 
 if(WIN32)
-    list(APPEND SOURCES
-        third_party/imgui/backends/imgui_impl_win32.cpp
-        third_party/imgui/backends/imgui_impl_dx12.cpp
-    )
-elseif(ENABLE_VULKAN)
-    list(APPEND SOURCES
-        src/core/win32_compat.cpp
-        third_party/imgui/backends/imgui_impl_vulkan.cpp
-    )
+    list(APPEND SOURCES third_party/imgui/backends/imgui_impl_win32.cpp)
 else()
-    list(APPEND SOURCES
-        src/core/win32_compat.cpp
-    )
+    list(APPEND SOURCES src/core/win32_compat.cpp)
 endif()
 
 # Renderers
@@ -149,6 +139,7 @@ if(ENABLE_D3D12)
         src/graphics/r_d3d12/d3d12_backend.cpp
         src/graphics/r_d3d12/d3d12_pipeline.cpp
         src/graphics/r_d3d12/d3d12_resources.cpp
+        third_party/imgui/backends/imgui_impl_dx12.cpp
     )
     add_compile_definitions(LCS_ENABLE_D3D12=1)
 endif()
@@ -156,8 +147,14 @@ endif()
 if(ENABLE_VULKAN)
     list(APPEND SOURCES
         src/graphics/r_vulkan/vulkan_backend.cpp
+        src/graphics/r_vulkan/vulkan_draw.cpp
+        src/graphics/r_vulkan/vulkan_postprocess.cpp
         src/graphics/r_vulkan/vulkan_pipeline.cpp
         src/graphics/r_vulkan/vulkan_resources.cpp
+        src/graphics/r_vulkan/vulkan_shaders.cpp
+        src/graphics/r_vulkan/vulkan_vma.cpp
+        third_party/volk/volk.c
+        third_party/imgui/backends/imgui_impl_vulkan.cpp
     )
     add_compile_definitions(LCS_ENABLE_VULKAN=1)
 endif()
@@ -202,13 +199,23 @@ elseif(UNIX)
         dl
         m
     )
-    if(ENABLE_VULKAN)
-        find_package(Vulkan REQUIRED)
-        find_package(PkgConfig REQUIRED)
-        pkg_check_modules(SHADERC REQUIRED shaderc)
-        target_link_libraries(lcs PRIVATE Vulkan::Vulkan ${SHADERC_LIBRARIES})
-        target_include_directories(lcs PRIVATE ${SHADERC_INCLUDE_DIRS})
-    endif()
+endif()
+
+# Vulkan: headers, loader (volk opens the driver's loader at run time, nothing is linked), memory
+# allocator and the HLSL -> SPIR-V compiler, all from third_party.
+if(ENABLE_VULKAN)
+    add_subdirectory(third_party/glslang EXCLUDE_FROM_ALL)
+    target_link_libraries(lcs PRIVATE lcs_glslang)
+    target_include_directories(lcs SYSTEM PRIVATE
+        third_party/vulkan-headers/include
+        third_party/volk
+        third_party/vma
+    )
+    target_compile_definitions(lcs PRIVATE
+        VK_NO_PROTOTYPES
+        IMGUI_IMPL_VULKAN_USE_VOLK
+        $<$<BOOL:${WIN32}>:VK_USE_PLATFORM_WIN32_KHR>
+    )
 endif()
 
 # SDL3 gamepad, DualSense & audio layer (vendored in third_party/SDL3, see VENDORED.md),
@@ -268,4 +275,4 @@ endif()
 message(STATUS "GTA: Liberty City Stories Native PC Port configured.")
 message(STATUS "  Platform:     ${CMAKE_SYSTEM_NAME} (${CMAKE_SYSTEM_PROCESSOR})")
 message(STATUS "  Direct3D 12:  ${ENABLE_D3D12}")
-message(STATUS "  Vulkan 1.4:   ${ENABLE_VULKAN}")
+message(STATUS "  Vulkan:       ${ENABLE_VULKAN}")

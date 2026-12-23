@@ -2,12 +2,8 @@
 
 #include "vulkan_internal.h"
 
-#include <shaderc/shaderc.hpp>
-
 #include <algorithm>
-#include <cstring>
-#include <filesystem>
-#include <fstream>
+#include <array>
 #include <iostream>
 #include <regex>
 
@@ -15,83 +11,10 @@ namespace lcs::graphics::vulkan {
 
 namespace {
 
-uint64_t fnv1a_64(const std::string& s) {
-    uint64_t h = 14695981039346656037ULL;
-    for (unsigned char c : s) {
-        h ^= c;
-        h *= 1099511628211ULL;
-    }
-    return h;
-}
-
 std::string inject_vk_locations_in_vs(const std::string& hlsl) {
     // Annotate struct VSInput members with [[vk::location(N)]] matching ": ATTR<N>;"
     static const std::regex kAttrRe(R"(([ \t]+)([^\r\n;]+:[ \t]*ATTR(\d+)[ \t]*;))");
     return std::regex_replace(hlsl, kAttrRe, "$1[[vk::location($3)]] $2");
-}
-
-bool compile_hlsl_to_spirv(const std::string& source,
-                           shaderc_shader_kind kind,
-                           const char* entry_point,
-                           const std::string& label,
-                           std::vector<uint32_t>& out_spv) {
-    static const bool use_cache = []() {
-        const char* env = std::getenv("LCS_SHADER_CACHE");
-        return !(env && env[0] == '0');
-    }();
-
-    const uint64_t hash = fnv1a_64(source + "|" + entry_point + "|vk13_v1");
-    char hex[32]{};
-    std::snprintf(hex, sizeof(hex), "%016llx", static_cast<unsigned long long>(hash));
-    const std::filesystem::path cache_dir = "scratch/vk_shader_cache";
-    const std::filesystem::path cache_path = cache_dir / (std::string(hex) + ".spv");
-
-    if (use_cache && std::filesystem::is_regular_file(cache_path)) {
-        std::ifstream ifs(cache_path, std::ios::binary | std::ios::ate);
-        if (ifs) {
-            const auto sz = ifs.tellg();
-            if (sz > 0 && (sz % 4) == 0) {
-                out_spv.resize(static_cast<size_t>(sz) / 4);
-                ifs.seekg(0);
-                if (ifs.read(reinterpret_cast<char*>(out_spv.data()), sz)) {
-                    return true;
-                }
-            }
-        }
-    }
-
-    shaderc::Compiler compiler;
-    shaderc::CompileOptions opts;
-    opts.SetSourceLanguage(shaderc_source_language_hlsl);
-    opts.SetTargetEnvironment(shaderc_target_env_vulkan, shaderc_env_version_vulkan_1_3);
-    opts.SetOptimizationLevel(shaderc_optimization_level_performance);
-    opts.SetHlslOffsets(true);
-    opts.SetAutoMapLocations(true);
-    opts.SetAutoBindUniforms(true);
-    opts.SetBindingBase(shaderc_uniform_kind_buffer, 0);
-    opts.SetBindingBase(shaderc_uniform_kind_texture, 2);
-    opts.SetBindingBase(shaderc_uniform_kind_sampler, 10);
-
-    shaderc::SpvCompilationResult res = compiler.CompileGlslToSpv(
-        source.data(), source.size(), kind, label.c_str(), entry_point, opts);
-    if (res.GetCompilationStatus() != shaderc_compilation_status_success) {
-        std::cerr << "[Vulkan] shaderc HLSL->SPIR-V failed for " << label << " (" << entry_point << "):\n"
-                  << res.GetErrorMessage() << "\n";
-        return false;
-    }
-
-    out_spv.assign(res.cbegin(), res.cend());
-
-    if (use_cache && !out_spv.empty()) {
-        std::error_code ec;
-        std::filesystem::create_directories(cache_dir, ec);
-        std::ofstream ofs(cache_path, std::ios::binary);
-        if (ofs) {
-            ofs.write(reinterpret_cast<const char*>(out_spv.data()),
-                      static_cast<std::streamsize>(out_spv.size() * sizeof(uint32_t)));
-        }
-    }
-    return true;
 }
 
 VkShaderModule create_shader_module(const std::vector<uint32_t>& spv) {
@@ -101,9 +24,7 @@ VkShaderModule create_shader_module(const std::vector<uint32_t>& spv) {
     ci.codeSize = spv.size() * sizeof(uint32_t);
     ci.pCode = spv.data();
     VkShaderModule mod = VK_NULL_HANDLE;
-    if (vkCreateShaderModule(g_vk.device, &ci, nullptr, &mod) != VK_SUCCESS) {
-        return VK_NULL_HANDLE;
-    }
+    if (!vk_check(vkCreateShaderModule(g_vk.device, &ci, nullptr, &mod), "vkCreateShaderModule")) return VK_NULL_HANDLE;
     return mod;
 }
 
@@ -211,15 +132,15 @@ bool create_shared_pipeline_layout() {
     bindings[1].stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
 
     for (uint32_t i = 0; i < kMaxSamplers; ++i) {
-        bindings[2 + i].binding = 2 + i;
-        bindings[2 + i].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
-        bindings[2 + i].descriptorCount = 1;
-        bindings[2 + i].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_VERTEX_BIT;
+        bindings[kTextureBindingBase + i].binding = kTextureBindingBase + i;
+        bindings[kTextureBindingBase + i].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+        bindings[kTextureBindingBase + i].descriptorCount = 1;
+        bindings[kTextureBindingBase + i].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_VERTEX_BIT;
 
-        bindings[10 + i].binding = 10 + i;
-        bindings[10 + i].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER;
-        bindings[10 + i].descriptorCount = 1;
-        bindings[10 + i].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_VERTEX_BIT;
+        bindings[kSamplerBindingBase + i].binding = kSamplerBindingBase + i;
+        bindings[kSamplerBindingBase + i].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER;
+        bindings[kSamplerBindingBase + i].descriptorCount = 1;
+        bindings[kSamplerBindingBase + i].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_VERTEX_BIT;
     }
 
     VkDescriptorSetLayoutCreateInfo dsl_ci{};
@@ -240,18 +161,11 @@ bool create_shared_pipeline_layout() {
         return false;
     }
 
-    VkPipelineCacheCreateInfo pc_ci{};
-    pc_ci.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO;
-    vkCreatePipelineCache(g_vk.device, &pc_ci, nullptr, &g_vk.pipeline_cache);
     return true;
 }
 
 void destroy_shared_pipeline_layout() {
     if (!g_vk.device) return;
-    if (g_vk.pipeline_cache) {
-        vkDestroyPipelineCache(g_vk.device, g_vk.pipeline_cache, nullptr);
-        g_vk.pipeline_cache = VK_NULL_HANDLE;
-    }
     if (g_vk.pipeline_layout) {
         vkDestroyPipelineLayout(g_vk.device, g_vk.pipeline_layout, nullptr);
         g_vk.pipeline_layout = VK_NULL_HANDLE;
@@ -274,10 +188,10 @@ bool register_vulkan_program(uint32_t prog_id, const TranslatedProgramHLSL& tran
     const std::string vs_label = "prog_" + std::to_string(prog_id) + "_vs.hlsl";
     const std::string ps_label = "prog_" + std::to_string(prog_id) + "_ps.hlsl";
 
-    if (!compile_hlsl_to_spirv(vs_src, shaderc_vertex_shader, "main", vs_label, vs_spv)) {
+    if (!compile_hlsl_to_spirv(vs_src, VK_SHADER_STAGE_VERTEX_BIT, vs_label, vs_spv)) {
         return false;
     }
-    if (!compile_hlsl_to_spirv(ps_src, shaderc_fragment_shader, "main", ps_label, ps_spv)) {
+    if (!compile_hlsl_to_spirv(ps_src, VK_SHADER_STAGE_FRAGMENT_BIT, ps_label, ps_spv)) {
         return false;
     }
 
@@ -321,15 +235,15 @@ void unregister_vulkan_program(uint32_t prog_id) {
     }
     auto it = g_vk.programs.find(prog_id);
     if (it != g_vk.programs.end()) {
-        vkDeviceWaitIdle(g_vk.device);
         for (auto pit = g_vk.pipelines.begin(); pit != g_vk.pipelines.end();) {
             if (pit->first.prog_id == prog_id) {
-                vkDestroyPipeline(g_vk.device, pit->second, nullptr);
+                if (pit->second) defer_destroy({.pipeline = pit->second});
                 pit = g_vk.pipelines.erase(pit);
             } else {
                 ++pit;
             }
         }
+        // A shader module is only read while a pipeline is created from it.
         if (it->second.vs_module) vkDestroyShaderModule(g_vk.device, it->second.vs_module, nullptr);
         if (it->second.ps_module) vkDestroyShaderModule(g_vk.device, it->second.ps_module, nullptr);
         for (auto& [mk, sm] : it->second.vs_variants) {
@@ -354,7 +268,7 @@ static VkShaderModule get_or_compile_vs_variant(VulkanProgram& prog, uint32_t si
     const std::string vs_src = inject_vk_locations_in_vs(var.vs_hlsl);
     std::vector<uint32_t> vs_spv;
     const std::string label = "prog_" + std::to_string(prog.id) + "_s" + std::to_string(sint_mask) + "_u" + std::to_string(uint_mask) + "_vs.hlsl";
-    if (!compile_hlsl_to_spirv(vs_src, shaderc_vertex_shader, "main", label, vs_spv)) {
+    if (!compile_hlsl_to_spirv(vs_src, VK_SHADER_STAGE_VERTEX_BIT, label, vs_spv)) {
         prog.vs_variants[mkey] = VK_NULL_HANDLE;
         return VK_NULL_HANDLE;
     }
@@ -444,15 +358,16 @@ VkPipeline get_or_create_pipeline(VulkanProgram& prog,
         rs.cullMode = VK_CULL_MODE_NONE;
     } else if (state.cull_mode == 0x0404) { // GL_FRONT
         rs.cullMode = VK_CULL_MODE_FRONT_BIT;
-    } else if (state.cull_mode == 0x0408) { // GL_FRONT_AND_BACK
-        rs.cullMode = VK_CULL_MODE_FRONT_AND_BACK;
+    } else if (state.cull_mode == 0x0408) { // GL_FRONT_AND_BACK: drawn, as with Direct3D 12
+        rs.cullMode = VK_CULL_MODE_NONE;
     } else {
         rs.cullMode = VK_CULL_MODE_BACK_BIT;
     }
     // With Vulkan's negative viewport height (mapping clip Y=+1 to framebuffer top, matching D3D12/GL),
     // framebuffer Y-down winding is flipped relative to GL's Y-up framebuffer, so GL_CCW == VK_FRONT_FACE_CLOCKWISE.
     rs.frontFace = (state.front_face == 0x0900) ? VK_FRONT_FACE_COUNTER_CLOCKWISE : VK_FRONT_FACE_CLOCKWISE;
-    rs.depthBiasEnable = state.polygon_offset_fill ? VK_TRUE : VK_FALSE;
+    // Depth-only targets are shadow maps, always drawn with a bias (see draw's depth bias).
+    rs.depthBiasEnable = (color_fmt == VK_FORMAT_UNDEFINED || state.polygon_offset_fill) ? VK_TRUE : VK_FALSE;
 
     VkPipelineMultisampleStateCreateInfo ms{};
     ms.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
@@ -527,9 +442,10 @@ VkPipeline get_or_create_pipeline(VulkanProgram& prog,
     VkPipeline pipeline = VK_NULL_HANDLE;
     if (vkCreateGraphicsPipelines(g_vk.device, g_vk.pipeline_cache, 1, &gp_ci, nullptr, &pipeline) != VK_SUCCESS) {
         std::cerr << "[Vulkan] vkCreateGraphicsPipelines failed for prog " << prog.id << "\n";
-        return VK_NULL_HANDLE;
+        pipeline = VK_NULL_HANDLE; // remembered, so the draw is skipped instead of failing every frame
     }
 
+    g_vk.pipeline_cache_dirty = true;
     g_vk.pipelines[key] = pipeline;
     g_vk.last_pipe_valid = true;
     g_vk.last_pipe_key = key;
@@ -550,8 +466,8 @@ VkPipeline create_postprocess_pipeline(const char* vs_hlsl,
     if (!g_vk.device || !vs_hlsl || !ps_hlsl) return VK_NULL_HANDLE;
 
     std::vector<uint32_t> vs_spv, ps_spv;
-    if (!compile_hlsl_to_spirv(vs_hlsl, shaderc_vertex_shader, "main", std::string(label) + "_vs", vs_spv) ||
-        !compile_hlsl_to_spirv(ps_hlsl, shaderc_fragment_shader, "main", std::string(label) + "_ps", ps_spv)) {
+    if (!compile_hlsl_to_spirv(vs_hlsl, VK_SHADER_STAGE_VERTEX_BIT, std::string(label) + "_vs", vs_spv) ||
+        !compile_hlsl_to_spirv(ps_hlsl, VK_SHADER_STAGE_FRAGMENT_BIT, std::string(label) + "_ps", ps_spv)) {
         return VK_NULL_HANDLE;
     }
 
@@ -689,6 +605,7 @@ void destroy_all_pipelines() {
     g_vk.pipelines.clear();
     g_vk.last_pipe_valid = false;
     g_vk.last_pipe = VK_NULL_HANDLE;
+    g_vk.cached_state_seq = UINT64_MAX;
     for (auto& [id, prog] : g_vk.programs) {
         if (prog.vs_module) vkDestroyShaderModule(g_vk.device, prog.vs_module, nullptr);
         if (prog.ps_module) vkDestroyShaderModule(g_vk.device, prog.ps_module, nullptr);

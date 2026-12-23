@@ -1,5 +1,6 @@
 #pragma once
 
+#include "graphics/gfx_types.h"
 #include "graphics/render_bridge.h"
 #include "graphics/shader_compiler.h"
 #include "graphics/texture_pipeline.h"
@@ -11,66 +12,11 @@
 
 namespace lcs::graphics::vulkan {
 
-struct VulkanRenderState {
-    bool blend_enabled = false;
-    uint32_t blend_src_rgb = 1;       // GL_ONE
-    uint32_t blend_dst_rgb = 0;       // GL_ZERO
-    uint32_t blend_src_alpha = 1;     // GL_ONE
-    uint32_t blend_dst_alpha = 0;     // GL_ZERO
-    uint32_t blend_eq_rgb = 0x8006;   // GL_FUNC_ADD
-    uint32_t blend_eq_alpha = 0x8006; // GL_FUNC_ADD
-
-    bool depth_test = false;
-    bool depth_write = true;
-    uint32_t depth_func = 0x0201;     // GL_LESS
-
-    bool stencil_enable = false;
-    uint32_t stencil_func = 0x0207;   // GL_ALWAYS
-    uint8_t stencil_ref = 0;
-    uint8_t stencil_read_mask = 0xFF;
-    uint8_t stencil_write_mask = 0xFF;
-    uint32_t stencil_sfail = 0x1E00;  // GL_KEEP
-    uint32_t stencil_zfail = 0x1E00;  // GL_KEEP
-    uint32_t stencil_zpass = 0x1E00;  // GL_KEEP
-
-    bool cull_enabled = false;
-    uint32_t cull_mode = 0x0405;      // GL_BACK
-    uint32_t front_face = 0x0901;     // GL_CCW
-
-    bool scissor_enabled = false;
-    uint8_t color_mask = 0xF;
-    bool polygon_offset_fill = false;
-    float polygon_offset_factor = 0.0f;
-    float polygon_offset_units = 0.0f;
-};
-
-struct VulkanVertexAttrDraw {
-    int32_t size = 4;
-    uint32_t type = 0x1406; // GL_FLOAT
-    bool normalized = false;
-    int32_t stride = 0;
-    const void* base_ptr = nullptr;
-    size_t available_bytes = 0;
-    float default_val[4] = {0.0f, 0.0f, 0.0f, 1.0f};
-};
-
+using VulkanRenderState = gfx::RenderState;
+using VulkanVertexAttrDraw = gfx::VertexAttrDraw;
 using VulkanFastAttrRef = GLFastAttrRef;
-
-struct VulkanFastVaoLayout {
-    uint32_t vao_id = 0;
-    uint64_t vao_gen = 0;
-    uint64_t default_attr_seq = 0;
-    uint64_t state_seq = 0;
-};
-
-struct VulkanFastEboRef {
-    uint32_t ebo_id = 0;
-    uint64_t ebo_version = 0;
-    uint32_t ebo_mutations = 0;
-    const uint8_t* ebo_data = nullptr;
-    size_t ebo_size = 0;
-    uint64_t index_byte_offset = 0;
-};
+using VulkanFastVaoLayout = gfx::FastVaoLayout;
+using VulkanFastEboRef = gfx::FastEboRef;
 
 bool init_vulkan_device(void* native_window, uint32_t width, uint32_t height);
 void resize_vulkan_swapchain(uint32_t width, uint32_t height);
@@ -146,5 +92,14 @@ void shutdown_vulkan();
 bool is_vulkan_initialized();
 void set_vulkan_screenshot_request(const char* filepath);
 void set_vulkan_pre_overlay_hook(std::function<void()> hook);
+bool capture_vulkan_thumbnail(uint32_t out_w, uint32_t out_h,
+                              std::function<void(std::vector<uint8_t>&&, uint32_t, uint32_t)> done);
+
+// Textures of the port's own menus. Created inside an open frame (the overlay is drawn in one); the
+// memory goes back once the GPU no longer uses it. The handle is opaque.
+void* create_vulkan_overlay_texture(const uint8_t* rgba, uint32_t width, uint32_t height);
+void* vulkan_overlay_texture_view(void* texture); // VkImageView
+void* vulkan_overlay_sampler();                   // VkSampler
+void destroy_vulkan_overlay_texture(void* texture);
 
 } // namespace lcs::graphics::vulkan

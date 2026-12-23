@@ -1002,7 +1002,7 @@ TranslatedProgramHLSL translate_program_to_hlsl(
         // texture2D() goes through one helper per sampler. Samplers t0/t1 can switch per draw to
         // stochastic (hex-tiling) sampling, as in SkyGfx Extended: three samples at pseudo-random
         // offsets pinned to the vertices of a triangle grid, blended by barycentric weights, with
-        // the derivatives of the original UV. pc_color_grade.w (set per draw by the D3D12 backend)
+        // the derivatives of the original UV. pc_color_grade.w (set per draw by the backend)
         // holds bit i = sampler t<i> is tagged, bit 2 = sharpen the weights (w^4) to keep contrast.
         bool has_sto = false;
         for (const auto& u : result.uniforms) {
@@ -1012,38 +1012,46 @@ TranslatedProgramHLSL translate_program_to_hlsl(
             ps << "float2 lcs_sto_hash(float2 p) {\n"
                << "    return frac(sin(fmod(float2(dot(p, float2(127.1, 311.7)), dot(p, float2(269.5, 183.3))), 3.14159)) * 43758.5453);\n"
                << "}\n"
-               << "float4 lcs_sample_sto(Texture2D t, SamplerState s, float2 uv, uint bit) {\n"
-               << "    const float2 dx = ddx(uv);\n"
-               << "    const float2 dy = ddy(uv);\n"
-               << "    const uint mask = (uint)pc_color_grade.w;\n"
-               << "    [branch] if ((mask & bit) != 0u) {\n"
-               << "        const float2 skew = float2(3.46410162 * uv.x, 4.0 * uv.y - 2.0 * uv.x);\n"
-               << "        const float2 vid = floor(skew);\n"
-               << "        const float2 f = frac(skew);\n"
-               << "        const float fz = 1.0 - f.x - f.y;\n"
-               << "        float2 v0 = vid + float2(1.0, 1.0);\n"
-               << "        float2 v1 = vid + float2(1.0, 0.0);\n"
-               << "        float2 v2 = vid + float2(0.0, 1.0);\n"
-               << "        float3 w = float3(-fz, 1.0 - f.y, 1.0 - f.x);\n"
-               << "        if (fz > 0.0) { v0 = vid; v1 = vid + float2(0.0, 1.0); v2 = vid + float2(1.0, 0.0); w = float3(fz, f.y, f.x); }\n"
-               << "        if ((mask & 4u) != 0u) { w *= w; w *= w; w /= (w.x + w.y + w.z); }\n"
-               << "        return t.SampleGrad(s, uv + lcs_sto_hash(v0), dx, dy) * w.x +\n"
-               << "               t.SampleGrad(s, uv + lcs_sto_hash(v1), dx, dy) * w.y +\n"
-               << "               t.SampleGrad(s, uv + lcs_sto_hash(v2), dx, dy) * w.z;\n"
-               << "    }\n"
-               << "    return t.SampleGrad(s, uv, dx, dy);\n"
+               << "// Offsets of the three samples and their weights\n"
+               << "void lcs_sto_offsets(float2 uv, bool sharpen, out float2 o0, out float2 o1, out float2 o2, out float3 w) {\n"
+               << "    const float2 skew = float2(3.46410162 * uv.x, 4.0 * uv.y - 2.0 * uv.x);\n"
+               << "    const float2 vid = floor(skew);\n"
+               << "    const float2 f = frac(skew);\n"
+               << "    const float fz = 1.0 - f.x - f.y;\n"
+               << "    float2 v0 = vid + float2(1.0, 1.0);\n"
+               << "    float2 v1 = vid + float2(1.0, 0.0);\n"
+               << "    float2 v2 = vid + float2(0.0, 1.0);\n"
+               << "    w = float3(-fz, 1.0 - f.y, 1.0 - f.x);\n"
+               << "    if (fz > 0.0) { v0 = vid; v1 = vid + float2(0.0, 1.0); v2 = vid + float2(1.0, 0.0); w = float3(fz, f.y, f.x); }\n"
+               << "    if (sharpen) { w *= w; w *= w; w /= (w.x + w.y + w.z); }\n"
+               << "    o0 = lcs_sto_hash(v0);\n"
+               << "    o1 = lcs_sto_hash(v1);\n"
+               << "    o2 = lcs_sto_hash(v2);\n"
                << "}\n";
         }
+        // The textures are named here instead of being passed to a shared function: Vulkan has no texture
+        // parameters, and removing them takes an optimiser the SPIR-V compiler is built without.
         for (const auto& u : result.uniforms) {
             if (!u.is_sampler || u.gl_type != 0x8B5E) continue;
-            ps << "float4 lcs_tex2d_" << u.name << "(float2 uv) { return ";
+            ps << "float4 lcs_tex2d_" << u.name << "(float2 uv) {\n";
             if (u.sampler_slot < 2) {
-                ps << "lcs_sample_sto(" << u.name << ", " << u.name << "_sampler, uv, "
-                   << (1u << u.sampler_slot) << "u)";
+                const std::string grad = u.name + ".SampleGrad(" + u.name + "_sampler, uv";
+                ps << "    const float2 dx = ddx(uv);\n"
+                   << "    const float2 dy = ddy(uv);\n"
+                   << "    const uint mask = (uint)pc_color_grade.w;\n"
+                   << "    [branch] if ((mask & " << (1u << u.sampler_slot) << "u) != 0u) {\n"
+                   << "        float2 o0, o1, o2;\n"
+                   << "        float3 w;\n"
+                   << "        lcs_sto_offsets(uv, (mask & 4u) != 0u, o0, o1, o2, w);\n"
+                   << "        return " << grad << " + o0, dx, dy) * w.x +\n"
+                   << "               " << grad << " + o1, dx, dy) * w.y +\n"
+                   << "               " << grad << " + o2, dx, dy) * w.z;\n"
+                   << "    }\n"
+                   << "    return " << grad << ", dx, dy);\n";
             } else {
-                ps << u.name << ".Sample(" << u.name << "_sampler, uv)";
+                ps << "    return " << u.name << ".Sample(" << u.name << "_sampler, uv);\n";
             }
-            ps << "; }\n";
+            ps << "}\n";
         }
         ps << "\n";
         ps << "static float4 gl_FragColor;\n";

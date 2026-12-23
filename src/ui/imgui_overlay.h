@@ -22,7 +22,7 @@ bool is_blocking_game_input();
 // True if any ImGui element (F2, F5, notices, FPS counter) needs to be drawn this frame.
 bool has_visible_overlay();
 
-// How much the game frame behind the pause menu is blurred (0..1): the D3D12 backend blurs the
+// How much the game frame behind the pause menu is blurred (0..1): the renderer blurs the
 // finished frame by this amount before drawing the menu over it.
 float menu_backdrop_blur();
 
@@ -30,11 +30,23 @@ float menu_backdrop_blur();
 void render_d3d12(ID3D12GraphicsCommandList* cmd_list);
 
 #if defined(LCS_ENABLE_VULKAN)
-bool init_vulkan(void* vk_instance, void* vk_physical_device, void* vk_device,
-                 uint32_t queue_family, void* vk_queue,
-                 uint32_t color_format, uint32_t depth_format,
-                 uint32_t min_image_count, uint32_t image_count);
+// Vulkan handles and VkFormat values without the Vulkan headers.
+struct VulkanInit {
+    void* instance = nullptr;
+    void* physical_device = nullptr;
+    void* device = nullptr;
+    void* queue = nullptr;
+    uint32_t queue_family = 0;
+    uint32_t color_format = 0;
+    uint32_t depth_format = 0;
+    uint32_t frames_in_flight = 2;
+};
+bool init_vulkan(void* native_window, const VulkanInit& vk);
+// Draws into the rendering pass open on vk_cmd_buffer, a width x height image.
 void render_vulkan(void* vk_cmd_buffer, uint32_t width, uint32_t height);
+#endif
+
+#if !defined(LCS_PLATFORM_WINDOWS)
 bool handle_sdl_event(const void* sdl_event);
 #endif
 

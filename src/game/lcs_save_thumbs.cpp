@@ -1,7 +1,7 @@
 #include "game/lcs_save_thumbs.h"
 
 #include "cpu/elf_loader.h"
-#include "graphics/r_d3d12/d3d12_backend.h"
+#include "graphics/gfx_backend.h"
 #include "graphics/render_bridge.h"
 
 #include <algorithm>
@@ -158,18 +158,16 @@ void install(const lcs::cpu::ElfImage& image_game, lcs::cpu::DynarmicCore& cpu) 
     }
     g_camera = image_game.find_symbol("TheCamera");
     // The finished game frame, before the port's own overlays (subtitles, menus) are drawn over it.
-#if defined(LCS_ENABLE_D3D12)
-    lcs::graphics::d3d12::set_d3d12_pre_overlay_hook([] {
+    lcs::graphics::gfx::set_pre_overlay_hook([] {
         if (!g_want.load(std::memory_order_relaxed)) return;
         const uint32_t epoch = g_epoch;
-        if (lcs::graphics::d3d12::capture_d3d12_thumbnail(
+        if (lcs::graphics::gfx::capture_thumbnail(
                 kThumbW, kThumbH, [epoch](std::vector<uint8_t>&& rgba, uint32_t w, uint32_t h) {
                     on_frame(std::move(rgba), w, h, epoch);
                 })) {
             g_want.store(false, std::memory_order_relaxed);
         }
     });
-#endif
     std::cout << "  - Save pictures: frames of the last mission's cutscenes and scripted scenes for the save cards.\n";
 }
 

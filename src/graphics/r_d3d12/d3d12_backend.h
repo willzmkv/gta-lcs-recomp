@@ -1,5 +1,6 @@
 #pragma once
 
+#include "graphics/gfx_types.h"
 #include "graphics/render_bridge.h"
 #include "graphics/shader_compiler.h"
 #include "graphics/texture_pipeline.h"
@@ -11,48 +12,11 @@
 
 namespace lcs::graphics::d3d12 {
 
-struct D3D12RenderState {
-    bool blend_enabled = false;
-    uint32_t blend_src_rgb = 1;       // GL_ONE
-    uint32_t blend_dst_rgb = 0;       // GL_ZERO
-    uint32_t blend_src_alpha = 1;     // GL_ONE
-    uint32_t blend_dst_alpha = 0;     // GL_ZERO
-    uint32_t blend_eq_rgb = 0x8006;   // GL_FUNC_ADD
-    uint32_t blend_eq_alpha = 0x8006; // GL_FUNC_ADD
-
-    bool depth_test = false;
-    bool depth_write = true;
-    uint32_t depth_func = 0x0201;     // GL_LESS
-
-    bool stencil_enable = false;
-    uint32_t stencil_func = 0x0207;   // GL_ALWAYS
-    uint8_t stencil_ref = 0;
-    uint8_t stencil_read_mask = 0xFF;
-    uint8_t stencil_write_mask = 0xFF;
-    uint32_t stencil_sfail = 0x1E00;  // GL_KEEP
-    uint32_t stencil_zfail = 0x1E00;  // GL_KEEP
-    uint32_t stencil_zpass = 0x1E00;  // GL_KEEP
-
-    bool cull_enabled = false;
-    uint32_t cull_mode = 0x0405;      // GL_BACK
-    uint32_t front_face = 0x0901;     // GL_CCW
-
-    bool scissor_enabled = false;
-    uint8_t color_mask = 0xF;
-    bool polygon_offset_fill = false;
-    float polygon_offset_factor = 0.0f;
-    float polygon_offset_units = 0.0f;
-};
-
-struct D3D12VertexAttrDraw {
-    int32_t size = 4;
-    uint32_t type = 0x1406; // GL_FLOAT
-    bool normalized = false;
-    int32_t stride = 0;
-    const void* base_ptr = nullptr;
-    size_t available_bytes = 0;
-    float default_val[4] = {0.0f, 0.0f, 0.0f, 1.0f};
-};
+using D3D12RenderState = gfx::RenderState;
+using D3D12VertexAttrDraw = gfx::VertexAttrDraw;
+using D3D12FastAttrRef = GLFastAttrRef;
+using D3D12FastVaoLayout = gfx::FastVaoLayout;
+using D3D12FastEboRef = gfx::FastEboRef;
 
 bool init_d3d12_device(void* native_window, uint32_t width, uint32_t height);
 void resize_d3d12_swapchain(uint32_t width, uint32_t height);
@@ -125,24 +89,6 @@ void set_d3d12_screenshot_request(const char* filepath);
 void set_d3d12_pre_overlay_hook(std::function<void()> hook);
 bool capture_d3d12_thumbnail(uint32_t out_w, uint32_t out_h,
                              std::function<void(std::vector<uint8_t>&&, uint32_t, uint32_t)> done);
-
-using D3D12FastAttrRef = GLFastAttrRef;
-
-struct D3D12FastVaoLayout {
-    uint32_t vao_id = 0;
-    uint64_t vao_gen = 0;
-    uint64_t default_attr_seq = 0;
-    uint64_t state_seq = 0;
-};
-
-struct D3D12FastEboRef {
-    uint32_t ebo_id = 0;
-    uint64_t ebo_version = 0;
-    uint32_t ebo_mutations = 0;
-    const uint8_t* ebo_data = nullptr;
-    size_t ebo_size = 0;
-    uint64_t index_byte_offset = 0;
-};
 
 void draw_d3d12_fast(
     uint32_t prog_id,

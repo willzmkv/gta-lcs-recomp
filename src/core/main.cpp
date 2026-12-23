@@ -30,12 +30,7 @@
 #include "os/bionic_libc.h"
 #include "graphics/window.h"
 #include "graphics/render_bridge.h"
-#if defined(LCS_ENABLE_D3D12)
-#include "graphics/r_d3d12/d3d12_backend.h"
-#endif
-#if defined(LCS_ENABLE_VULKAN)
-#include "graphics/r_vulkan/vulkan_backend.h"
-#endif
+#include "graphics/gfx_backend.h"
 #include "input/input_system.h"
 #include "core/crash_handler.h"
 #include "core/perf_log.h"
@@ -1911,14 +1906,14 @@ int main(int argc, char* argv[]) {
         std::cout << "  [8] isInitialized() -> " << (is_init ? "TRUE [PASS]" : "FALSE [FAIL]") << "\n";
     }
 
-    std::cout << "\n[Step 9] Initializing Native Desktop Window, Direct3D 12 Swapchain & Audio...\n";
+    std::cout << "\n[Step 9] Initializing Native Desktop Window, Renderer & Audio...\n";
     lcs::audio::init_audio_system();
     void* native_window = nullptr;
     if (!headless) {
         if (!lcs::graphics::create_game_window(
                 static_cast<int>(win_width),
                 static_cast<int>(win_height),
-                "GTA: Liberty City Stories - Native PC Port (D3D12)",
+                "GTA: Liberty City Stories - Native PC Port",
                 lcs::core::g_config.fullscreen)) {
             std::cerr << "[ERROR] Failed to create native game window.\n";
             return 1;
@@ -1927,18 +1922,24 @@ int main(int argc, char* argv[]) {
         native_window = lcs::graphics::get_native_window_handle();
     }
 
-#if defined(LCS_ENABLE_D3D12)
-    constexpr auto kDefaultBackend = lcs::graphics::RenderBackend::Direct3D12;
-#else
-    constexpr auto kDefaultBackend = lcs::graphics::RenderBackend::Vulkan;
-#endif
-    if (!lcs::graphics::RenderBridge::instance().initialize(
-            kDefaultBackend,
-            native_window,
-            win_width,
-            win_height)) {
-        std::cerr << "[ERROR] Failed to initialize RenderBridge.\n";
-        return 1;
+    // The player's renderer (display.renderer; LCS_RENDERER=d3d12|vulkan overrides it). If it cannot start
+    // on this machine, the other one takes over.
+    using lcs::graphics::RenderBackend;
+    RenderBackend backend = lcs::settings::get().display_renderer == 1 ? RenderBackend::Vulkan : RenderBackend::Direct3D12;
+    if (const char* e = std::getenv("LCS_RENDERER"); e && *e) {
+        backend = (e[0] == 'v' || e[0] == 'V') ? RenderBackend::Vulkan : RenderBackend::Direct3D12;
+    }
+    RenderBackend other = backend == RenderBackend::Vulkan ? RenderBackend::Direct3D12 : RenderBackend::Vulkan;
+    if (!lcs::graphics::gfx::backend_available(backend)) std::swap(backend, other);
+    auto& render_bridge = lcs::graphics::RenderBridge::instance();
+    if (!render_bridge.initialize(backend, native_window, win_width, win_height)) {
+        if (!lcs::graphics::gfx::backend_available(other) ||
+            !render_bridge.initialize(other, native_window, win_width, win_height)) {
+            std::cerr << "[ERROR] Failed to initialize RenderBridge.\n";
+            return 1;
+        }
+        std::cerr << "[WARN] " << lcs::graphics::gfx::backend_name(backend) << " is not available here: rendering with "
+                  << lcs::graphics::gfx::backend_name(other) << " instead.\n";
     }
     lcs::graphics::RenderBridge::instance().set_vsync_enabled(lcs::core::g_config.vsync);
     std::cout << "  - Display pacing: vsync=" << (lcs::core::g_config.vsync ? "on" : "off")
@@ -2425,11 +2426,7 @@ int main(int argc, char* argv[]) {
                     static const uint64_t s_sym_cam  = image_game.find_symbol("TheCamera");
                     static const uint64_t s_sym_area = image_game.find_symbol("_ZN5CGame8currAreaE");
                     static const uint64_t s_sym_upause = image_game.find_symbol("_ZN6CTimer11m_UserPauseE");
-#if defined(LCS_ENABLE_D3D12)
-                    const bool gpu_ready_for_rain = lcs::graphics::d3d12::is_d3d12_initialized();
-#else
-                    const bool gpu_ready_for_rain = lcs::graphics::vulkan::is_vulkan_initialized();
-#endif
+                    const bool gpu_ready_for_rain = lcs::graphics::gfx::is_initialized();
                     if (s_drops_enabled && gpu_ready_for_rain) {
                         const auto now_r = std::chrono::steady_clock::now();
                         const float dt_r = std::chrono::duration<float>(now_r - s_rain_prev).count();
@@ -2455,15 +2452,9 @@ int main(int argc, char* argv[]) {
                         s_rain_sim.step(rin);
                         const auto drops = s_rain_sim.droplets();
                         static_assert(sizeof(lcs::game::RainDropletGpu) == 7 * sizeof(float));
-#if defined(LCS_ENABLE_D3D12)
-                        lcs::graphics::d3d12::set_d3d12_rain_droplets(
+                        lcs::graphics::gfx::set_rain_droplets(
                             drops.empty() ? nullptr : reinterpret_cast<const float*>(drops.data()),
                             drops.size());
-#else
-                        lcs::graphics::vulkan::set_vulkan_rain_droplets(
-                            drops.empty() ? nullptr : reinterpret_cast<const float*>(drops.data()),
-                            drops.size());
-#endif
                     }
                 }
 #endif
@@ -2894,12 +2885,9 @@ int main(int argc, char* argv[]) {
                                     std::fclose(f);
                                 }
                                 const std::string shot = "lcs_worlddrop_" + std::to_string(s_wd_count) + ".bmp";
-#if defined(LCS_ENABLE_D3D12)
-                                if (lcs::graphics::d3d12::is_d3d12_initialized()) {
-                                    lcs::graphics::d3d12::set_d3d12_screenshot_request(shot.c_str());
-                                } else
-#endif
-                                {
+                                if (lcs::graphics::gfx::is_initialized()) {
+                                    lcs::graphics::gfx::request_screenshot(shot.c_str());
+                                } else {
                                     lcs::graphics::capture_window_bmp(shot.c_str());
                                 }
                             }
@@ -2995,11 +2983,7 @@ int main(int argc, char* argv[]) {
                                 if (const char* sp = std::getenv("LCS_BENCH_SHOTS"); sp && *sp) {
                                     s_shot_spot = s_spot;
                                     const std::string path = std::string(sp) + "_" + std::to_string(s_spot) + ".bmp";
-#if defined(LCS_ENABLE_D3D12)
-                                    lcs::graphics::d3d12::set_d3d12_screenshot_request(path.c_str());
-#elif defined(LCS_ENABLE_VULKAN)
-                                    lcs::graphics::vulkan::set_vulkan_screenshot_request(path.c_str());
-#endif
+                                    lcs::graphics::gfx::request_screenshot(path.c_str());
                                 }
                             }
 #endif
@@ -3059,11 +3043,7 @@ int main(int argc, char* argv[]) {
                                           << " pos=(" << static_cast<int>(d.pos[0]) << "," << static_cast<int>(d.pos[1]) << "," << static_cast<int>(d.pos[2]) << ")"
                                           << " draws=" << fd << " veh=" << d.vehicles_used << " peds=" << d.peds_used
                                           << (ok ? " PASS" : " FAIL") << "\n" << std::flush;
-#if defined(LCS_ENABLE_D3D12)
-                                if (lcs::graphics::d3d12::is_d3d12_initialized()) {
-                                    lcs::graphics::d3d12::set_d3d12_screenshot_request(kStops[s_wt_idx].bmp);
-                                }
-#endif
+                                if (lcs::graphics::gfx::is_initialized()) lcs::graphics::gfx::request_screenshot(kStops[s_wt_idx].bmp);
                             } else if (s_wt_frames == 80) {
                                 ++s_wt_idx;
                                 if (s_wt_idx >= static_cast<int>(std::size(kStops))) {
@@ -3108,11 +3088,7 @@ int main(int argc, char* argv[]) {
                                           << " active at f=" << s_ng_frames << " draws=" << fd << "\n" << std::flush;
                             }
                             if (s_in_cutscene_ctx && s_ng_frames == 40) {
-#if defined(LCS_ENABLE_D3D12)
-                                if (lcs::graphics::d3d12::is_d3d12_initialized()) {
-                                    lcs::graphics::d3d12::set_d3d12_screenshot_request("scratch/ng_cutscene.bmp");
-                                }
-#endif
+                                if (lcs::graphics::gfx::is_initialized()) lcs::graphics::gfx::request_screenshot("scratch/ng_cutscene.bmp");
                             }
                             if (s_in_cutscene_ctx && (s_ng_frames % 30 == 25)) {
                                 lcs::input::InputSystem::instance().queue_joy_button_down(0, 0);
@@ -3128,11 +3104,7 @@ int main(int argc, char* argv[]) {
                                           << ") in_veh=" << d.in_vehicle << " on_mission=" << snap.in_mission
                                           << " blips=" << blips.size() << " draws=" << fd
                                           << " hp=" << d.health << "\n" << std::flush;
-#if defined(LCS_ENABLE_D3D12)
-                                if (lcs::graphics::d3d12::is_d3d12_initialized()) {
-                                    lcs::graphics::d3d12::set_d3d12_screenshot_request("scratch/ng_mission1_start.bmp");
-                                }
-#endif
+                                if (lcs::graphics::gfx::is_initialized()) lcs::graphics::gfx::request_screenshot("scratch/ng_mission1_start.bmp");
                                 // Drive forward briefly (accelerate + steer) to verify Mission 1 responsiveness
                                 lcs::input::InputSystem::instance().queue_joy_button_down(0, 0);
                                 s_ng_stage = 2; s_ng_frames = 0;
@@ -3150,11 +3122,7 @@ int main(int argc, char* argv[]) {
                                           << static_cast<int>(d.pos[0]) << "," << static_cast<int>(d.pos[1]) << "," << static_cast<int>(d.pos[2])
                                           << ") spd=" << static_cast<int>(d.vehicle_speed_kmh)
                                           << " on_mission=" << snap.in_mission << " draws=" << fd << "\n" << std::flush;
-#if defined(LCS_ENABLE_D3D12)
-                                if (lcs::graphics::d3d12::is_d3d12_initialized()) {
-                                    lcs::graphics::d3d12::set_d3d12_screenshot_request("scratch/ng_mission1_drive.bmp");
-                                }
-#endif
+                                if (lcs::graphics::gfx::is_initialized()) lcs::graphics::gfx::request_screenshot("scratch/ng_mission1_drive.bmp");
                                 // Teleport to Mission 1 destination (Saint Mark's Safehouse marker: 1145, -260) to verify script trigger!
                                 tr.teleport_to(1145.5f, -263.0f, 16.5f);
                                 s_ng_stage = 3; s_ng_frames = 0;
@@ -3173,11 +3141,7 @@ int main(int argc, char* argv[]) {
                                           << " cutscenes_seen=" << s_ng_cutscenes_seen
                                           << " draws=" << fd << " hp=" << d.health
                                           << " PASS\n" << std::flush;
-#if defined(LCS_ENABLE_D3D12)
-                                if (lcs::graphics::d3d12::is_d3d12_initialized()) {
-                                    lcs::graphics::d3d12::set_d3d12_screenshot_request("scratch/ng_mission1_end.bmp");
-                                }
-#endif
+                                if (lcs::graphics::gfx::is_initialized()) lcs::graphics::gfx::request_screenshot("scratch/ng_mission1_end.bmp");
                             } else if (s_ng_frames == 125) {
                                 break;
                             }
@@ -3332,18 +3296,10 @@ int main(int argc, char* argv[]) {
                     }
 #endif
                     auto cap_frame = [&](const char* path) {
-#if defined(LCS_ENABLE_D3D12)
-                        if (lcs::graphics::d3d12::is_d3d12_initialized()) {
-                            lcs::graphics::d3d12::set_d3d12_screenshot_request(path);
+                        if (lcs::graphics::gfx::is_initialized()) {
+                            lcs::graphics::gfx::request_screenshot(path);
                             return;
                         }
-#endif
-#if defined(LCS_ENABLE_VULKAN)
-                        if (lcs::graphics::vulkan::is_vulkan_initialized()) {
-                            lcs::graphics::vulkan::set_vulkan_screenshot_request(path);
-                            return;
-                        }
-#endif
                         lcs::graphics::capture_window_bmp(path);
                     };
                     auto send_vk = [&](WPARAM vk, bool down, bool extended = false) {

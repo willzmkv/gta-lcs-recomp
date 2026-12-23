@@ -4,8 +4,10 @@
 
 #include "vulkan_backend.h"
 
-#include <vulkan/vulkan.h>
-#include <SDL3/SDL.h>
+// volk loads every Vulkan entry point at run time: nothing links against the Vulkan loader, so the game
+// still starts (with Direct3D 12) on a machine without one. The macros come from CMakeLists.txt.
+#include <volk.h>
+#include <vk_mem_alloc.h>
 
 #include <array>
 #include <atomic>
@@ -15,14 +17,18 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
 namespace lcs::graphics::vulkan {
 
 constexpr uint32_t kFramesInFlight = 2;
-constexpr size_t kUploadRingBytesPerFrame = 128ULL * 1024ULL * 1024ULL; // 128 MB per frame
+constexpr size_t kUploadChunkBytes = 32ULL * 1024ULL * 1024ULL; // a frame's uploads grow by whole chunks
 constexpr uint32_t kMaxSamplers = 8;
+// Descriptor bindings: 0 = b0 (dynamic), 1 = b1, then t0.. and s0..
+constexpr uint32_t kTextureBindingBase = 2;
+constexpr uint32_t kSamplerBindingBase = kTextureBindingBase + kMaxSamplers;
 constexpr uint32_t kDenseIdLimit = 1u << 20; // 1M cap to avoid runaway memory on bogus guest IDs
 
 struct VulkanUploadSlice {
@@ -37,14 +43,16 @@ struct CachedGpuBuffer {
     uint64_t version = 0;
     size_t size = 0;
     VkBuffer buffer = VK_NULL_HANDLE;
-    VkDeviceMemory memory = VK_NULL_HANDLE;
-    uint8_t* mapped = nullptr;
+    VmaAllocation alloc = VK_NULL_HANDLE;
 };
+
+// Never a frame number: the texture was not used yet.
+constexpr uint64_t kNeverUsed = UINT64_MAX;
 
 struct VulkanTexture {
     uint32_t id = 0;
     VkImage image = VK_NULL_HANDLE;
-    VkDeviceMemory memory = VK_NULL_HANDLE;
+    VmaAllocation alloc = VK_NULL_HANDLE;
     VkImageView view = VK_NULL_HANDLE;
     VkFormat format = VK_FORMAT_R8G8B8A8_UNORM;
     VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;
@@ -59,7 +67,15 @@ struct VulkanTexture {
     bool stochastic = false;
     VkSampler cached_sampler = VK_NULL_HANDLE;
     int cached_aniso = -1;
+    // The frame that last sampled or rendered to the image. Uploads run before the frame's draws, so an
+    // image already used by this frame is replaced instead of being written under those draws.
+    uint64_t last_used_frame = kNeverUsed;
     std::shared_ptr<lcs::graphics::TextureJob> pending_job;
+    // Pixels uploaded while no frame is open; begin_vulkan_frame() records them.
+    std::vector<uint8_t> pending_rgba;
+    uint32_t pending_width = 0;
+    uint32_t pending_height = 0;
+    uint32_t pending_mips = 0;
 };
 
 struct VulkanProgram {
@@ -150,11 +166,12 @@ struct SamplerKeyHash {
 struct DescSetCacheKey {
     VkImageView views[kMaxSamplers]{};
     VkSampler samplers[kMaxSamplers]{};
+    VkBuffer ubo0_buffer = VK_NULL_HANDLE; // the upload chunk that holds the draw's uniforms
     uint32_t ubo0_range = 256;
     uint8_t sto_mask = 0;
 
     bool operator==(const DescSetCacheKey& o) const {
-        if (ubo0_range != o.ubo0_range || sto_mask != o.sto_mask) return false;
+        if (ubo0_buffer != o.ubo0_buffer || ubo0_range != o.ubo0_range || sto_mask != o.sto_mask) return false;
         for (uint32_t i = 0; i < kMaxSamplers; ++i) {
             if (views[i] != o.views[i] || samplers[i] != o.samplers[i]) return false;
         }
@@ -165,6 +182,8 @@ struct DescSetCacheKey {
 struct DescSetCacheKeyHash {
     size_t operator()(const DescSetCacheKey& k) const noexcept {
         uint64_t h = 14695981039346656037ULL ^ k.ubo0_range ^ (static_cast<uint64_t>(k.sto_mask) << 24);
+        h ^= reinterpret_cast<uintptr_t>(k.ubo0_buffer);
+        h *= 1099511628211ULL;
         for (uint32_t i = 0; i < kMaxSamplers; ++i) {
             h ^= reinterpret_cast<uintptr_t>(k.views[i]);
             h *= 1099511628211ULL;
@@ -175,33 +194,58 @@ struct DescSetCacheKeyHash {
     }
 };
 
+// Objects the GPU may still be using: destroyed once the frames that could reference them are done.
 struct DeferredDestroy {
     uint64_t retire_frame = 0;
     VkImage image = VK_NULL_HANDLE;
     VkImageView view = VK_NULL_HANDLE;
-    VkDeviceMemory memory = VK_NULL_HANDLE;
     VkBuffer buffer = VK_NULL_HANDLE;
+    VmaAllocation alloc = VK_NULL_HANDLE;
+    VkPipeline pipeline = VK_NULL_HANDLE;
+    VkShaderModule shader = VK_NULL_HANDLE;
 };
 
 struct DynBufSlice {
     uint64_t version = 0;
+    VkBuffer buffer = VK_NULL_HANDLE;
     VkDeviceSize base_offset = 0;
     size_t size = 0;
+};
+
+struct UploadChunk {
+    VkBuffer buffer = VK_NULL_HANDLE;
+    VmaAllocation alloc = VK_NULL_HANDLE;
+    uint8_t* mapped = nullptr;
+    size_t capacity = 0;
+    size_t offset = 0;
+};
+
+// A frame copied to host memory (screenshots, save pictures), handed over when the GPU is done with it.
+struct ReadbackJob {
+    uint64_t frame = 0;
+    VkBuffer buffer = VK_NULL_HANDLE;
+    VmaAllocation alloc = VK_NULL_HANDLE;
+    const uint8_t* mapped = nullptr;
+    uint32_t width = 0;
+    uint32_t height = 0;
+    bool bgra = false;
+    std::function<void(const ReadbackJob&)> done;
 };
 
 struct FrameContext {
     VkCommandPool cmd_pool = VK_NULL_HANDLE;
     VkCommandBuffer cmd = VK_NULL_HANDLE;
+    VkCommandBuffer upload_cmd = VK_NULL_HANDLE; // submitted before `cmd`
+    bool upload_cmd_open = false;
     VkSemaphore image_available = VK_NULL_HANDLE;
-    VkSemaphore render_finished = VK_NULL_HANDLE;
     VkFence in_flight = VK_NULL_HANDLE;
-    VkDescriptorPool desc_pool = VK_NULL_HANDLE;
+    std::vector<VkDescriptorPool> desc_pools;
+    size_t desc_pool_idx = 0;
 
-    VkBuffer upload_buffer = VK_NULL_HANDLE;
-    VkDeviceMemory upload_memory = VK_NULL_HANDLE;
-    uint8_t* upload_mapped = nullptr;
-    size_t upload_offset = 0;
-    size_t upload_capacity = 0;
+    std::vector<UploadChunk> chunks;
+    size_t chunk_idx = 0;
+    uint32_t idle_chunk_frames = 0;
+    VkBuffer color_grade_ubo_buffer = VK_NULL_HANDLE;
     VkDeviceSize color_grade_ubo_offsets[8]{};
 
     std::unordered_map<DescSetCacheKey, VkDescriptorSet, DescSetCacheKeyHash> desc_cache;
@@ -209,26 +253,50 @@ struct FrameContext {
     bool last_desc_valid = false;
     DescSetCacheKey last_desc_key{};
     VkDescriptorSet last_desc_set = VK_NULL_HANDLE;
+};
 
-    uint64_t frame_number = 0;
-    uint32_t draws_this_frame = 0;
-    uint32_t prog_draws[64]{};
-    uint32_t prog_slow_draws[64]{};
+// What the open pass renders to
+struct ActiveTargets {
+    VkFormat color_format = VK_FORMAT_UNDEFINED; // undefined: a depth-only pass (the shadow map)
+    VkFormat depth_format = VK_FORMAT_UNDEFINED;
+    VkExtent2D extent{1, 1};
+};
+
+// The value of a vertex attribute the game left disabled, as uploaded in this frame.
+struct ConstantAttrib {
+    uint64_t frame = kNeverUsed;
+    float value[4]{};
+    VkBuffer buffer = VK_NULL_HANDLE;
+    VkDeviceSize offset = 0;
 };
 
 struct VulkanState {
     bool initialized = false;
-    bool offscreen_only = false;
-    SDL_Window* sdl_window = nullptr;
+    bool device_lost = false;
+    bool offscreen_only = false;     // no surface: render and never present (hidden runs on Linux, tests)
+    void* native_window = nullptr;   // HWND on Windows, SDL_Window* on Linux
+    std::thread::id render_thread{};
 
     VkInstance instance = VK_NULL_HANDLE;
     VkSurfaceKHR surface = VK_NULL_HANDLE;
     VkPhysicalDevice physical_device = VK_NULL_HANDLE;
     VkPhysicalDeviceProperties device_props{};
-    VkPhysicalDeviceMemoryProperties mem_props{};
+    bool has_anisotropy = false;
+    bool has_depth_bias_clamp = false;
+    bool has_memory_budget = false;
     VkDevice device = VK_NULL_HANDLE;
+    VmaAllocator allocator = VK_NULL_HANDLE;
+    VkDebugUtilsMessengerEXT debug_messenger = VK_NULL_HANDLE;
     uint32_t graphics_queue_family = 0;
     VkQueue graphics_queue = VK_NULL_HANDLE;
+
+    // What the game renders to at frame buffer 0: the swapchain image itself, or main_color when the
+    // window's size differs from the size the game asked for (scaled when presented) or nothing is presented.
+    VkExtent2D main_extent{1280, 720};
+    VkExtent2D requested_extent{1280, 720}; // becomes main_extent when the next frame begins
+    bool use_main_color = false;
+    bool main_cleared = false; // the first pass of a frame clears the target
+    VulkanTexture main_color{};
 
     // Swapchain (when !offscreen_only)
     VkSwapchainKHR swapchain = VK_NULL_HANDLE;
@@ -238,20 +306,14 @@ struct VulkanState {
     std::vector<VkImage> swapchain_images;
     std::vector<VkImageView> swapchain_views;
     std::vector<VkImageLayout> swapchain_layouts;
+    std::vector<VkSemaphore> render_finished; // one per swapchain image
     uint32_t current_image_index = 0;
-
-    // Offscreen color target (used when hidden/headless or swapchain unavailable)
-    VkImage offscreen_color = VK_NULL_HANDLE;
-    VkDeviceMemory offscreen_color_mem = VK_NULL_HANDLE;
-    VkImageView offscreen_color_view = VK_NULL_HANDLE;
-    VkImageLayout offscreen_color_layout = VK_IMAGE_LAYOUT_UNDEFINED;
+    bool swapchain_direct = false; // the game can draw straight into the swapchain's images
+    bool image_acquired = false;   // this frame has an image to present
 
     // Main depth-stencil target
     VkFormat depth_format = VK_FORMAT_D24_UNORM_S8_UINT;
-    VkImage depth_image = VK_NULL_HANDLE;
-    VkDeviceMemory depth_memory = VK_NULL_HANDLE;
-    VkImageView depth_view = VK_NULL_HANDLE;
-    VkImageLayout depth_layout = VK_IMAGE_LAYOUT_UNDEFINED;
+    VulkanTexture main_depth{};
 
     // Shared PS2 post-process, pause menu blur, and rain droplet resources
     VulkanTexture pp_scene_copy{};
@@ -286,6 +348,7 @@ struct VulkanState {
     VkDescriptorSetLayout desc_set_layout = VK_NULL_HANDLE;
     VkPipelineLayout pipeline_layout = VK_NULL_HANDLE;
     VkPipelineCache pipeline_cache = VK_NULL_HANDLE;
+    bool pipeline_cache_dirty = false;
 
     // Frames in flight
     std::array<FrameContext, kFramesInFlight> frames{};
@@ -293,7 +356,7 @@ struct VulkanState {
     uint64_t total_frames = 0;
     bool frame_active = false;
     bool rendering_active = false;
-    bool swapchain_needs_recreate = false;
+    bool targets_dirty = false; // the size, the vsync mode or the surface changed
 
     // Per-frame redundant bind avoidance
     VkPipeline bound_pipeline = VK_NULL_HANDLE;
@@ -310,17 +373,20 @@ struct VulkanState {
     VkDeviceSize bound_vb_offs[16]{};
     bool viewport_dirty = true;
     bool scissor_dirty = true;
+    VkRect2D bound_scissor{};
     uint32_t bound_stencil_ref = UINT32_MAX;
     bool bound_depth_bias_valid = false;
     float bound_depth_bias_const = 0.0f;
+    float bound_depth_bias_clamp = 0.0f;
     float bound_depth_bias_slope = 0.0f;
 
+    ConstantAttrib constant_attribs[16]{};
+
     // Active render target (FBO 0 = main swapchain/offscreen)
+    ActiveTargets active{};
     uint32_t bound_fbo = 0;
     uint32_t bound_fbo_color_tex = 0;
     uint32_t bound_fbo_depth_tex = 0;
-    uint32_t active_rt_width = 1280;
-    uint32_t active_rt_height = 720;
 
     // Dynamic viewport / scissor
     VkViewport viewport{0.0f, 0.0f, 1280.0f, 720.0f, 0.0f, 1.0f};
@@ -345,6 +411,11 @@ struct VulkanState {
     std::vector<CachedGpuBuffer*> buf_ptrs;
     std::unordered_map<SamplerKey, VkSampler, SamplerKeyHash> samplers;
     std::deque<DeferredDestroy> deferred_destroys;
+    std::vector<uint32_t> pending_textures; // ids with pending_rgba
+    std::vector<ReadbackJob> readbacks;
+    bool thumbnail_pending = false;
+    std::vector<uint32_t> scratch_indices;
+    std::vector<uint32_t> scratch_expanded;
 
     // Screenshot / hooks
     std::string screenshot_path;
@@ -352,31 +423,47 @@ struct VulkanState {
 
     // Stats
     uint64_t total_draws = 0;
-    uint32_t tex_uploads_this_frame = 0;
+    std::atomic<uint32_t> validation_errors{0};
+    std::atomic<uint32_t> validation_warnings{0};
 };
 
 extern VulkanState g_vk;
 
-// Resource helpers (vulkan_resources.cpp)
-uint32_t find_memory_type(uint32_t type_filter, VkMemoryPropertyFlags properties);
-bool create_upload_ring(FrameContext& frame, size_t capacity);
-void destroy_upload_ring(FrameContext& frame);
+// Logs a failed call; a lost device also stops all rendering and closes the window. True on success.
+bool vk_check(VkResult result, const char* what);
+
+// Memory and resources (vulkan_resources.cpp)
+bool create_allocator();
+void destroy_allocator();
 VulkanUploadSlice alloc_upload_slice(FrameContext& frame, size_t size, size_t alignment);
+void begin_frame_uploads(FrameContext& frame); // rewinds the chunks, records the uploads made between frames
+void destroy_upload_chunks(FrameContext& frame);
+VkCommandBuffer frame_upload_cmd();            // opened on first use in a frame
 void transition_image_layout(VkCommandBuffer cmd, VkImage image, VkImageAspectFlags aspect,
                              VkImageLayout old_layout, VkImageLayout new_layout,
                              uint32_t mip_levels = 1);
-bool create_depth_target(uint32_t width, uint32_t height);
-void destroy_depth_target();
-bool create_offscreen_color_target(uint32_t width, uint32_t height);
-void destroy_offscreen_color_target();
+void transition_texture(VkCommandBuffer cmd, VulkanTexture& tex, VkImageLayout new_layout);
+bool create_texture_image(VulkanTexture& tex, uint32_t width, uint32_t height, uint32_t mip_levels,
+                          VkFormat format, VkImageUsageFlags usage);
+void retire_texture_image(VulkanTexture& tex); // destroyed once the GPU is done with it
+void defer_destroy(const DeferredDestroy& objects);
+bool create_main_depth(uint32_t width, uint32_t height);
 bool create_white_fallback_texture();
-void destroy_white_fallback_texture();
 VkSampler get_or_create_sampler(VulkanTexture& tex);
 VulkanTexture* get_or_ready_texture(uint32_t tex_id);
 CachedGpuBuffer* get_or_upload_cached_buffer(uint32_t buf_id, uint64_t version,
                                              const uint8_t* data, size_t size);
 void flush_deferred_destroys(uint64_t completed_frame);
+bool record_readback(VkImage image, VkImageLayout& layout, VkFormat format, uint32_t width, uint32_t height,
+                     std::function<void(const ReadbackJob&)> done);
+void service_readbacks(bool all);
 void destroy_all_resources();
+
+// Shaders (vulkan_shaders.cpp)
+bool compile_hlsl_to_spirv(const std::string& source, VkShaderStageFlagBits stage, const std::string& label,
+                           std::vector<uint32_t>& out_spirv);
+void create_pipeline_cache();
+void save_and_destroy_pipeline_cache();
 
 // Pipeline helpers (vulkan_pipeline.cpp)
 bool create_shared_pipeline_layout();
@@ -402,9 +489,29 @@ VkPipeline create_postprocess_pipeline(const char* vs_hlsl,
                                        uint32_t vi_attr_count = 0);
 void destroy_all_pipelines();
 
+// The frame's main colour target
+struct MainTarget {
+    VkImage image = VK_NULL_HANDLE;
+    VkImageView view = VK_NULL_HANDLE;
+    VkImageLayout* layout = nullptr;
+};
+MainTarget main_target();
+
 // Rendering pass helpers (vulkan_backend.cpp)
-void ensure_rendering_begun();
+bool ensure_frame_open(); // Direct3D 12 opens a frame on the first draw outside one: so does this backend
+void ensure_rendering_begun(); // g_vk.active describes the pass; it stays closed when the target is not ready
 void end_rendering_if_active();
+
+// Draws (vulkan_draw.cpp)
+size_t uniform_alignment();
+VkDescriptorSet get_or_alloc_desc_set(FrameContext& f, VulkanTexture* const textures[kMaxSamplers],
+                                      const VkSampler samplers[kMaxSamplers],
+                                      VkBuffer ubo0_buffer, uint32_t ubo0_range, uint8_t sto_mask);
+
+// Full-screen passes (vulkan_postprocess.cpp)
+bool create_postprocess_sampler();
+void retire_postprocess_targets();
+void draw_frame_overlays(); // the video, the rain, the menu's blur, the port's menus and subtitles
 
 } // namespace lcs::graphics::vulkan
 

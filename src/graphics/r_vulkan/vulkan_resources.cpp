@@ -101,219 +101,6 @@ void convert_gl_pixels_to_rgba8(uint32_t width, uint32_t height,
     }
 }
 
-void retire_texture_gpu_handles(VulkanTexture& tex) {
-    if (tex.image || tex.view || tex.memory) {
-        DeferredDestroy d{};
-        d.retire_frame = g_vk.total_frames + kFramesInFlight + 1;
-        d.image = tex.image;
-        d.view = tex.view;
-        d.memory = tex.memory;
-        g_vk.deferred_destroys.push_back(d);
-        tex.image = VK_NULL_HANDLE;
-        tex.view = VK_NULL_HANDLE;
-        tex.memory = VK_NULL_HANDLE;
-        tex.layout = VK_IMAGE_LAYOUT_UNDEFINED;
-    }
-}
-
-VkCommandBuffer begin_one_shot_cmd(VkCommandPool& out_pool) {
-    VkCommandPoolCreateInfo pci{};
-    pci.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
-    pci.queueFamilyIndex = g_vk.graphics_queue_family;
-    pci.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
-    if (vkCreateCommandPool(g_vk.device, &pci, nullptr, &out_pool) != VK_SUCCESS) {
-        return VK_NULL_HANDLE;
-    }
-    VkCommandBufferAllocateInfo ai{};
-    ai.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
-    ai.commandPool = out_pool;
-    ai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-    ai.commandBufferCount = 1;
-    VkCommandBuffer cmd = VK_NULL_HANDLE;
-    vkAllocateCommandBuffers(g_vk.device, &ai, &cmd);
-    VkCommandBufferBeginInfo bi{};
-    bi.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
-    bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-    vkBeginCommandBuffer(cmd, &bi);
-    return cmd;
-}
-
-void end_one_shot_cmd(VkCommandPool pool, VkCommandBuffer cmd) {
-    vkEndCommandBuffer(cmd);
-    VkSubmitInfo si{};
-    si.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-    si.commandBufferCount = 1;
-    si.pCommandBuffers = &cmd;
-    vkQueueSubmit(g_vk.graphics_queue, 1, &si, VK_NULL_HANDLE);
-    vkQueueWaitIdle(g_vk.graphics_queue);
-    vkDestroyCommandPool(g_vk.device, pool, nullptr);
-}
-
-void upload_rgba_mips_to_texture(VulkanTexture& tex, uint32_t width, uint32_t height,
-                                 const uint8_t* rgba_data, size_t data_bytes, uint32_t mip_levels) {
-    if (!g_vk.initialized || !g_vk.device || width == 0 || height == 0) return;
-    mip_levels = std::max<uint32_t>(1u, mip_levels);
-
-    const bool need_recreate = (tex.image == VK_NULL_HANDLE ||
-                                tex.width != width ||
-                                tex.height != height ||
-                                tex.mip_levels != mip_levels);
-    if (need_recreate) {
-        retire_texture_gpu_handles(tex);
-
-        VkImageCreateInfo ici{};
-        ici.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
-        ici.imageType = VK_IMAGE_TYPE_2D;
-        ici.format = VK_FORMAT_R8G8B8A8_UNORM;
-        ici.extent = {width, height, 1};
-        ici.mipLevels = mip_levels;
-        ici.arrayLayers = 1;
-        ici.samples = VK_SAMPLE_COUNT_1_BIT;
-        ici.tiling = VK_IMAGE_TILING_OPTIMAL;
-        ici.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
-        ici.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-        ici.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-
-        if (vkCreateImage(g_vk.device, &ici, nullptr, &tex.image) != VK_SUCCESS) {
-            return;
-        }
-        VkMemoryRequirements mr{};
-        vkGetImageMemoryRequirements(g_vk.device, tex.image, &mr);
-        VkMemoryAllocateInfo mai{};
-        mai.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
-        mai.allocationSize = mr.size;
-        mai.memoryTypeIndex = find_memory_type(mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-        if (vkAllocateMemory(g_vk.device, &mai, nullptr, &tex.memory) != VK_SUCCESS) {
-            vkDestroyImage(g_vk.device, tex.image, nullptr);
-            tex.image = VK_NULL_HANDLE;
-            return;
-        }
-        vkBindImageMemory(g_vk.device, tex.image, tex.memory, 0);
-
-        VkImageViewCreateInfo vci{};
-        vci.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
-        vci.image = tex.image;
-        vci.viewType = VK_IMAGE_VIEW_TYPE_2D;
-        vci.format = VK_FORMAT_R8G8B8A8_UNORM;
-        vci.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-        vci.subresourceRange.baseMipLevel = 0;
-        vci.subresourceRange.levelCount = mip_levels;
-        vci.subresourceRange.baseArrayLayer = 0;
-        vci.subresourceRange.layerCount = 1;
-        if (vkCreateImageView(g_vk.device, &vci, nullptr, &tex.view) != VK_SUCCESS) {
-            vkDestroyImage(g_vk.device, tex.image, nullptr);
-            vkFreeMemory(g_vk.device, tex.memory, nullptr);
-            tex.image = VK_NULL_HANDLE;
-            tex.memory = VK_NULL_HANDLE;
-            return;
-        }
-        tex.width = width;
-        tex.height = height;
-        tex.mip_levels = mip_levels;
-        tex.format = VK_FORMAT_R8G8B8A8_UNORM;
-        tex.layout = VK_IMAGE_LAYOUT_UNDEFINED;
-    }
-
-    if (!rgba_data || data_bytes == 0) {
-        return;
-    }
-
-    // Use active frame command buffer if inside a frame, otherwise one-shot submit.
-    bool use_frame_cmd = g_vk.frame_active;
-    VkCommandPool tmp_pool = VK_NULL_HANDLE;
-    VkCommandBuffer cmd = VK_NULL_HANDLE;
-    VkBuffer staging_buf = VK_NULL_HANDLE;
-    VkDeviceMemory staging_mem = VK_NULL_HANDLE;
-    VkDeviceSize staging_off = 0;
-
-    if (use_frame_cmd) {
-        FrameContext& f = g_vk.frames[g_vk.frame_idx];
-        if (f.upload_offset + data_bytes + 64 <= f.upload_capacity / 2) {
-            end_rendering_if_active();
-            VulkanUploadSlice slice = alloc_upload_slice(f, data_bytes, 16);
-            if (slice.cpu_ptr) {
-                std::memcpy(slice.cpu_ptr, rgba_data, data_bytes);
-                staging_buf = slice.buffer;
-                staging_off = slice.offset;
-                cmd = f.cmd;
-            } else {
-                use_frame_cmd = false;
-            }
-        } else {
-            use_frame_cmd = false;
-        }
-    }
-
-    if (!use_frame_cmd) {
-        VkBufferCreateInfo bci{};
-        bci.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
-        bci.size = data_bytes;
-        bci.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
-        bci.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-        if (vkCreateBuffer(g_vk.device, &bci, nullptr, &staging_buf) != VK_SUCCESS) return;
-        VkMemoryRequirements mr{};
-        vkGetBufferMemoryRequirements(g_vk.device, staging_buf, &mr);
-        VkMemoryAllocateInfo mai{};
-        mai.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
-        mai.allocationSize = mr.size;
-        mai.memoryTypeIndex = find_memory_type(
-            mr.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-        if (vkAllocateMemory(g_vk.device, &mai, nullptr, &staging_mem) != VK_SUCCESS) {
-            vkDestroyBuffer(g_vk.device, staging_buf, nullptr);
-            return;
-        }
-        vkBindBufferMemory(g_vk.device, staging_buf, staging_mem, 0);
-        void* mapped = nullptr;
-        vkMapMemory(g_vk.device, staging_mem, 0, data_bytes, 0, &mapped);
-        std::memcpy(mapped, rgba_data, data_bytes);
-        vkUnmapMemory(g_vk.device, staging_mem);
-        staging_off = 0;
-        cmd = begin_one_shot_cmd(tmp_pool);
-    }
-
-    transition_image_layout(cmd, tex.image, VK_IMAGE_ASPECT_COLOR_BIT,
-                            tex.layout, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, mip_levels);
-
-    std::vector<VkBufferImageCopy> copies;
-    copies.reserve(mip_levels);
-    size_t cur_off = 0;
-    uint32_t mw = width;
-    uint32_t mh = height;
-    for (uint32_t m = 0; m < mip_levels; ++m) {
-        const size_t level_bytes = static_cast<size_t>(mw) * mh * 4;
-        if (cur_off + level_bytes > data_bytes) break;
-        VkBufferImageCopy reg{};
-        reg.bufferOffset = staging_off + cur_off;
-        reg.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-        reg.imageSubresource.mipLevel = m;
-        reg.imageSubresource.baseArrayLayer = 0;
-        reg.imageSubresource.layerCount = 1;
-        reg.imageExtent = {mw, mh, 1};
-        copies.push_back(reg);
-        cur_off += level_bytes;
-        mw = std::max(1u, mw >> 1);
-        mh = std::max(1u, mh >> 1);
-    }
-
-    if (!copies.empty()) {
-        vkCmdCopyBufferToImage(cmd, staging_buf, tex.image,
-                               VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                               static_cast<uint32_t>(copies.size()), copies.data());
-    }
-
-    transition_image_layout(cmd, tex.image, VK_IMAGE_ASPECT_COLOR_BIT,
-                            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                            VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, mip_levels);
-    tex.layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-    ++g_vk.tex_uploads_this_frame;
-
-    if (!use_frame_cmd) {
-        end_one_shot_cmd(tmp_pool, cmd);
-        vkDestroyBuffer(g_vk.device, staging_buf, nullptr);
-        vkFreeMemory(g_vk.device, staging_mem, nullptr);
-    }
-}
-
 VkSamplerAddressMode gl_wrap_to_vk(uint32_t wrap) {
     switch (wrap) {
         case 0x812F: return VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
@@ -322,325 +109,124 @@ VkSamplerAddressMode gl_wrap_to_vk(uint32_t wrap) {
     }
 }
 
-} // namespace
-
-uint32_t find_memory_type(uint32_t type_filter, VkMemoryPropertyFlags properties) {
-    for (uint32_t i = 0; i < g_vk.mem_props.memoryTypeCount; ++i) {
-        if ((type_filter & (1u << i)) &&
-            (g_vk.mem_props.memoryTypes[i].propertyFlags & properties) == properties) {
-            return i;
-        }
-    }
-    return 0;
+bool is_read_only_layout(VkImageLayout layout) {
+    return layout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL || layout == VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
 }
 
-bool create_upload_ring(FrameContext& frame, size_t capacity) {
+struct LayoutScope {
+    VkPipelineStageFlags2 stage = VK_PIPELINE_STAGE_2_NONE;
+    VkAccessFlags2 access = VK_ACCESS_2_NONE;
+};
+
+// Who touches an image while it is in a layout.
+LayoutScope layout_scope(VkImageLayout layout) {
+    switch (layout) {
+        case VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL:
+            return {VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT};
+        case VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL:
+            return {VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT};
+        case VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL:
+            return {VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                    VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT};
+        case VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL:
+            return {VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+                    VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT};
+        case VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:
+            return {VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT};
+        case VK_IMAGE_LAYOUT_PRESENT_SRC_KHR:
+            return {}; // the presentation engine synchronises through the semaphores
+        default:
+            return {VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT};
+    }
+}
+
+bool create_upload_chunk(size_t capacity, UploadChunk& out) {
     VkBufferCreateInfo bci{};
     bci.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
     bci.size = capacity;
-    bci.usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT |
-                VK_BUFFER_USAGE_INDEX_BUFFER_BIT |
-                VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT |
-                VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
-    bci.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-    if (vkCreateBuffer(g_vk.device, &bci, nullptr, &frame.upload_buffer) != VK_SUCCESS) {
+    bci.usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT |
+                VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+    VmaAllocationCreateInfo aci{};
+    aci.usage = VMA_MEMORY_USAGE_AUTO;
+    aci.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
+    aci.requiredFlags = VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+    VmaAllocationInfo info{};
+    if (!vk_check(vmaCreateBuffer(g_vk.allocator, &bci, &aci, &out.buffer, &out.alloc, &info), "upload chunk")) {
         return false;
     }
-    VkMemoryRequirements mr{};
-    vkGetBufferMemoryRequirements(g_vk.device, frame.upload_buffer, &mr);
-    VkMemoryAllocateInfo mai{};
-    mai.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
-    mai.allocationSize = mr.size;
-    mai.memoryTypeIndex = find_memory_type(
-        mr.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-    if (vkAllocateMemory(g_vk.device, &mai, nullptr, &frame.upload_memory) != VK_SUCCESS) {
-        vkDestroyBuffer(g_vk.device, frame.upload_buffer, nullptr);
-        frame.upload_buffer = VK_NULL_HANDLE;
-        return false;
-    }
-    vkBindBufferMemory(g_vk.device, frame.upload_buffer, frame.upload_memory, 0);
-    void* mapped = nullptr;
-    if (vkMapMemory(g_vk.device, frame.upload_memory, 0, capacity, 0, &mapped) != VK_SUCCESS) {
-        return false;
-    }
-    frame.upload_mapped = static_cast<uint8_t*>(mapped);
-    frame.upload_capacity = capacity;
-    frame.upload_offset = 0;
+    out.mapped = static_cast<uint8_t*>(info.pMappedData);
+    out.capacity = capacity;
+    out.offset = 0;
     return true;
 }
 
-void destroy_upload_ring(FrameContext& frame) {
-    if (!g_vk.device) return;
-    if (frame.upload_mapped) {
-        vkUnmapMemory(g_vk.device, frame.upload_memory);
-        frame.upload_mapped = nullptr;
-    }
-    if (frame.upload_buffer) {
-        vkDestroyBuffer(g_vk.device, frame.upload_buffer, nullptr);
-        frame.upload_buffer = VK_NULL_HANDLE;
-    }
-    if (frame.upload_memory) {
-        vkFreeMemory(g_vk.device, frame.upload_memory, nullptr);
-        frame.upload_memory = VK_NULL_HANDLE;
-    }
-    frame.upload_capacity = 0;
-    frame.upload_offset = 0;
-}
+// Writes the whole mip chain of a texture. Needs an open frame: the copy runs before the frame's draws.
+void record_texture_pixels(VulkanTexture& tex, uint32_t width, uint32_t height,
+                           const uint8_t* rgba, size_t bytes, uint32_t mip_levels) {
+    FrameContext& f = g_vk.frames[g_vk.frame_idx];
+    const VulkanUploadSlice slice = alloc_upload_slice(f, bytes, 16);
+    if (!slice.cpu_ptr) return;
 
-VulkanUploadSlice alloc_upload_slice(FrameContext& frame, size_t size, size_t alignment) {
-    VulkanUploadSlice s{};
-    if (!frame.upload_mapped || size == 0) return s;
-    const size_t align = std::max<size_t>(alignment, 16);
-    const size_t off = (frame.upload_offset + align - 1) & ~(align - 1);
-    if (off + size > frame.upload_capacity) {
-        return s;
-    }
-    frame.upload_offset = off + size;
-    s.buffer = frame.upload_buffer;
-    s.offset = off;
-    s.cpu_ptr = frame.upload_mapped + off;
-    s.size = size;
-    return s;
-}
-
-void transition_image_layout(VkCommandBuffer cmd, VkImage image, VkImageAspectFlags aspect,
-                             VkImageLayout old_layout, VkImageLayout new_layout,
-                             uint32_t mip_levels) {
-    if (old_layout == new_layout || image == VK_NULL_HANDLE) return;
-
-    VkImageMemoryBarrier barrier{};
-    barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-    barrier.oldLayout = old_layout;
-    barrier.newLayout = new_layout;
-    barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-    barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-    barrier.image = image;
-    barrier.subresourceRange.aspectMask = aspect;
-    barrier.subresourceRange.baseMipLevel = 0;
-    barrier.subresourceRange.levelCount = mip_levels;
-    barrier.subresourceRange.baseArrayLayer = 0;
-    barrier.subresourceRange.layerCount = 1;
-
-    VkPipelineStageFlags src_stage = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT;
-    VkPipelineStageFlags dst_stage = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
-
-    if (old_layout == VK_IMAGE_LAYOUT_UNDEFINED) {
-        barrier.srcAccessMask = 0;
-        src_stage = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT;
-    } else if (old_layout == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL) {
-        barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-        src_stage = VK_PIPELINE_STAGE_TRANSFER_BIT;
-    } else if (old_layout == VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL) {
-        barrier.srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
-        src_stage = VK_PIPELINE_STAGE_TRANSFER_BIT;
-    } else if (old_layout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL) {
-        barrier.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-        src_stage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-    } else if (old_layout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) {
-        barrier.srcAccessMask = VK_ACCESS_SHADER_READ_BIT;
-        src_stage = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
-    } else if (old_layout == VK_IMAGE_LAYOUT_PRESENT_SRC_KHR) {
-        barrier.srcAccessMask = 0;
-        src_stage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-    } else if (old_layout == VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL) {
-        barrier.srcAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
-        src_stage = VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
-    }
-
-    if (new_layout == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL) {
-        barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-        dst_stage = VK_PIPELINE_STAGE_TRANSFER_BIT;
-    } else if (new_layout == VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL) {
-        barrier.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
-        dst_stage = VK_PIPELINE_STAGE_TRANSFER_BIT;
-    } else if (new_layout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) {
-        barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
-        dst_stage = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
-    } else if (new_layout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL) {
-        barrier.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-        dst_stage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-    } else if (new_layout == VK_IMAGE_LAYOUT_PRESENT_SRC_KHR) {
-        barrier.dstAccessMask = 0;
-        dst_stage = VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT;
-    } else if (new_layout == VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL) {
-        barrier.dstAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
-        dst_stage = VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT;
-    }
-
-    vkCmdPipelineBarrier(cmd, src_stage, dst_stage, 0, 0, nullptr, 0, nullptr, 1, &barrier);
-}
-
-bool create_depth_target(uint32_t width, uint32_t height) {
-    destroy_depth_target();
-    if (width == 0 || height == 0) return false;
-
-    // Pick supported depth-stencil format
-    const VkFormat candidates[] = {
-        VK_FORMAT_D24_UNORM_S8_UINT,
-        VK_FORMAT_D32_SFLOAT_S8_UINT,
-        VK_FORMAT_D32_SFLOAT
-    };
-    g_vk.depth_format = VK_FORMAT_D32_SFLOAT_S8_UINT;
-    for (VkFormat fmt : candidates) {
-        VkFormatProperties fp{};
-        vkGetPhysicalDeviceFormatProperties(g_vk.physical_device, fmt, &fp);
-        if (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT) {
-            g_vk.depth_format = fmt;
-            break;
+    const bool reuse = tex.image != VK_NULL_HANDLE && !tex.is_depth && tex.width == width && tex.height == height &&
+                       tex.mip_levels == mip_levels && tex.last_used_frame != g_vk.total_frames;
+    if (!reuse) {
+        retire_texture_image(tex);
+        if (!create_texture_image(tex, width, height, mip_levels, VK_FORMAT_R8G8B8A8_UNORM,
+                                  VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
+                                      VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)) {
+            return;
         }
     }
+    std::memcpy(slice.cpu_ptr, rgba, bytes);
 
-    VkImageCreateInfo ici{};
-    ici.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
-    ici.imageType = VK_IMAGE_TYPE_2D;
-    ici.format = g_vk.depth_format;
-    ici.extent = {width, height, 1};
-    ici.mipLevels = 1;
-    ici.arrayLayers = 1;
-    ici.samples = VK_SAMPLE_COUNT_1_BIT;
-    ici.tiling = VK_IMAGE_TILING_OPTIMAL;
-    ici.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
-    ici.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-    ici.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-
-    if (vkCreateImage(g_vk.device, &ici, nullptr, &g_vk.depth_image) != VK_SUCCESS) return false;
-    VkMemoryRequirements mr{};
-    vkGetImageMemoryRequirements(g_vk.device, g_vk.depth_image, &mr);
-    VkMemoryAllocateInfo mai{};
-    mai.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
-    mai.allocationSize = mr.size;
-    mai.memoryTypeIndex = find_memory_type(mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-    if (vkAllocateMemory(g_vk.device, &mai, nullptr, &g_vk.depth_memory) != VK_SUCCESS) return false;
-    vkBindImageMemory(g_vk.device, g_vk.depth_image, g_vk.depth_memory, 0);
-
-    VkImageViewCreateInfo vci{};
-    vci.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
-    vci.image = g_vk.depth_image;
-    vci.viewType = VK_IMAGE_VIEW_TYPE_2D;
-    vci.format = g_vk.depth_format;
-    vci.subresourceRange.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
-    if (g_vk.depth_format == VK_FORMAT_D24_UNORM_S8_UINT || g_vk.depth_format == VK_FORMAT_D32_SFLOAT_S8_UINT) {
-        vci.subresourceRange.aspectMask |= VK_IMAGE_ASPECT_STENCIL_BIT;
+    const VkCommandBuffer cmd = frame_upload_cmd();
+    transition_texture(cmd, tex, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    VkBufferImageCopy copies[16]{};
+    uint32_t copy_count = 0;
+    size_t offset = 0;
+    uint32_t mw = width;
+    uint32_t mh = height;
+    for (uint32_t m = 0; m < std::min<uint32_t>(mip_levels, 16u); ++m) {
+        const size_t level_bytes = static_cast<size_t>(mw) * mh * 4;
+        if (offset + level_bytes > bytes) break;
+        VkBufferImageCopy& reg = copies[copy_count++];
+        reg.bufferOffset = slice.offset + offset;
+        reg.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, m, 0, 1};
+        reg.imageExtent = {mw, mh, 1};
+        offset += level_bytes;
+        mw = std::max(1u, mw >> 1);
+        mh = std::max(1u, mh >> 1);
     }
-    vci.subresourceRange.levelCount = 1;
-    vci.subresourceRange.layerCount = 1;
-    if (vkCreateImageView(g_vk.device, &vci, nullptr, &g_vk.depth_view) != VK_SUCCESS) return false;
-    g_vk.depth_layout = VK_IMAGE_LAYOUT_UNDEFINED;
-    return true;
-}
-
-void destroy_depth_target() {
-    if (!g_vk.device) return;
-    if (g_vk.depth_view) { vkDestroyImageView(g_vk.device, g_vk.depth_view, nullptr); g_vk.depth_view = VK_NULL_HANDLE; }
-    if (g_vk.depth_image) { vkDestroyImage(g_vk.device, g_vk.depth_image, nullptr); g_vk.depth_image = VK_NULL_HANDLE; }
-    if (g_vk.depth_memory) { vkFreeMemory(g_vk.device, g_vk.depth_memory, nullptr); g_vk.depth_memory = VK_NULL_HANDLE; }
-    g_vk.depth_layout = VK_IMAGE_LAYOUT_UNDEFINED;
-}
-
-bool create_offscreen_color_target(uint32_t width, uint32_t height) {
-    destroy_offscreen_color_target();
-    if (width == 0 || height == 0) return false;
-    VkImageCreateInfo ici{};
-    ici.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
-    ici.imageType = VK_IMAGE_TYPE_2D;
-    ici.format = VK_FORMAT_B8G8R8A8_UNORM;
-    ici.extent = {width, height, 1};
-    ici.mipLevels = 1;
-    ici.arrayLayers = 1;
-    ici.samples = VK_SAMPLE_COUNT_1_BIT;
-    ici.tiling = VK_IMAGE_TILING_OPTIMAL;
-    ici.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
-    ici.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-    ici.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-    if (vkCreateImage(g_vk.device, &ici, nullptr, &g_vk.offscreen_color) != VK_SUCCESS) return false;
-    VkMemoryRequirements mr{};
-    vkGetImageMemoryRequirements(g_vk.device, g_vk.offscreen_color, &mr);
-    VkMemoryAllocateInfo mai{};
-    mai.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
-    mai.allocationSize = mr.size;
-    mai.memoryTypeIndex = find_memory_type(mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-    if (vkAllocateMemory(g_vk.device, &mai, nullptr, &g_vk.offscreen_color_mem) != VK_SUCCESS) return false;
-    vkBindImageMemory(g_vk.device, g_vk.offscreen_color, g_vk.offscreen_color_mem, 0);
-
-    VkImageViewCreateInfo vci{};
-    vci.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
-    vci.image = g_vk.offscreen_color;
-    vci.viewType = VK_IMAGE_VIEW_TYPE_2D;
-    vci.format = VK_FORMAT_B8G8R8A8_UNORM;
-    vci.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-    vci.subresourceRange.levelCount = 1;
-    vci.subresourceRange.layerCount = 1;
-    if (vkCreateImageView(g_vk.device, &vci, nullptr, &g_vk.offscreen_color_view) != VK_SUCCESS) return false;
-    g_vk.offscreen_color_layout = VK_IMAGE_LAYOUT_UNDEFINED;
-    return true;
-}
-
-void destroy_offscreen_color_target() {
-    if (!g_vk.device) return;
-    if (g_vk.offscreen_color_view) { vkDestroyImageView(g_vk.device, g_vk.offscreen_color_view, nullptr); g_vk.offscreen_color_view = VK_NULL_HANDLE; }
-    if (g_vk.offscreen_color) { vkDestroyImage(g_vk.device, g_vk.offscreen_color, nullptr); g_vk.offscreen_color = VK_NULL_HANDLE; }
-    if (g_vk.offscreen_color_mem) { vkFreeMemory(g_vk.device, g_vk.offscreen_color_mem, nullptr); g_vk.offscreen_color_mem = VK_NULL_HANDLE; }
-    g_vk.offscreen_color_layout = VK_IMAGE_LAYOUT_UNDEFINED;
-}
-
-bool create_white_fallback_texture() {
-    const uint8_t white[4] = {255, 255, 255, 255};
-    upload_rgba_mips_to_texture(g_vk.white_tex, 1, 1, white, sizeof(white), 1);
-    return g_vk.white_tex.view != VK_NULL_HANDLE;
-}
-
-void destroy_white_fallback_texture() {
-    if (!g_vk.device) return;
-    if (g_vk.white_tex.view) { vkDestroyImageView(g_vk.device, g_vk.white_tex.view, nullptr); g_vk.white_tex.view = VK_NULL_HANDLE; }
-    if (g_vk.white_tex.image) { vkDestroyImage(g_vk.device, g_vk.white_tex.image, nullptr); g_vk.white_tex.image = VK_NULL_HANDLE; }
-    if (g_vk.white_tex.memory) { vkFreeMemory(g_vk.device, g_vk.white_tex.memory, nullptr); g_vk.white_tex.memory = VK_NULL_HANDLE; }
-}
-
-VkSampler get_or_create_sampler(VulkanTexture& tex) {
-    const int aniso = std::clamp(g_vk.max_anisotropy, 1, 16);
-    if (tex.cached_sampler != VK_NULL_HANDLE && tex.cached_aniso == aniso) {
-        return tex.cached_sampler;
+    if (copy_count > 0) {
+        vkCmdCopyBufferToImage(cmd, slice.buffer, tex.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, copy_count, copies);
     }
-
-    SamplerKey key{};
-    key.wrap_s = tex.wrap_s;
-    key.wrap_t = tex.wrap_t;
-    key.min_filter = tex.min_filter;
-    key.mag_filter = tex.mag_filter;
-    key.max_aniso = static_cast<uint32_t>(aniso);
-
-    auto it = g_vk.samplers.find(key);
-    if (it != g_vk.samplers.end()) {
-        tex.cached_sampler = it->second;
-        tex.cached_aniso = aniso;
-        return it->second;
-    }
-
-    VkSamplerCreateInfo sci{};
-    sci.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
-    sci.magFilter = (tex.mag_filter == 0x2600) ? VK_FILTER_NEAREST : VK_FILTER_LINEAR;
-    sci.minFilter = (tex.min_filter == 0x2600 || tex.min_filter == 0x2700 || tex.min_filter == 0x2702)
-        ? VK_FILTER_NEAREST : VK_FILTER_LINEAR;
-    sci.mipmapMode = (tex.min_filter == 0x2700 || tex.min_filter == 0x2701)
-        ? VK_SAMPLER_MIPMAP_MODE_NEAREST : VK_SAMPLER_MIPMAP_MODE_LINEAR;
-    sci.addressModeU = gl_wrap_to_vk(tex.wrap_s);
-    sci.addressModeV = gl_wrap_to_vk(tex.wrap_t);
-    sci.addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT;
-    sci.anisotropyEnable = (key.max_aniso > 1) ? VK_TRUE : VK_FALSE;
-    sci.maxAnisotropy = static_cast<float>(key.max_aniso);
-    sci.maxLod = VK_LOD_CLAMP_NONE;
-
-    VkSampler sampler = VK_NULL_HANDLE;
-    if (vkCreateSampler(g_vk.device, &sci, nullptr, &sampler) != VK_SUCCESS) {
-        return VK_NULL_HANDLE;
-    }
-    g_vk.samplers[key] = sampler;
-    tex.cached_sampler = sampler;
-    tex.cached_aniso = aniso;
-    return sampler;
+    transition_texture(cmd, tex, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 }
 
-static VulkanTexture* ensure_texture_slot(uint32_t tex_id) {
+void upload_texture_pixels(uint32_t tex_id, VulkanTexture& tex, uint32_t width, uint32_t height,
+                           std::vector<uint8_t>&& rgba, uint32_t mip_levels) {
+    if (rgba.size() < static_cast<size_t>(width) * height * 4) return;
+    mip_levels = std::max<uint32_t>(1u, mip_levels);
+    if (g_vk.frame_active) {
+        tex.pending_rgba.clear();
+        record_texture_pixels(tex, width, height, rgba.data(), rgba.size(), mip_levels);
+        return;
+    }
+    if (tex.pending_rgba.empty()) g_vk.pending_textures.push_back(tex_id);
+    tex.pending_rgba = std::move(rgba);
+    tex.pending_width = width;
+    tex.pending_height = height;
+    tex.pending_mips = mip_levels;
+}
+
+VulkanTexture* find_texture(uint32_t tex_id) {
+    if (tex_id < g_vk.tex_ptrs.size()) return g_vk.tex_ptrs[tex_id];
+    if (tex_id < kDenseIdLimit) return nullptr;
+    const auto it = g_vk.textures.find(tex_id);
+    return (it != g_vk.textures.end()) ? it->second.get() : nullptr;
+}
+
+VulkanTexture* ensure_texture_slot(uint32_t tex_id) {
     if (tex_id < g_vk.tex_ptrs.size() && g_vk.tex_ptrs[tex_id]) {
         return g_vk.tex_ptrs[tex_id];
     }
@@ -658,33 +244,311 @@ static VulkanTexture* ensure_texture_slot(uint32_t tex_id) {
     return ptr.get();
 }
 
+void retire_gpu_buffer(CachedGpuBuffer& cb) {
+    if (!cb.buffer) return;
+    DeferredDestroy d{};
+    d.buffer = cb.buffer;
+    d.alloc = cb.alloc;
+    defer_destroy(d);
+    cb.buffer = VK_NULL_HANDLE;
+    cb.alloc = VK_NULL_HANDLE;
+    cb.size = 0;
+}
+
+void destroy_objects(const DeferredDestroy& d) {
+    if (d.pipeline) vkDestroyPipeline(g_vk.device, d.pipeline, nullptr);
+    if (d.shader) vkDestroyShaderModule(g_vk.device, d.shader, nullptr);
+    if (d.view) vkDestroyImageView(g_vk.device, d.view, nullptr);
+    if (d.image) {
+        vmaDestroyImage(g_vk.allocator, d.image, d.alloc);
+    } else if (d.buffer) {
+        vmaDestroyBuffer(g_vk.allocator, d.buffer, d.alloc);
+    }
+}
+
+} // namespace
+
+bool create_allocator() {
+    VmaVulkanFunctions fns{};
+    fns.vkGetInstanceProcAddr = vkGetInstanceProcAddr;
+    fns.vkGetDeviceProcAddr = vkGetDeviceProcAddr;
+    VmaAllocatorCreateInfo ci{};
+    ci.flags = VMA_ALLOCATOR_CREATE_EXTERNALLY_SYNCHRONIZED_BIT;
+    if (g_vk.has_memory_budget) ci.flags |= VMA_ALLOCATOR_CREATE_EXT_MEMORY_BUDGET_BIT;
+    ci.physicalDevice = g_vk.physical_device;
+    ci.device = g_vk.device;
+    ci.instance = g_vk.instance;
+    ci.pVulkanFunctions = &fns;
+    ci.vulkanApiVersion = VK_API_VERSION_1_3;
+    return vk_check(vmaCreateAllocator(&ci, &g_vk.allocator), "vmaCreateAllocator");
+}
+
+void destroy_allocator() {
+    if (!g_vk.allocator) return;
+    vmaDestroyAllocator(g_vk.allocator);
+    g_vk.allocator = VK_NULL_HANDLE;
+}
+
+VulkanUploadSlice alloc_upload_slice(FrameContext& frame, size_t size, size_t alignment) {
+    VulkanUploadSlice s{};
+    if (size == 0) return s;
+    const size_t align = std::max<size_t>(alignment, 16);
+    for (;;) {
+        if (frame.chunk_idx < frame.chunks.size()) {
+            UploadChunk& c = frame.chunks[frame.chunk_idx];
+            const size_t off = (c.offset + align - 1) & ~(align - 1);
+            if (off + size <= c.capacity) {
+                c.offset = off + size;
+                s.buffer = c.buffer;
+                s.offset = off;
+                s.cpu_ptr = c.mapped + off;
+                s.size = size;
+                return s;
+            }
+            ++frame.chunk_idx;
+            continue;
+        }
+        UploadChunk c{};
+        if (!create_upload_chunk(std::max(kUploadChunkBytes, size), c)) return s;
+        frame.chunks.push_back(c);
+    }
+}
+
+void begin_frame_uploads(FrameContext& frame) {
+    // A busy frame (a new island) grows the uploads; the extra chunks go after five quiet seconds or so.
+    if (frame.chunks.size() > 1 && frame.chunk_idx + 1 < frame.chunks.size()) {
+        if (++frame.idle_chunk_frames > 150) {
+            vmaDestroyBuffer(g_vk.allocator, frame.chunks.back().buffer, frame.chunks.back().alloc);
+            frame.chunks.pop_back();
+            frame.idle_chunk_frames = 0;
+        }
+    } else {
+        frame.idle_chunk_frames = 0;
+    }
+    for (UploadChunk& c : frame.chunks) c.offset = 0;
+    frame.chunk_idx = 0;
+
+    for (const uint32_t id : g_vk.pending_textures) {
+        VulkanTexture* tex = find_texture(id);
+        if (!tex || tex->pending_rgba.empty()) continue;
+        record_texture_pixels(*tex, tex->pending_width, tex->pending_height,
+                              tex->pending_rgba.data(), tex->pending_rgba.size(), tex->pending_mips);
+        std::vector<uint8_t>().swap(tex->pending_rgba);
+    }
+    g_vk.pending_textures.clear();
+}
+
+void destroy_upload_chunks(FrameContext& frame) {
+    for (const UploadChunk& c : frame.chunks) vmaDestroyBuffer(g_vk.allocator, c.buffer, c.alloc);
+    frame.chunks.clear();
+    frame.chunk_idx = 0;
+}
+
+VkCommandBuffer frame_upload_cmd() {
+    FrameContext& f = g_vk.frames[g_vk.frame_idx];
+    if (!f.upload_cmd_open) {
+        VkCommandBufferBeginInfo bi{};
+        bi.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+        bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+        vk_check(vkBeginCommandBuffer(f.upload_cmd, &bi), "vkBeginCommandBuffer (uploads)");
+        f.upload_cmd_open = true;
+    }
+    return f.upload_cmd;
+}
+
+void transition_image_layout(VkCommandBuffer cmd, VkImage image, VkImageAspectFlags aspect,
+                             VkImageLayout old_layout, VkImageLayout new_layout,
+                             uint32_t mip_levels) {
+    if (image == VK_NULL_HANDLE || (old_layout == new_layout && is_read_only_layout(old_layout))) return;
+
+    // An image that stays an attachment still needs the barrier: two passes in a row write to it.
+    const LayoutScope dst = layout_scope(new_layout);
+    LayoutScope src = layout_scope(old_layout);
+    if (old_layout == VK_IMAGE_LAYOUT_UNDEFINED) {
+        // Nothing to keep; the same stage chains with the wait on the swapchain image's semaphore.
+        src = {dst.stage, VK_ACCESS_2_NONE};
+    }
+
+    VkImageMemoryBarrier2 barrier{};
+    barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
+    barrier.srcStageMask = src.stage;
+    barrier.srcAccessMask = src.access;
+    barrier.dstStageMask = dst.stage;
+    barrier.dstAccessMask = dst.access;
+    barrier.oldLayout = old_layout;
+    barrier.newLayout = new_layout;
+    barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    barrier.image = image;
+    barrier.subresourceRange = {aspect, 0, mip_levels, 0, 1};
+    VkDependencyInfo dep{};
+    dep.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+    dep.imageMemoryBarrierCount = 1;
+    dep.pImageMemoryBarriers = &barrier;
+    vkCmdPipelineBarrier2(cmd, &dep);
+}
+
+void transition_texture(VkCommandBuffer cmd, VulkanTexture& tex, VkImageLayout new_layout) {
+    VkImageAspectFlags aspect = VK_IMAGE_ASPECT_COLOR_BIT;
+    if (tex.is_depth) {
+        aspect = VK_IMAGE_ASPECT_DEPTH_BIT;
+        if (tex.format != VK_FORMAT_D32_SFLOAT) aspect |= VK_IMAGE_ASPECT_STENCIL_BIT;
+    }
+    transition_image_layout(cmd, tex.image, aspect, tex.layout, new_layout, tex.mip_levels);
+    tex.layout = new_layout;
+}
+
+bool create_texture_image(VulkanTexture& tex, uint32_t width, uint32_t height, uint32_t mip_levels,
+                          VkFormat format, VkImageUsageFlags usage) {
+    const bool depth = (usage & VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT) != 0;
+    VkImageCreateInfo ici{};
+    ici.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+    ici.imageType = VK_IMAGE_TYPE_2D;
+    ici.format = format;
+    ici.extent = {width, height, 1};
+    ici.mipLevels = mip_levels;
+    ici.arrayLayers = 1;
+    ici.samples = VK_SAMPLE_COUNT_1_BIT;
+    ici.tiling = VK_IMAGE_TILING_OPTIMAL;
+    ici.usage = usage;
+    ici.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    VmaAllocationCreateInfo aci{};
+    aci.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+    if (depth || width >= 1024 || height >= 1024) aci.flags = VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
+    if (!vk_check(vmaCreateImage(g_vk.allocator, &ici, &aci, &tex.image, &tex.alloc, nullptr), "vmaCreateImage")) {
+        tex.image = VK_NULL_HANDLE;
+        tex.alloc = VK_NULL_HANDLE;
+        return false;
+    }
+
+    VkImageViewCreateInfo vci{};
+    vci.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+    vci.image = tex.image;
+    vci.viewType = VK_IMAGE_VIEW_TYPE_2D;
+    vci.format = format;
+    VkImageAspectFlags aspect = VK_IMAGE_ASPECT_COLOR_BIT;
+    if (depth) {
+        aspect = VK_IMAGE_ASPECT_DEPTH_BIT;
+        if (format != VK_FORMAT_D32_SFLOAT) aspect |= VK_IMAGE_ASPECT_STENCIL_BIT;
+    }
+    vci.subresourceRange = {aspect, 0, mip_levels, 0, 1};
+    if (!vk_check(vkCreateImageView(g_vk.device, &vci, nullptr, &tex.view), "vkCreateImageView")) {
+        vmaDestroyImage(g_vk.allocator, tex.image, tex.alloc);
+        tex.image = VK_NULL_HANDLE;
+        tex.alloc = VK_NULL_HANDLE;
+        tex.view = VK_NULL_HANDLE;
+        return false;
+    }
+    tex.width = width;
+    tex.height = height;
+    tex.mip_levels = mip_levels;
+    tex.format = format;
+    tex.layout = VK_IMAGE_LAYOUT_UNDEFINED;
+    tex.is_depth = depth;
+    tex.cached_sampler = VK_NULL_HANDLE; // the sampler depends on the mip chain
+    tex.last_used_frame = kNeverUsed;
+    return true;
+}
+
+void defer_destroy(const DeferredDestroy& objects) {
+    g_vk.deferred_destroys.push_back(objects);
+    g_vk.deferred_destroys.back().retire_frame = g_vk.total_frames + kFramesInFlight + 1;
+}
+
+void retire_texture_image(VulkanTexture& tex) {
+    if (!tex.image) return;
+    DeferredDestroy d{};
+    d.image = tex.image;
+    d.view = tex.view;
+    d.alloc = tex.alloc;
+    defer_destroy(d);
+    tex.image = VK_NULL_HANDLE;
+    tex.view = VK_NULL_HANDLE;
+    tex.alloc = VK_NULL_HANDLE;
+    tex.layout = VK_IMAGE_LAYOUT_UNDEFINED;
+}
+
+bool create_main_depth(uint32_t width, uint32_t height) {
+    retire_texture_image(g_vk.main_depth);
+    // The game uses the stencil buffer. AMD has no 24-bit depth; every driver has one of the two.
+    g_vk.depth_format = VK_FORMAT_D32_SFLOAT_S8_UINT;
+    VkFormatProperties fp{};
+    vkGetPhysicalDeviceFormatProperties(g_vk.physical_device, VK_FORMAT_D24_UNORM_S8_UINT, &fp);
+    if (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT) {
+        g_vk.depth_format = VK_FORMAT_D24_UNORM_S8_UINT;
+    }
+    return create_texture_image(g_vk.main_depth, width, height, 1, g_vk.depth_format,
+                                VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT);
+}
+
+bool create_white_fallback_texture() {
+    // Recorded with the first frame, before anything samples it.
+    if (!create_texture_image(g_vk.white_tex, 1, 1, 1, VK_FORMAT_R8G8B8A8_UNORM,
+                              VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT)) {
+        return false;
+    }
+    return true;
+}
+
+VkSampler get_or_create_sampler(VulkanTexture& tex) {
+    // As in the Direct3D 12 backend: always linear filtering, anisotropic for mipmapped textures only.
+    const int aniso = (tex.mip_levels > 1 && g_vk.has_anisotropy)
+        ? std::clamp(g_vk.max_anisotropy, 1, static_cast<int>(g_vk.device_props.limits.maxSamplerAnisotropy)) : 1;
+    if (tex.cached_sampler != VK_NULL_HANDLE && tex.cached_aniso == aniso) {
+        return tex.cached_sampler;
+    }
+
+    SamplerKey key{};
+    key.wrap_s = tex.wrap_s;
+    key.wrap_t = tex.wrap_t;
+    key.max_aniso = static_cast<uint32_t>(aniso);
+
+    VkSampler& sampler = g_vk.samplers[key];
+    if (!sampler) {
+        VkSamplerCreateInfo sci{};
+        sci.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
+        sci.magFilter = VK_FILTER_LINEAR;
+        sci.minFilter = VK_FILTER_LINEAR;
+        sci.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
+        sci.addressModeU = gl_wrap_to_vk(tex.wrap_s);
+        sci.addressModeV = gl_wrap_to_vk(tex.wrap_t);
+        sci.addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+        sci.anisotropyEnable = (key.max_aniso > 1) ? VK_TRUE : VK_FALSE;
+        sci.maxAnisotropy = static_cast<float>(key.max_aniso);
+        sci.maxLod = VK_LOD_CLAMP_NONE;
+        if (!vk_check(vkCreateSampler(g_vk.device, &sci, nullptr, &sampler), "vkCreateSampler")) {
+            sampler = VK_NULL_HANDLE;
+            return VK_NULL_HANDLE;
+        }
+    }
+    tex.cached_sampler = sampler;
+    tex.cached_aniso = aniso;
+    return sampler;
+}
+
+// The texture as the open frame draws with it (a white one when it has no image yet).
 VulkanTexture* get_or_ready_texture(uint32_t tex_id) {
     if (tex_id == 0) return &g_vk.white_tex;
-    VulkanTexture* tex = nullptr;
-    if (tex_id < g_vk.tex_ptrs.size()) {
-        tex = g_vk.tex_ptrs[tex_id];
-    } else if (tex_id >= kDenseIdLimit) {
-        auto it = g_vk.textures.find(tex_id);
-        if (it != g_vk.textures.end()) tex = it->second.get();
-    }
+    VulkanTexture* tex = find_texture(tex_id);
     if (!tex) return &g_vk.white_tex;
-    if (tex->pending_job) {
+    if (tex->pending_job && g_vk.frame_active) {
         auto job = std::move(tex->pending_job);
         if (!job->done()) {
             lcs::graphics::TexturePipeline::instance().complete(*job);
         }
         if (job->ok && job->rgba && !job->rgba->empty()) {
-            upload_rgba_mips_to_texture(*tex, job->width, job->height,
-                                        job->rgba->data(), job->rgba->size(),
-                                        std::max<uint32_t>(1u, job->mip_levels));
+            record_texture_pixels(*tex, job->width, job->height, job->rgba->data(), job->rgba->size(),
+                                  std::max<uint32_t>(1u, job->mip_levels));
         }
     }
-    return (tex->view != VK_NULL_HANDLE) ? tex : &g_vk.white_tex;
+    if (tex->view == VK_NULL_HANDLE) return &g_vk.white_tex;
+    tex->last_used_frame = g_vk.total_frames;
+    return tex;
 }
 
 CachedGpuBuffer* get_or_upload_cached_buffer(uint32_t buf_id, uint64_t version,
                                              const uint8_t* data, size_t size) {
-    if (!g_vk.initialized || !g_vk.device || buf_id == 0 || !data || size == 0) return nullptr;
+    if (!g_vk.frame_active || buf_id == 0 || !data || size == 0) return nullptr;
     CachedGpuBuffer* cb = nullptr;
     if (buf_id < g_vk.buf_ptrs.size()) {
         cb = g_vk.buf_ptrs[buf_id];
@@ -712,70 +576,39 @@ CachedGpuBuffer* get_or_upload_cached_buffer(uint32_t buf_id, uint64_t version,
         }
     }
 
-    // If existing buffer is large enough and not in-flight hazard (or recreated on mutation),
-    // allocate a fresh buffer on mutation to avoid GPU/CPU race on in-flight draws.
-    if (cb->buffer != VK_NULL_HANDLE) {
-        if (cb->mapped) {
-            vkUnmapMemory(g_vk.device, cb->memory);
-            cb->mapped = nullptr;
-        }
-        DeferredDestroy d{};
-        d.retire_frame = g_vk.total_frames + kFramesInFlight + 1;
-        d.buffer = cb->buffer;
-        d.memory = cb->memory;
-        g_vk.deferred_destroys.push_back(d);
-        cb->buffer = VK_NULL_HANDLE;
-        cb->memory = VK_NULL_HANDLE;
-        cb->size = 0;
-    }
+    // New contents go to a new buffer: frames in flight may still read the old one.
+    retire_gpu_buffer(*cb);
 
     const size_t alloc_sz = (size + 255u) & ~size_t(255u);
     VkBufferCreateInfo bci{};
     bci.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
     bci.size = alloc_sz;
-    bci.usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT;
-    bci.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-    if (vkCreateBuffer(g_vk.device, &bci, nullptr, &cb->buffer) != VK_SUCCESS) {
+    bci.usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    // Video memory, written directly where the CPU can reach it (resizable BAR, integrated graphics) and
+    // through a copy where it cannot.
+    VmaAllocationCreateInfo aci{};
+    aci.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+    aci.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT |
+                VMA_ALLOCATION_CREATE_HOST_ACCESS_ALLOW_TRANSFER_INSTEAD_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
+    VmaAllocationInfo info{};
+    if (!vk_check(vmaCreateBuffer(g_vk.allocator, &bci, &aci, &cb->buffer, &cb->alloc, &info), "vertex/index buffer")) {
+        cb->buffer = VK_NULL_HANDLE;
+        cb->alloc = VK_NULL_HANDLE;
         return nullptr;
     }
-    VkMemoryRequirements mr{};
-    vkGetBufferMemoryRequirements(g_vk.device, cb->buffer, &mr);
-    VkMemoryAllocateInfo mai{};
-    mai.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
-    mai.allocationSize = mr.size;
-    // Prefer DEVICE_LOCAL + HOST_VISIBLE (ReBAR / unified APU memory like AMD Barcelo!)
-    uint32_t mem_idx = UINT32_MAX;
-    const VkMemoryPropertyFlags ideal = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT |
-                                        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
-                                        VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
-    for (uint32_t i = 0; i < g_vk.mem_props.memoryTypeCount; ++i) {
-        if ((mr.memoryTypeBits & (1u << i)) &&
-            (g_vk.mem_props.memoryTypes[i].propertyFlags & ideal) == ideal) {
-            mem_idx = i;
-            break;
+    if (info.pMappedData) {
+        std::memcpy(info.pMappedData, data, size);
+        vmaFlushAllocation(g_vk.allocator, cb->alloc, 0, VK_WHOLE_SIZE);
+    } else {
+        const VulkanUploadSlice slice = alloc_upload_slice(g_vk.frames[g_vk.frame_idx], size, 16);
+        if (!slice.cpu_ptr) {
+            retire_gpu_buffer(*cb);
+            return nullptr;
         }
+        std::memcpy(slice.cpu_ptr, data, size);
+        const VkBufferCopy region{slice.offset, 0, size};
+        vkCmdCopyBuffer(frame_upload_cmd(), slice.buffer, cb->buffer, 1, &region);
     }
-    if (mem_idx == UINT32_MAX) {
-        mem_idx = find_memory_type(mr.memoryTypeBits,
-                                   VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-    }
-    mai.memoryTypeIndex = mem_idx;
-    if (vkAllocateMemory(g_vk.device, &mai, nullptr, &cb->memory) != VK_SUCCESS) {
-        vkDestroyBuffer(g_vk.device, cb->buffer, nullptr);
-        cb->buffer = VK_NULL_HANDLE;
-        return nullptr;
-    }
-    vkBindBufferMemory(g_vk.device, cb->buffer, cb->memory, 0);
-    void* mapped = nullptr;
-    if (vkMapMemory(g_vk.device, cb->memory, 0, alloc_sz, 0, &mapped) != VK_SUCCESS) {
-        vkDestroyBuffer(g_vk.device, cb->buffer, nullptr);
-        vkFreeMemory(g_vk.device, cb->memory, nullptr);
-        cb->buffer = VK_NULL_HANDLE;
-        cb->memory = VK_NULL_HANDLE;
-        return nullptr;
-    }
-    cb->mapped = static_cast<uint8_t*>(mapped);
-    std::memcpy(cb->mapped, data, size);
     cb->size = alloc_sz;
     cb->version = version;
     return cb;
@@ -788,18 +621,7 @@ void notify_vulkan_buffer_deleted(uint32_t buf_id) {
     }
     auto it = g_vk.gpu_buffers.find(buf_id);
     if (it == g_vk.gpu_buffers.end()) return;
-    CachedGpuBuffer* cb = it->second.get();
-    if (cb->buffer || cb->memory) {
-        if (cb->mapped) {
-            vkUnmapMemory(g_vk.device, cb->memory);
-            cb->mapped = nullptr;
-        }
-        DeferredDestroy d{};
-        d.retire_frame = g_vk.total_frames + kFramesInFlight + 1;
-        d.buffer = cb->buffer;
-        d.memory = cb->memory;
-        g_vk.deferred_destroys.push_back(d);
-    }
+    retire_gpu_buffer(*it->second);
     g_vk.gpu_buffers.erase(it);
 }
 
@@ -812,82 +634,23 @@ void upload_vulkan_texture(uint32_t tex_id, uint32_t width, uint32_t height,
     const bool is_depth_fmt = (format == 0x1902 || format == 0x81A5 || format == 0x81A6 ||
                                format == 0x81A7 || format == 0x84F9);
     if (is_depth_fmt) {
+        // A depth texture is a render target (the shadow map): the first pass on it clears it.
+        ptr->pending_rgba.clear();
         if (!ptr->image || !ptr->is_depth || ptr->width != width || ptr->height != height) {
-            retire_texture_gpu_handles(*ptr);
-            VkImageCreateInfo ici{};
-            ici.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
-            ici.imageType = VK_IMAGE_TYPE_2D;
-            ici.format = VK_FORMAT_D32_SFLOAT;
-            ici.extent = {width, height, 1};
-            ici.mipLevels = 1;
-            ici.arrayLayers = 1;
-            ici.samples = VK_SAMPLE_COUNT_1_BIT;
-            ici.tiling = VK_IMAGE_TILING_OPTIMAL;
-            ici.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
-            ici.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-            ici.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-            if (vkCreateImage(g_vk.device, &ici, nullptr, &ptr->image) != VK_SUCCESS) return;
-            VkMemoryRequirements mr{};
-            vkGetImageMemoryRequirements(g_vk.device, ptr->image, &mr);
-            VkMemoryAllocateInfo mai{};
-            mai.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
-            mai.allocationSize = mr.size;
-            mai.memoryTypeIndex = find_memory_type(mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-            if (vkAllocateMemory(g_vk.device, &mai, nullptr, &ptr->memory) != VK_SUCCESS) {
-                vkDestroyImage(g_vk.device, ptr->image, nullptr);
-                ptr->image = VK_NULL_HANDLE;
-                return;
-            }
-            vkBindImageMemory(g_vk.device, ptr->image, ptr->memory, 0);
-            VkImageViewCreateInfo vci{};
-            vci.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
-            vci.image = ptr->image;
-            vci.viewType = VK_IMAGE_VIEW_TYPE_2D;
-            vci.format = VK_FORMAT_D32_SFLOAT;
-            vci.subresourceRange.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
-            vci.subresourceRange.levelCount = 1;
-            vci.subresourceRange.layerCount = 1;
-            if (vkCreateImageView(g_vk.device, &vci, nullptr, &ptr->view) != VK_SUCCESS) {
-                vkDestroyImage(g_vk.device, ptr->image, nullptr);
-                vkFreeMemory(g_vk.device, ptr->memory, nullptr);
-                ptr->image = VK_NULL_HANDLE;
-                ptr->memory = VK_NULL_HANDLE;
-                return;
-            }
-            ptr->width = width;
-            ptr->height = height;
-            ptr->mip_levels = 1;
-            ptr->format = VK_FORMAT_D32_SFLOAT;
-            ptr->layout = VK_IMAGE_LAYOUT_UNDEFINED;
-            ptr->is_depth = true;
-            ptr->cached_sampler = VK_NULL_HANDLE;
-
-            if (g_vk.frame_active) {
-                end_rendering_if_active();
-                transition_image_layout(g_vk.frames[g_vk.frame_idx].cmd, ptr->image,
-                                        VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
-                                        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, 1);
-            } else {
-                VkCommandPool tmp_pool = VK_NULL_HANDLE;
-                VkCommandBuffer cmd = begin_one_shot_cmd(tmp_pool);
-                transition_image_layout(cmd, ptr->image, VK_IMAGE_ASPECT_DEPTH_BIT,
-                                        VK_IMAGE_LAYOUT_UNDEFINED,
-                                        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, 1);
-                end_one_shot_cmd(tmp_pool, cmd);
-            }
-            ptr->layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+            retire_texture_image(*ptr);
+            create_texture_image(*ptr, width, height, 1, VK_FORMAT_D32_SFLOAT,
+                                 VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
         }
         return;
     }
 
-    ptr->is_depth = false;
     std::vector<uint8_t> rgba;
     convert_gl_pixels_to_rgba8(width, height, format, type, pixels, rgba);
     uint32_t mips = 1;
     if (want_mips && pixels && width > 1 && height > 1) {
         mips = lcs::graphics::build_mip_chain(rgba, width, height);
     }
-    upload_rgba_mips_to_texture(*ptr, width, height, rgba.data(), rgba.size(), mips);
+    upload_texture_pixels(tex_id, *ptr, width, height, std::move(rgba), mips);
 }
 
 void upload_vulkan_texture_rgba8(uint32_t tex_id, uint32_t width, uint32_t height,
@@ -895,94 +658,62 @@ void upload_vulkan_texture_rgba8(uint32_t tex_id, uint32_t width, uint32_t heigh
     if (!g_vk.initialized || tex_id == 0 || width == 0 || height == 0) return;
     VulkanTexture* ptr = ensure_texture_slot(tex_id);
     ptr->pending_job.reset();
-    upload_rgba_mips_to_texture(*ptr, width, height, rgba_pixels.data(), rgba_pixels.size(),
-                                std::max<uint32_t>(1u, mip_levels));
+    upload_texture_pixels(tex_id, *ptr, width, height, std::move(rgba_pixels), mip_levels);
 }
 
 void update_vulkan_texture_sub(uint32_t tex_id, int32_t xoffset, int32_t yoffset,
                                uint32_t width, uint32_t height,
                                uint32_t format, uint32_t type, const void* pixels) {
-    if (!g_vk.initialized || tex_id == 0 || width == 0 || height == 0 || !pixels) return;
-    auto it = g_vk.textures.find(tex_id);
-    if (it == g_vk.textures.end() || !it->second->image) return;
-    VulkanTexture& tex = *it->second;
-    if (xoffset < 0 || yoffset < 0 ||
-        static_cast<uint32_t>(xoffset) + width > tex.width ||
-        static_cast<uint32_t>(yoffset) + height > tex.height) {
+    if (!g_vk.initialized || tex_id == 0 || width == 0 || height == 0 || !pixels || xoffset < 0 || yoffset < 0) return;
+    VulkanTexture* found = find_texture(tex_id);
+    if (!found) return;
+    VulkanTexture& tex = *found;
+    const uint32_t x = static_cast<uint32_t>(xoffset);
+    const uint32_t y = static_cast<uint32_t>(yoffset);
+    std::vector<uint8_t> rgba;
+
+    if (!tex.pending_rgba.empty()) {
+        // The whole texture still waits for the next frame: change it there.
+        if (x + width > tex.pending_width || y + height > tex.pending_height) return;
+        convert_gl_pixels_to_rgba8(width, height, format, type, pixels, rgba);
+        for (uint32_t row = 0; row < height; ++row) {
+            std::memcpy(tex.pending_rgba.data() + (static_cast<size_t>(y + row) * tex.pending_width + x) * 4,
+                        rgba.data() + static_cast<size_t>(row) * width * 4, static_cast<size_t>(width) * 4);
+        }
         return;
     }
-    std::vector<uint8_t> rgba;
+    if (!ensure_frame_open()) return;
+    if (tex.pending_job) get_or_ready_texture(tex_id); // decoded pixels first, then the change
+    if (!tex.image || tex.is_depth || x + width > tex.width || y + height > tex.height) return;
     convert_gl_pixels_to_rgba8(width, height, format, type, pixels, rgba);
 
-    bool use_frame_cmd = g_vk.frame_active;
-    VkCommandPool tmp_pool = VK_NULL_HANDLE;
+    FrameContext& f = g_vk.frames[g_vk.frame_idx];
+    const VulkanUploadSlice slice = alloc_upload_slice(f, rgba.size(), 16);
+    if (!slice.cpu_ptr) return;
+    std::memcpy(slice.cpu_ptr, rgba.data(), rgba.size());
+
+    // Draws already recorded keep the old pixels: the change goes between them and the next ones.
     VkCommandBuffer cmd = VK_NULL_HANDLE;
-    VkBuffer staging_buf = VK_NULL_HANDLE;
-    VkDeviceMemory staging_mem = VK_NULL_HANDLE;
-    VkDeviceSize staging_off = 0;
-
-    if (use_frame_cmd) {
+    if (tex.last_used_frame == g_vk.total_frames) {
         end_rendering_if_active();
-        VulkanUploadSlice slice = alloc_upload_slice(g_vk.frames[g_vk.frame_idx], rgba.size(), 16);
-        if (slice.cpu_ptr) {
-            std::memcpy(slice.cpu_ptr, rgba.data(), rgba.size());
-            staging_buf = slice.buffer;
-            staging_off = slice.offset;
-            cmd = g_vk.frames[g_vk.frame_idx].cmd;
-        } else {
-            use_frame_cmd = false;
-        }
+        cmd = f.cmd;
+    } else {
+        cmd = frame_upload_cmd();
     }
-    if (!use_frame_cmd) {
-        VkBufferCreateInfo bci{};
-        bci.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
-        bci.size = rgba.size();
-        bci.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
-        if (vkCreateBuffer(g_vk.device, &bci, nullptr, &staging_buf) != VK_SUCCESS) return;
-        VkMemoryRequirements mr{};
-        vkGetBufferMemoryRequirements(g_vk.device, staging_buf, &mr);
-        VkMemoryAllocateInfo mai{};
-        mai.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
-        mai.allocationSize = mr.size;
-        mai.memoryTypeIndex = find_memory_type(
-            mr.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-        if (vkAllocateMemory(g_vk.device, &mai, nullptr, &staging_mem) != VK_SUCCESS) {
-            vkDestroyBuffer(g_vk.device, staging_buf, nullptr);
-            return;
-        }
-        vkBindBufferMemory(g_vk.device, staging_buf, staging_mem, 0);
-        void* mapped = nullptr;
-        vkMapMemory(g_vk.device, staging_mem, 0, rgba.size(), 0, &mapped);
-        std::memcpy(mapped, rgba.data(), rgba.size());
-        vkUnmapMemory(g_vk.device, staging_mem);
-        cmd = begin_one_shot_cmd(tmp_pool);
-    }
-
-    transition_image_layout(cmd, tex.image, VK_IMAGE_ASPECT_COLOR_BIT,
-                            tex.layout, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, tex.mip_levels);
+    transition_texture(cmd, tex, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
     VkBufferImageCopy reg{};
-    reg.bufferOffset = staging_off;
-    reg.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-    reg.imageSubresource.mipLevel = 0;
-    reg.imageSubresource.layerCount = 1;
+    reg.bufferOffset = slice.offset;
+    reg.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
     reg.imageOffset = {xoffset, yoffset, 0};
     reg.imageExtent = {width, height, 1};
-    vkCmdCopyBufferToImage(cmd, staging_buf, tex.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &reg);
-    transition_image_layout(cmd, tex.image, VK_IMAGE_ASPECT_COLOR_BIT,
-                            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                            VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, tex.mip_levels);
-    tex.layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-
-    if (!use_frame_cmd) {
-        end_one_shot_cmd(tmp_pool, cmd);
-        vkDestroyBuffer(g_vk.device, staging_buf, nullptr);
-        vkFreeMemory(g_vk.device, staging_mem, nullptr);
-    }
+    vkCmdCopyBufferToImage(cmd, slice.buffer, tex.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &reg);
+    transition_texture(cmd, tex, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 }
 
 void upload_vulkan_texture_async(uint32_t tex_id, std::shared_ptr<lcs::graphics::TextureJob> job) {
     if (!g_vk.initialized || tex_id == 0 || !job) return;
     VulkanTexture* ptr = ensure_texture_slot(tex_id);
+    ptr->pending_rgba.clear();
     ptr->pending_job = std::move(job);
 }
 
@@ -990,8 +721,8 @@ void set_vulkan_texture_param(uint32_t tex_id, uint32_t pname, int32_t param) {
     if (!g_vk.initialized || tex_id == 0) return;
     VulkanTexture* ptr = ensure_texture_slot(tex_id);
     switch (pname) {
-        case 0x2800: ptr->mag_filter = static_cast<uint32_t>(param); ptr->cached_sampler = VK_NULL_HANDLE; break;
-        case 0x2801: ptr->min_filter = static_cast<uint32_t>(param); ptr->cached_sampler = VK_NULL_HANDLE; break;
+        case 0x2800: ptr->mag_filter = static_cast<uint32_t>(param); break;
+        case 0x2801: ptr->min_filter = static_cast<uint32_t>(param); break;
         case 0x2802: ptr->wrap_s = static_cast<uint32_t>(param); ptr->cached_sampler = VK_NULL_HANDLE; break;
         case 0x2803: ptr->wrap_t = static_cast<uint32_t>(param); ptr->cached_sampler = VK_NULL_HANDLE; break;
         default: break;
@@ -1004,46 +735,121 @@ void delete_vulkan_texture(uint32_t tex_id) {
     }
     auto it = g_vk.textures.find(tex_id);
     if (it == g_vk.textures.end()) return;
-    retire_texture_gpu_handles(*it->second);
+    retire_texture_image(*it->second);
     g_vk.textures.erase(it);
 }
 
+void* create_vulkan_overlay_texture(const uint8_t* rgba, uint32_t width, uint32_t height) {
+    if (!g_vk.frame_active || !rgba || width == 0 || height == 0) return nullptr;
+    auto tex = std::make_unique<VulkanTexture>();
+    record_texture_pixels(*tex, width, height, rgba, static_cast<size_t>(width) * height * 4, 1);
+    return tex->view ? tex.release() : nullptr;
+}
+
+void* vulkan_overlay_texture_view(void* texture) {
+    return texture ? static_cast<VulkanTexture*>(texture)->view : nullptr;
+}
+
+void* vulkan_overlay_sampler() {
+    return g_vk.pp_linear_clamp_sampler;
+}
+
+void destroy_vulkan_overlay_texture(void* texture) {
+    if (!texture) return;
+    std::unique_ptr<VulkanTexture> tex(static_cast<VulkanTexture*>(texture));
+    retire_texture_image(*tex);
+}
+
+bool record_readback(VkImage image, VkImageLayout& layout, VkFormat format, uint32_t width, uint32_t height,
+                     std::function<void(const ReadbackJob&)> done) {
+    if (!g_vk.frame_active || !image || width == 0 || height == 0) return false;
+    ReadbackJob job{};
+    VkBufferCreateInfo bci{};
+    bci.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+    bci.size = static_cast<VkDeviceSize>(width) * height * 4;
+    bci.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    VmaAllocationCreateInfo aci{};
+    aci.usage = VMA_MEMORY_USAGE_AUTO;
+    aci.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
+    VmaAllocationInfo info{};
+    if (!vk_check(vmaCreateBuffer(g_vk.allocator, &bci, &aci, &job.buffer, &job.alloc, &info), "readback buffer")) {
+        return false;
+    }
+
+    end_rendering_if_active();
+    const VkCommandBuffer cmd = g_vk.frames[g_vk.frame_idx].cmd;
+    const VkImageLayout before = layout;
+    transition_image_layout(cmd, image, VK_IMAGE_ASPECT_COLOR_BIT, before, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    VkBufferImageCopy reg{};
+    reg.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    reg.imageExtent = {width, height, 1};
+    vkCmdCopyImageToBuffer(cmd, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, job.buffer, 1, &reg);
+    transition_image_layout(cmd, image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, before);
+
+    VkMemoryBarrier2 to_host{};
+    to_host.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;
+    to_host.srcStageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
+    to_host.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+    to_host.dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT;
+    to_host.dstAccessMask = VK_ACCESS_2_HOST_READ_BIT;
+    VkDependencyInfo dep{};
+    dep.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+    dep.memoryBarrierCount = 1;
+    dep.pMemoryBarriers = &to_host;
+    vkCmdPipelineBarrier2(cmd, &dep);
+
+    job.frame = g_vk.total_frames;
+    job.mapped = static_cast<const uint8_t*>(info.pMappedData);
+    job.width = width;
+    job.height = height;
+    job.bgra = (format == VK_FORMAT_B8G8R8A8_UNORM || format == VK_FORMAT_B8G8R8A8_SRGB);
+    job.done = std::move(done);
+    g_vk.readbacks.push_back(std::move(job));
+    return true;
+}
+
+// Hands over the copies the GPU has finished (all of them when the device is idle).
+void service_readbacks(bool all) {
+    for (size_t i = 0; i < g_vk.readbacks.size();) {
+        if (!all && g_vk.readbacks[i].frame + kFramesInFlight > g_vk.total_frames) {
+            ++i;
+            continue;
+        }
+        ReadbackJob job = std::move(g_vk.readbacks[i]);
+        g_vk.readbacks.erase(g_vk.readbacks.begin() + static_cast<std::ptrdiff_t>(i));
+        if (job.mapped && job.done && !g_vk.device_lost) {
+            vmaInvalidateAllocation(g_vk.allocator, job.alloc, 0, VK_WHOLE_SIZE);
+            job.done(job);
+        }
+        vmaDestroyBuffer(g_vk.allocator, job.buffer, job.alloc);
+    }
+}
+
 void flush_deferred_destroys(uint64_t completed_frame) {
-    if (!g_vk.device) return;
     while (!g_vk.deferred_destroys.empty() && g_vk.deferred_destroys.front().retire_frame <= completed_frame) {
-        const DeferredDestroy& d = g_vk.deferred_destroys.front();
-        if (d.view) vkDestroyImageView(g_vk.device, d.view, nullptr);
-        if (d.image) vkDestroyImage(g_vk.device, d.image, nullptr);
-        if (d.buffer) vkDestroyBuffer(g_vk.device, d.buffer, nullptr);
-        if (d.memory) vkFreeMemory(g_vk.device, d.memory, nullptr);
+        destroy_objects(g_vk.deferred_destroys.front());
         g_vk.deferred_destroys.pop_front();
     }
 }
 
 void destroy_all_resources() {
-    if (!g_vk.device) return;
-    for (auto& [id, cb] : g_vk.gpu_buffers) {
-        if (cb->mapped) { vkUnmapMemory(g_vk.device, cb->memory); cb->mapped = nullptr; }
-        if (cb->buffer) vkDestroyBuffer(g_vk.device, cb->buffer, nullptr);
-        if (cb->memory) vkFreeMemory(g_vk.device, cb->memory, nullptr);
-    }
+    if (!g_vk.device || !g_vk.allocator) return;
+    service_readbacks(true);
+    for (auto& [id, cb] : g_vk.gpu_buffers) retire_gpu_buffer(*cb);
     g_vk.gpu_buffers.clear();
     g_vk.buf_ptrs.clear();
-    for (auto& [id, tex] : g_vk.textures) {
-        if (tex->view) vkDestroyImageView(g_vk.device, tex->view, nullptr);
-        if (tex->image) vkDestroyImage(g_vk.device, tex->image, nullptr);
-        if (tex->memory) vkFreeMemory(g_vk.device, tex->memory, nullptr);
-    }
+    for (auto& [id, tex] : g_vk.textures) retire_texture_image(*tex);
     g_vk.textures.clear();
     g_vk.tex_ptrs.clear();
+    g_vk.pending_textures.clear();
+    retire_texture_image(g_vk.white_tex);
+    retire_texture_image(g_vk.main_depth);
+    retire_texture_image(g_vk.main_color);
     flush_deferred_destroys(UINT64_MAX);
     for (auto& [k, smp] : g_vk.samplers) {
         if (smp) vkDestroySampler(g_vk.device, smp, nullptr);
     }
     g_vk.samplers.clear();
-    destroy_white_fallback_texture();
-    destroy_depth_target();
-    destroy_offscreen_color_target();
 }
 
 } // namespace lcs::graphics::vulkan
