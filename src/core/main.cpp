@@ -47,6 +47,7 @@
 #include "game/lcs_physics_timing.h"
 #include "game/lcs_shadows.h"
 #include "game/lcs_volume.h"
+#include "game/lcs_texture_loader.h"
 #include "game/lcs_speed_cam.h"
 #include "game/lcs_save_thumbs.h"
 #include "game/lcs_stochastic.h"
@@ -2020,6 +2021,7 @@ int main(int argc, char* argv[]) {
     volatile uint32_t* audio_sfx_allow = setup_pc_audio_timing_hooks(image_game, cpu);
     lcs::game::install_physics_timing_hooks(image_game, cpu);
     lcs::game::install_volume_settings(image_game);
+    lcs::game::install_texture_loader_fix(image_game, cpu);
     lcs::game::install_shadow_quality(image_game, cpu);
     lcs::game::install_speed_camera(image_game, cpu);
     lcs::game::install_stochastic_texture_hooks(image_game, cpu);

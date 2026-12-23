@@ -715,11 +715,45 @@ void HLEManager::register_default_stubs() {
         char* buf = reinterpret_cast<char*>(args[0]);
         size_t maxlen = static_cast<size_t>(args[1]);
         const char* fmt = reinterpret_cast<const char*>(args[2]);
-        if (!buf || maxlen == 0) return 0;
-        if (maxlen > (1u << 20)) maxlen = (1u << 20);
-        if (!fmt) { buf[0] = '\0'; return 0; }
-        return static_cast<uint64_t>(std::snprintf(buf, maxlen, fmt, args[3], args[4], args[5], args[6], args[7]));
+        maxlen = buf ? std::min(maxlen, size_t(1) << 20) : 0;
+        GuestCallArgs rest{args, 3};
+        return static_cast<uint64_t>(format_guest(buf, maxlen, fmt, rest));
     });
+
+    // The game's libpng leaves through longjmp when a file is bad. What AArch64 keeps across calls: x19..x30, sp
+    // and d8..d15 (bionic's jmp_buf holds 32 words of 64 bits). The trampoline's RET then goes to the x30 put back.
+    for (const char* name : {"setjmp", "_setjmp"}) {
+        register_function(name, [](const uint64_t* args) -> uint64_t {
+            auto* buf = reinterpret_cast<uint64_t*>(args[0]);
+            const DynarmicCore* cpu = HLEManager::instance().get_active_cpu();
+            if (!buf || !cpu) return 0;
+            for (size_t i = 0; i < 12; ++i) buf[i] = cpu->get_reg(19 + i);
+            buf[12] = cpu->get_sp();
+            for (size_t i = 0; i < 8; ++i) {
+                const double v = cpu->get_fp_double(8 + i);
+                std::memcpy(&buf[13 + i], &v, sizeof(v));
+            }
+            return 0;
+        });
+    }
+    for (const char* name : {"longjmp", "_longjmp"}) {
+        register_function(name, [](const uint64_t* args) -> uint64_t {
+            const auto* buf = reinterpret_cast<const uint64_t*>(args[0]);
+            DynarmicCore* cpu = HLEManager::instance().get_active_cpu();
+            if (!buf || !cpu) return 0;
+            static std::atomic<int> s_seen{0};
+            if (s_seen.fetch_add(1) < 8) std::cerr << "[HLE] The game gave up on a damaged file (longjmp).\n";
+            for (size_t i = 0; i < 12; ++i) cpu->set_reg(19 + i, buf[i]);
+            cpu->set_sp(buf[12]);
+            for (size_t i = 0; i < 8; ++i) {
+                double v = 0.0;
+                std::memcpy(&v, &buf[13 + i], sizeof(v));
+                cpu->set_fp_double(8 + i, v);
+            }
+            const uint32_t value = static_cast<uint32_t>(args[1]);
+            return value ? value : 1;
+        });
+    }
 
     register_function("strtoul", [](const uint64_t* args) -> uint64_t {
         const char* nptr = reinterpret_cast<const char*>(args[0]);
