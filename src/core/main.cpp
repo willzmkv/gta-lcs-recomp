@@ -37,6 +37,7 @@
 #include "graphics/r_vulkan/vulkan_backend.h"
 #endif
 #include "input/input_system.h"
+#include "core/crash_handler.h"
 #include "core/perf_log.h"
 #include "game/lcs_batched_fast.h"
 #include "input/pc_controls.h"
@@ -68,76 +69,7 @@
 #include "vfs/mod_loader.h"
 #include "vfs/wad_archive.h"
 
-static lcs::cpu::DynarmicCore* s_active_cpu = nullptr;
 static uint64_t s_logical_fs_dot_va = 0;
-
-#if defined(LCS_PLATFORM_WINDOWS)
-static bool IsFatalHardwareException(DWORD code) {
-    switch (code) {
-        case EXCEPTION_ACCESS_VIOLATION:
-        case EXCEPTION_ILLEGAL_INSTRUCTION:
-        case EXCEPTION_PRIV_INSTRUCTION:
-        case EXCEPTION_INT_DIVIDE_BY_ZERO:
-        case EXCEPTION_STACK_OVERFLOW:
-        case EXCEPTION_ARRAY_BOUNDS_EXCEEDED:
-        case EXCEPTION_IN_PAGE_ERROR:
-            return true;
-        default:
-            return false;
-    }
-}
-
-static LONG WINAPI CrashHandler(EXCEPTION_POINTERS* ep) {
-    auto rec = ep->ExceptionRecord;
-    // Allow internal OS / DXGI / driver try-catch C++ exceptions and debug signals to propagate normally.
-    if (!IsFatalHardwareException(rec->ExceptionCode)) {
-        return EXCEPTION_CONTINUE_SEARCH;
-    }
-    std::cout << "\n[CRASH TRAP] Exception Code: 0x" << std::hex << rec->ExceptionCode
-              << " at host address 0x" << rec->ExceptionAddress << std::dec << "\n" << std::flush;
-    std::cerr << "\n[CRASH TRAP] Exception Code: 0x" << std::hex << rec->ExceptionCode
-              << " at host address 0x" << rec->ExceptionAddress << std::dec << "\n" << std::flush;
-    MEMORY_BASIC_INFORMATION mbi;
-    if (VirtualQuery(rec->ExceptionAddress, &mbi, sizeof(mbi))) {
-        char mod_name[MAX_PATH] = {0};
-        GetModuleFileNameA(reinterpret_cast<HMODULE>(mbi.AllocationBase), mod_name, sizeof(mod_name));
-        uintptr_t rva = reinterpret_cast<uintptr_t>(rec->ExceptionAddress) - reinterpret_cast<uintptr_t>(mbi.AllocationBase);
-        std::cerr << "  - Fault Module: " << mod_name << " (RVA: 0x" << std::hex << rva << std::dec << ")\n";
-    }
-    if (rec->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && rec->NumberParameters >= 2) {
-        std::cerr << "  - Access Type: " << (rec->ExceptionInformation[0] == 0 ? "READ" :
-                                            rec->ExceptionInformation[0] == 1 ? "WRITE" : "EXECUTE")
-                  << " at address 0x" << std::hex << rec->ExceptionInformation[1] << std::dec << "\n";
-    }
-    if (s_active_cpu) {
-        std::cerr << "  - Guest PC: 0x" << std::hex << s_active_cpu->get_pc()
-                  << " (SP: 0x" << s_active_cpu->get_sp() << ")\n";
-        if (s_active_cpu->get_pc() >= 0x7f00200000ULL && s_active_cpu->get_pc() < 0x7f00300000ULL) {
-            uint32_t id = static_cast<uint32_t>((s_active_cpu->get_pc() - 0x7f00200000ULL) / 8);
-            std::cerr << "  - Trampoline: ID " << id << " [" << lcs::cpu::HLEManager::instance().get_symbol_name(id) << "]\n";
-        }
-        for (size_t i = 0; i < 31; i += 4) {
-            std::cerr << "    X" << i << ": 0x" << s_active_cpu->get_reg(i) << " ";
-            if (i + 1 < 31) std::cerr << "X" << (i+1) << ": 0x" << s_active_cpu->get_reg(i+1) << " ";
-            if (i + 2 < 31) std::cerr << "X" << (i+2) << ": 0x" << s_active_cpu->get_reg(i+2) << " ";
-            if (i + 3 < 31) std::cerr << "X" << (i+3) << ": 0x" << s_active_cpu->get_reg(i+3) << " ";
-            std::cerr << "\n";
-        }
-        std::cerr << std::dec << std::flush;
-        std::cout << std::flush;
-    }
-
-    if (!std::getenv("LCS_DIAG_VERIFY")) {
-        char crash_msg[512];
-        snprintf(crash_msg, sizeof(crash_msg),
-                 "Fatal hardware exception (0x%08X) at address 0x%p.\n\nPlease check the console or log for details.",
-                 static_cast<unsigned int>(rec->ExceptionCode), rec->ExceptionAddress);
-        MessageBoxA(nullptr, crash_msg, "GTA: Liberty City Stories - Fatal Error", MB_ICONERROR | MB_OK);
-    }
-
-    ExitProcess(1);
-}
-#endif
 
 // Adds PC Display options (FULLSCREEN, V-SYNC, MAX FPS, RESOLUTION) into FEB_DIS and syncs with host & lcs.conf.
 static void setup_pc_display_menu_options(const lcs::cpu::ElfImage& image_game,
@@ -1555,10 +1487,7 @@ int main(int argc, char* argv[]) {
     });
 #endif
 
-#if defined(LCS_PLATFORM_WINDOWS)
-    // Use SetUnhandledExceptionFilter (not AddVectoredExceptionHandler) so Dynarmic SEH fastmem recovery runs first.
-    SetUnhandledExceptionFilter(CrashHandler);
-#endif
+    lcs::install_crash_handler();
 
     std::cout << "====================================================\n";
     std::cout << " GTA: Liberty City Stories Native PC Port\n";
@@ -1698,7 +1627,6 @@ int main(int argc, char* argv[]) {
         return 1;
     }
     std::cout << "  - Dynarmic ARM64 JIT engine online.\n";
-    s_active_cpu = &cpu;
     lcs::cpu::HLEManager::instance().wire_to_cpu(cpu);
 
     // Allocate a test page for guest code execution verification

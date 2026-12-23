@@ -53,6 +53,7 @@ set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib)
 set(SOURCES
     # Core
     src/core/main.cpp
+    src/core/crash_handler.cpp
     src/core/config.cpp
     src/core/memory.cpp
     src/core/logging.cpp
