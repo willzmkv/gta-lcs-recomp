@@ -157,8 +157,7 @@ mais borrado; a hipótese é o driver por software, a confirmar no notebook.
 | Missões e timers "uma por uma" | percorrer o script com `tools/scm/` e jogar cada tipo com `LCS_SCRIPTS_30HZ=1` | lista completa; só então ligar por padrão |
 | Arte do SteamGridDB | precisa da chave da API ou dos arquivos. **Atenção:** essa arte também é da Rockstar; melhor o jogador baixar do que ela ir no pacote | — |
 | Launcher com as mesmas opções do jogo | depois de resolver as opções sem efeito | listas iguais |
-| Reação dos pedestres à mira livre | não iniciado | — |
-| Save pelo CD, táxi, Kuruma duplicado | corrigidos ou medidos antes; falta você confirmar jogando | sua confirmação |
+| Save pelo CD, táxi, Kuruma duplicado, pedestres reagindo à mira livre | corrigidos ou medidos antes; falta você confirmar jogando | sua confirmação |
 | Tabela exata do SpeedFX do SA | executável sem símbolos; baixo retorno | — |
 
 ## 7. Desempenho e Rust
