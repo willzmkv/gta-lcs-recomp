@@ -121,5 +121,6 @@ As quatro valem na hora, no jogo, em Direct3D 12 e em Vulkan.
 
 ## Chaves antigas
 
-Chaves herdadas do launcher do Vice City Stories são ignoradas na leitura e apagadas do `lcs.ini` na próxima gravação.
-A lista está em `obsolete()`, em `src/settings/settings_io.cpp`.
+Das opções herdadas do launcher do Vice City Stories, só `memory.streaming` não é lida: lá ela conta MB da memória do PS2,
+e aqui o mesmo papel é de `world.streaming_memory`. Ela é ignorada na leitura e apagada do `lcs.ini` na próxima gravação
+(`obsolete()`, em `src/settings/settings_io.cpp`).

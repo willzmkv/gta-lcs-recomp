@@ -236,3 +236,32 @@ do launcher e as ferramentas de extração. **A inspeção foi ampla, não linha
 estruturas do Vulkan (nenhuma chamada fora da thread de desenho foi encontrada, mas nem todos os caminhos foram seguidos).
 
 **Medições frágeis:** uma execução por configuração, num único PC. A divisão 60/30 da CPU é de 2026-12-02.
+
+## 10. Opções que faltavam implementar (23/12, noite)
+
+As opções herdadas do launcher do Vice City Stories que não faziam nada agora funcionam, no jogo e no launcher, nas oito
+línguas. Os padrões mantêm o comportamento de antes. As chaves estão em [CONFIGURACAO.md](CONFIGURACAO.md).
+
+| Commit | O que entrou |
+|---|---|
+| `4299977` | Layout do controle, mira livre, zonas mortas, velocidade da câmera e opções da câmera do mouse |
+| `7c5194d` | Exposição, ritmo original de 30 FPS, barras nas cutscenes, comportamento em segundo plano, saída de som |
+| `94a1daa` | Texturas `.png` e `.dds` nos mods; liga/desliga e prioridade do launcher, que o jogo nunca tinha lido |
+| `33df1d6` | Central de polícia (também no DualSense) e alto-falante do controle |
+| `6e67027`, `23d6d3e` | Cadência de tiro no carro; ícones clássicos de botões |
+| `b81882e` | Todas as frases do menu nas sete traduções |
+| `c79905a` | `world.fps_target`: distâncias e população cedem abaixo da meta |
+| `c562995` | `world.distant_traffic`: carros nas vias ao longe, com faróis à noite |
+| `e6135ab` | `world.distant_crowds` e `world.crowd_bands`: pedestres ao longe, trocados por reais ao chegar perto |
+
+**Como os carros e pedestres distantes funcionam** (`src/game/lcs_distant.cpp`): seguem a malha de caminhos do próprio jogo;
+no fim de `CRenderer::RenderVehicles`, um carro ou pedestre real é desenhado outra vez em cada lugar. O jogo só move os
+ossos de quem está na tela, então o passo de cada modelo é gravado de um pedestre real (`walk_cycle.h`) e repetido.
+
+**Limites:** só usam modelos que estão nas ruas naquele momento, com até 15 cópias de cada; não têm sombra, colisão nem
+semáforo; o pedestre que vira real leva cerca de um segundo para pegar o ritmo. Com o alcance de visão baixo, a
+faixa encolhe.
+
+**Verificado:** Windows em D3D12 e Vulkan, com as camadas de validação, e Linux em Vulkan (RADV); custo na thread do jogo de
+0,2 a 0,8 ms por quadro. **Não verificado:** controle físico (alto-falante, vibração), missões com as opções ligadas,
+sessões longas, compreensão das falas da central ao ouvido.
