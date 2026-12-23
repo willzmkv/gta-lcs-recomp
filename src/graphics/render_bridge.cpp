@@ -886,6 +886,16 @@ void RenderBridge::set_guest_dimensions(uint32_t width, uint32_t height) {
     m_guest_height = height;
     gl_viewport(0, 0, static_cast<int32_t>(width), static_cast<int32_t>(height));
     gl_scissor(0, 0, static_cast<int32_t>(width), static_cast<int32_t>(height));
+    publish_content_rect();
+}
+
+void RenderBridge::publish_content_rect() {
+#if defined(LCS_HAS_GPU_BACKEND)
+    float x = 0.0f, y = 0.0f, w = 0.0f, h = 0.0f;
+    get_content_rect(x, y, w, h);
+    const auto px = [](float v) { return static_cast<int32_t>(std::lround(v)); };
+    gfx::set_content_rect(px(x), px(y), px(x + w) - px(x), px(y + h) - px(y));
+#endif
 }
 
 void RenderBridge::set_surface_dimensions(uint32_t width, uint32_t height) {
@@ -900,6 +910,7 @@ void RenderBridge::set_surface_dimensions(uint32_t width, uint32_t height) {
         gl_scissor(m_scissor[0], m_scissor[1], m_scissor[2], m_scissor[3]);
     }
 #endif
+    publish_content_rect();
 }
 
 void RenderBridge::set_video_frame(uint32_t width, uint32_t height, const void* rgba_pixels) {
@@ -1789,6 +1800,15 @@ void RenderBridge::set_anisotropy(int max_anisotropy) {
 #endif
 }
 
+void RenderBridge::set_scene_quality(int msaa, int scale) {
+#if defined(LCS_HAS_GPU_BACKEND)
+    gfx::set_scene_quality(msaa, scale);
+#else
+    (void)msaa;
+    (void)scale;
+#endif
+}
+
 void RenderBridge::queue_ps2_post_process(const Ps2PostProcessParams& params) {
     std::lock_guard<std::mutex> lock(m_ps2_mutex);
     const bool prev_reset = m_pending_ps2_params.reset_history;
@@ -1796,7 +1816,7 @@ void RenderBridge::queue_ps2_post_process(const Ps2PostProcessParams& params) {
     if (prev_reset && params.enabled) {
         m_pending_ps2_params.reset_history = true;
     }
-    m_has_pending_ps2_params = params.enabled;
+    m_has_pending_ps2_params = params.enabled || params.scene_done;
 }
 
 void RenderBridge::flush_pending_ps2_post_process() {

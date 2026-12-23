@@ -66,6 +66,11 @@ void apply_live() {
     if (const char* e = std::getenv("LCS_ANISO"); e && *e) aniso = std::atoi(e); // A/B tests
     lcs::graphics::RenderBridge::instance().set_anisotropy(aniso);
 
+    int msaa = g_settings.display_msaa, scale = g_settings.display_scale;
+    if (const char* e = std::getenv("LCS_MSAA"); e && *e) msaa = std::atoi(e);   // A/B tests
+    if (const char* e = std::getenv("LCS_SCALE"); e && *e) scale = std::atoi(e); // A/B tests
+    lcs::graphics::RenderBridge::instance().set_scene_quality(msaa, scale);
+
     // Apply iPad Color Grading
     if (g_settings.color_grading) {
         const float bri_norm = static_cast<float>(g_settings.brightness) / 100.0f;

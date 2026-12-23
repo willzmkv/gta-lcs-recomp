@@ -90,6 +90,14 @@ inline void set_stochastic_mode(int mode) {
     LCS_GFX_CALL(set_d3d12_stochastic_mode(mode), set_vulkan_stochastic_mode(mode));
 }
 inline void set_anisotropy(int max) { LCS_GFX_CALL(set_d3d12_anisotropy(max), set_vulkan_anisotropy(max)); }
+// Anti-aliasing and render scale of the 3D scene (display.msaa, display.scale).
+inline void set_scene_quality(int msaa, int scale) {
+    LCS_GFX_CALL(set_d3d12_scene_quality(msaa, scale), set_vulkan_scene_quality(msaa, scale));
+}
+// Where the game's picture is in the window; the rest is painted black.
+inline void set_content_rect(int32_t x, int32_t y, int32_t w, int32_t h) {
+    LCS_GFX_CALL(set_d3d12_content_rect(x, y, w, h), set_vulkan_content_rect(x, y, w, h));
+}
 inline void apply_ps2_post_process(const Ps2PostProcessParams& params) {
     LCS_GFX_CALL(apply_d3d12_ps2_post_process(params), apply_vulkan_ps2_post_process(params));
 }

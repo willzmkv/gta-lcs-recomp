@@ -285,7 +285,8 @@ VkPipeline get_or_create_pipeline(VulkanProgram& prog,
                                   const NativeVertexInputDesc& vi_desc,
                                   uint32_t sint_mask,
                                   uint32_t uint_mask,
-                                  uint64_t state_seq_hint) {
+                                  uint64_t state_seq_hint,
+                                  uint32_t samples) {
     uint64_t shash = 0;
     if (state_seq_hint != UINT64_MAX && state_seq_hint == g_vk.cached_state_seq) {
         shash = g_vk.cached_state_hash;
@@ -302,6 +303,7 @@ VkPipeline get_or_create_pipeline(VulkanProgram& prog,
     key.topology = static_cast<uint32_t>(topology);
     key.color_format = static_cast<uint32_t>(color_fmt);
     key.depth_format = static_cast<uint32_t>(depth_fmt);
+    key.samples = samples;
     key.sint_mask = sint_mask;
     key.uint_mask = uint_mask;
     key.vertex_layout_hash = vi_desc.layout_hash;
@@ -371,7 +373,7 @@ VkPipeline get_or_create_pipeline(VulkanProgram& prog,
 
     VkPipelineMultisampleStateCreateInfo ms{};
     ms.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
-    ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+    ms.rasterizationSamples = static_cast<VkSampleCountFlagBits>(samples);
 
     VkPipelineDepthStencilStateCreateInfo ds{};
     ds.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
@@ -595,6 +597,7 @@ void destroy_all_pipelines() {
     destroy_pipe(g_vk.pp_menu_blur_up_pipe);
     destroy_pipe(g_vk.pp_rain_droplet_pipe);
     destroy_pipe(g_vk.pp_video_pipe);
+    destroy_pipe(g_vk.pp_scene_downscale_pipe);
     g_vk.pp_pipe_format = VK_FORMAT_UNDEFINED;
     if (g_vk.pp_linear_clamp_sampler) {
         vkDestroySampler(g_vk.device, g_vk.pp_linear_clamp_sampler, nullptr);

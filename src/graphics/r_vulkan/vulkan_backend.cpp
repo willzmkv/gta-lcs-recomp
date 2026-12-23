@@ -640,16 +640,18 @@ void write_bmp(const std::string& path, const ReadbackJob& job) {
 }
 
 // Averages the pixels under each output pixel, like the Direct3D 12 backend's thumbnails.
-std::vector<uint8_t> box_downscale(const ReadbackJob& job, uint32_t ow, uint32_t oh) {
+std::vector<uint8_t> box_downscale(const ReadbackJob& job, const gfx::PixelRect& src, uint32_t ow, uint32_t oh) {
+    const uint32_t sx = static_cast<uint32_t>(src.x), sy = static_cast<uint32_t>(src.y);
+    const uint32_t sw = static_cast<uint32_t>(src.w), sh = static_cast<uint32_t>(src.h);
     std::vector<uint8_t> out(static_cast<size_t>(ow) * oh * 4);
     const int red = job.bgra ? 2 : 0;
     for (uint32_t y = 0; y < oh; ++y) {
-        const uint32_t y0 = y * job.height / oh, y1 = std::max(y0 + 1, (y + 1) * job.height / oh);
+        const uint32_t y0 = y * sh / oh, y1 = std::max(y0 + 1, (y + 1) * sh / oh);
         for (uint32_t x = 0; x < ow; ++x) {
-            const uint32_t x0 = x * job.width / ow, x1 = std::max(x0 + 1, (x + 1) * job.width / ow);
+            const uint32_t x0 = x * sw / ow, x1 = std::max(x0 + 1, (x + 1) * sw / ow);
             uint32_t sum[3] = {};
             for (uint32_t yy = y0; yy < y1; ++yy) {
-                const uint8_t* row = job.mapped + static_cast<size_t>(yy) * job.width * 4;
+                const uint8_t* row = job.mapped + (static_cast<size_t>(sy + yy) * job.width + sx) * 4;
                 for (uint32_t xx = x0; xx < x1; ++xx) {
                     sum[0] += row[xx * 4 + red];
                     sum[1] += row[xx * 4 + 1];
@@ -856,7 +858,17 @@ void ensure_rendering_begun() {
     VulkanTexture* depth = nullptr;
     bool clear_color = false;
     g_vk.active = {};
-    if (g_vk.bound_fbo == 0) {
+    if (g_vk.bound_fbo == 0 && g_vk.scene_open) {
+        transition_texture(cmd, g_vk.scene_color, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+        color_view = g_vk.scene_color.view;
+        clear_color = !g_vk.scene_cleared;
+        g_vk.scene_cleared = true;
+        g_vk.active.color_format = g_vk.scene_color.format;
+        g_vk.active.extent = {g_vk.scene_color.width, g_vk.scene_color.height};
+        g_vk.active.samples = g_vk.scene.samples;
+        g_vk.active.scale = g_vk.scene.scale;
+        depth = &g_vk.scene_depth;
+    } else if (g_vk.bound_fbo == 0) {
         const MainTarget main = main_target();
         transition_image_layout(cmd, main.image, VK_IMAGE_ASPECT_COLOR_BIT, *main.layout, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
         *main.layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
@@ -892,7 +904,9 @@ void ensure_rendering_begun() {
 
     VkRenderingAttachmentInfo depth_info{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
     if (depth) {
-        depth_info.loadOp = depth->layout == VK_IMAGE_LAYOUT_UNDEFINED ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
+        const bool stale = depth == &g_vk.main_depth && g_vk.main_depth_stale;
+        if (stale) g_vk.main_depth_stale = false;
+        depth_info.loadOp = (stale || depth->layout == VK_IMAGE_LAYOUT_UNDEFINED) ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
         transition_texture(cmd, *depth, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
         depth_info.imageView = depth->view;
         depth_info.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
@@ -911,6 +925,22 @@ void ensure_rendering_begun() {
     vkCmdBeginRendering(cmd, &ri);
     g_vk.rendering_active = true;
     forget_bound_state();
+}
+
+void paint_content_bars() {
+    if (g_vk.video_overlay_active) return; // the video covers the window
+    const auto bars = gfx::content_bars(g_vk.main_extent.width, g_vk.main_extent.height, g_vk.content);
+    if (bars[0].w <= 0 && bars[1].w <= 0) return;
+    ensure_rendering_begun();
+    if (!g_vk.rendering_active || g_vk.active.scale != 1 || g_vk.bound_fbo != 0) return;
+    VkClearAttachment black{};
+    black.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    black.clearValue.color = {{0.0f, 0.0f, 0.0f, 1.0f}};
+    for (const gfx::PixelRect& r : bars) {
+        if (r.w <= 0 || r.h <= 0) continue;
+        const VkClearRect rect{{{r.x, r.y}, {static_cast<uint32_t>(r.w), static_cast<uint32_t>(r.h)}}, 0, 1};
+        vkCmdClearAttachments(g_vk.frames[g_vk.frame_idx].cmd, 1, &black, 1, &rect);
+    }
 }
 
 void end_rendering_if_active() {
@@ -966,6 +996,7 @@ void begin_vulkan_frame() {
             return;
         }
     }
+    ensure_scene_targets();
     // The first pass clears it. (main_color keeps its layout: the previous frame may still be writing to it.)
     if (g_vk.image_acquired) g_vk.swapchain_layouts[g_vk.current_image_index] = VK_IMAGE_LAYOUT_UNDEFINED;
 
@@ -985,6 +1016,9 @@ void begin_vulkan_frame() {
     g_vk.frame_active = true;
     g_vk.rendering_active = false;
     g_vk.main_cleared = false;
+    g_vk.scene_open = !g_vk.scene.direct();
+    g_vk.scene_cleared = false;
+    g_vk.main_depth_stale = false;
     g_vk.rain_droplets_drawn_this_frame = false;
     g_vk.bound_fbo = 0;
     g_vk.bound_fbo_color_tex = 0;
@@ -1065,6 +1099,8 @@ void set_vulkan_color_grading(float brightness_mul, float contrast_mul, float sa
     g_vk.color_grade[2] = saturation_mul;
 }
 
+void set_vulkan_scene_quality(int msaa, int scale) { g_vk.scene_requested = gfx::scene_quality_from_settings(msaa, scale); }
+void set_vulkan_content_rect(int32_t x, int32_t y, int32_t width, int32_t height) { g_vk.content = {x, y, width, height}; }
 void set_vulkan_stochastic_mode(int mode) { g_vk.stochastic_mode = mode; }
 void set_vulkan_anisotropy(int max_anisotropy) { g_vk.max_anisotropy = std::clamp(max_anisotropy, 1, 16); }
 
@@ -1075,6 +1111,7 @@ void set_vulkan_texture_stochastic(uint32_t tex_id, bool enabled) {
 void end_vulkan_frame_and_present(uint32_t sync_interval) {
     if (!ensure_frame_open()) return;
     bind_vulkan_framebuffer(0, 0, 0, 0, 0);
+    resolve_vulkan_scene(); // when the frame had no HUD to end the scene before
     if (!g_vk.main_cleared) ensure_rendering_begun(); // a frame nothing drew to is black
     draw_frame_overlays();
     // The game presents its own frames while it loads: the bar goes over them.
@@ -1128,6 +1165,7 @@ void shutdown_vulkan() {
         g_vk.initialized = false;
         destroy_all_pipelines();
         retire_postprocess_targets();
+        retire_scene_targets();
         destroy_all_resources();
         destroy_swapchain();
         destroy_frame_contexts();
@@ -1166,14 +1204,16 @@ bool capture_vulkan_thumbnail(uint32_t out_w, uint32_t out_h,
     if (!g_vk.frame_active || g_vk.thumbnail_pending || !done || out_w == 0 || out_h == 0) return false;
     if (std::this_thread::get_id() != g_vk.render_thread) return false;
     if (g_vk.video_overlay_active || g_vk.loading_bar_active || g_vk.bound_fbo != 0) return false;
+    resolve_vulkan_scene();
     if (!g_vk.main_cleared) ensure_rendering_begun();
     const MainTarget main = main_target();
     g_vk.thumbnail_pending = record_readback(
         main.image, *main.layout, g_vk.swapchain_format, g_vk.main_extent.width, g_vk.main_extent.height,
-        [out_w, out_h, done = std::move(done)](const ReadbackJob& job) {
+        [out_w, out_h, content = g_vk.content, done = std::move(done)](const ReadbackJob& job) {
             g_vk.thumbnail_pending = false;
-            const uint32_t w = std::min(out_w, job.width), h = std::min(out_h, job.height);
-            done(box_downscale(job, w, h), w, h);
+            const gfx::PixelRect src = gfx::picture_rect(job.width, job.height, content);
+            const uint32_t w = std::min(out_w, static_cast<uint32_t>(src.w)), h = std::min(out_h, static_cast<uint32_t>(src.h));
+            done(box_downscale(job, src, w, h), w, h);
         });
     return g_vk.thumbnail_pending;
 }

@@ -35,6 +35,10 @@ void set_d3d12_texture_stochastic(uint32_t tex_id, bool enabled);
 void set_d3d12_stochastic_mode(int mode);
 // Maximum anisotropy for mipmapped textures (display.aniso: 0/1 = trilinear, 2..16).
 void set_d3d12_anisotropy(int max_anisotropy);
+void set_d3d12_scene_quality(int msaa, int scale); // from the next frame on
+void set_d3d12_content_rect(int32_t x, int32_t y, int32_t width, int32_t height);
+// Ends the 3D scene: what follows (the HUD) is drawn at the window's resolution, one sample per pixel.
+void resolve_d3d12_scene();
 void apply_d3d12_ps2_post_process(const Ps2PostProcessParams& params);
 // Pre-HUD screen-space rain droplets (7 floats per drop: x, y, radius, alpha, trail, seed, tint).
 void set_d3d12_rain_droplets(const float* packed_7f, size_t count);

@@ -60,3 +60,7 @@ add_test(NAME dualsense COMMAND test_dualsense)
 add_executable(test_guest_format test_guest_format.cpp)
 target_include_directories(test_guest_format PRIVATE "${LCS_SRC_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}")
 add_test(NAME guest_format COMMAND test_guest_format)
+
+add_executable(test_scene_target test_scene_target.cpp)
+target_include_directories(test_scene_target PRIVATE "${LCS_SRC_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}")
+add_test(NAME scene_target COMMAND test_scene_target)

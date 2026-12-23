@@ -33,6 +33,7 @@
 #include "graphics/window.h"
 #include "graphics/render_bridge.h"
 #include "graphics/gfx_backend.h"
+#include "graphics/scene_target.h"
 #include "input/input_system.h"
 #include "core/crash_handler.h"
 #include "core/perf_log.h"
@@ -735,8 +736,8 @@ static void compute_guest_dimensions(uint32_t win_w, uint32_t win_h,
     constexpr uint32_t kMaxGuestHeight = 1080;
     constexpr uint32_t kMinGuestHeight = 720;
 
-    out_w = std::max(1u, win_w);
-    out_h = std::max(1u, win_h);
+    // The picture's shape is the aspect setting's; the bridge centres it in the window.
+    lcs::graphics::gfx::fit_aspect(lcs::settings::get().display_aspect, win_w, win_h, out_w, out_h);
     if (out_w > kMaxGuestWidth || out_h > kMaxGuestHeight) {
         const double down = std::min(
             static_cast<double>(kMaxGuestWidth) / static_cast<double>(out_w),
@@ -2371,8 +2372,15 @@ int main(int argc, char* argv[]) {
                 // Safely handle window resize between frames when GPU and command lists are idle.
                 // Do not re-call viewOnSurfaceChanged because libGame.so tears down EGL and calls InitGame().
                 uint32_t resize_w = 0, resize_h = 0;
+                static int s_applied_aspect = lcs::settings::get().display_aspect;
+                const int aspect_setting = lcs::settings::get().display_aspect;
                 if (lcs::graphics::get_pending_resize(resize_w, resize_h)) {
+                    s_applied_aspect = aspect_setting;
                     apply_runtime_resolution(resize_w, resize_h);
+                } else if (aspect_setting != s_applied_aspect) {
+                    s_applied_aspect = aspect_setting;
+                    const auto& rb = lcs::graphics::RenderBridge::instance();
+                    apply_runtime_resolution(rb.get_surface_width(), rb.get_surface_height());
                 }
                 // If Touchscreen::Initialize() completed AFTER an opening/boot resize, sync its HUD coordinates immediately
                 sync_touchscreen_hud_layout(current_guest_w, current_guest_h, false);
@@ -5892,6 +5900,7 @@ int main(int argc, char* argv[]) {
             "If it happens again, update the graphics driver or choose the other graphics API in the settings."));
     }
 
+    std::cout << std::flush; // neither call below writes out what is still buffered
 #if defined(_WIN32)
     timeEndPeriod(1);
     ExitProcess(gpu_lost ? 1 : 0);

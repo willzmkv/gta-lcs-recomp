@@ -401,7 +401,7 @@ void transition_texture(VkCommandBuffer cmd, VulkanTexture& tex, VkImageLayout n
 }
 
 bool create_texture_image(VulkanTexture& tex, uint32_t width, uint32_t height, uint32_t mip_levels,
-                          VkFormat format, VkImageUsageFlags usage) {
+                          VkFormat format, VkImageUsageFlags usage, uint32_t samples) {
     const bool depth = (usage & VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT) != 0;
     VkImageCreateInfo ici{};
     ici.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
@@ -410,7 +410,7 @@ bool create_texture_image(VulkanTexture& tex, uint32_t width, uint32_t height, u
     ici.extent = {width, height, 1};
     ici.mipLevels = mip_levels;
     ici.arrayLayers = 1;
-    ici.samples = VK_SAMPLE_COUNT_1_BIT;
+    ici.samples = static_cast<VkSampleCountFlagBits>(samples);
     ici.tiling = VK_IMAGE_TILING_OPTIMAL;
     ici.usage = usage;
     ici.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;

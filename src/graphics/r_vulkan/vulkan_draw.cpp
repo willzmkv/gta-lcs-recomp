@@ -248,6 +248,12 @@ VulkanUploadSlice upload_uniforms(FrameContext& f, const VulkanProgram& prog, co
     return slice;
 }
 
+VkRect2D scale_rect(const VkRect2D& r, uint32_t scale) {
+    if (scale <= 1) return r;
+    const int32_t s = static_cast<int32_t>(scale);
+    return {{r.offset.x * s, r.offset.y * s}, {r.extent.width * scale, r.extent.height * scale}};
+}
+
 VkRect2D clip_scissor(const VkRect2D& rect, const VkExtent2D& target) {
     const int64_t x0 = std::clamp<int64_t>(rect.offset.x, 0, target.width);
     const int64_t y0 = std::clamp<int64_t>(rect.offset.y, 0, target.height);
@@ -275,6 +281,13 @@ void set_dynamic_state(VkCommandBuffer cmd, const VulkanRenderState& state) {
         VkViewport vp = g_vk.viewport;
         if (vp.width <= 0.0f) vp.width = static_cast<float>(target.width);
         if (vp.height <= 0.0f) vp.height = static_cast<float>(target.height);
+        if (g_vk.active.scale > 1) {
+            const float s = static_cast<float>(g_vk.active.scale);
+            vp.x *= s;
+            vp.y *= s;
+            vp.width = g_vk.viewport.width > 0.0f ? vp.width * s : vp.width;
+            vp.height = g_vk.viewport.height > 0.0f ? vp.height * s : vp.height;
+        }
         vp.minDepth = std::clamp(vp.minDepth, 0.0f, 1.0f);
         vp.maxDepth = std::clamp(vp.maxDepth, 0.0f, 1.0f);
         // Negative height: the clip space of the shaders has Y up, as in Direct3D and OpenGL.
@@ -284,7 +297,7 @@ void set_dynamic_state(VkCommandBuffer cmd, const VulkanRenderState& state) {
         g_vk.viewport_dirty = false;
     }
     const VkRect2D scissor = (state.scissor_enabled && g_vk.scissor_set)
-        ? clip_scissor(g_vk.scissor, target) : VkRect2D{{0, 0}, target};
+        ? clip_scissor(scale_rect(g_vk.scissor, g_vk.active.scale), target) : VkRect2D{{0, 0}, target};
     if (g_vk.scissor_dirty || std::memcmp(&scissor, &g_vk.bound_scissor, sizeof(scissor)) != 0) {
         vkCmdSetScissor(cmd, 0, 1, &scissor);
         g_vk.bound_scissor = scissor;
@@ -315,7 +328,7 @@ bool bind_draw(FrameContext& f, VulkanProgram& prog, const VulkanRenderState& st
     if (!g_vk.rendering_active) return false;
     const VkPipeline pipeline = get_or_create_pipeline(prog, state, topology, g_vk.active.color_format,
                                                        g_vk.active.depth_format, vertex_input,
-                                                       sint_mask, uint_mask, state_seq);
+                                                       sint_mask, uint_mask, state_seq, g_vk.active.samples);
     if (!pipeline) return false;
     if (g_vk.bound_pipeline != pipeline) {
         vkCmdBindPipeline(f.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);

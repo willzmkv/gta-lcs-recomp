@@ -33,6 +33,10 @@ void set_vulkan_color_grading(float brightness_mul, float contrast_mul, float sa
 void set_vulkan_texture_stochastic(uint32_t tex_id, bool enabled);
 void set_vulkan_stochastic_mode(int mode);
 void set_vulkan_anisotropy(int max_anisotropy);
+void set_vulkan_scene_quality(int msaa, int scale); // from the next frame on
+void set_vulkan_content_rect(int32_t x, int32_t y, int32_t width, int32_t height);
+// Ends the 3D scene: what follows (the HUD) is drawn at the window's resolution, one sample per pixel.
+void resolve_vulkan_scene();
 void apply_vulkan_ps2_post_process(const Ps2PostProcessParams& params);
 void set_vulkan_rain_droplets(const float* packed_7f, size_t count);
 

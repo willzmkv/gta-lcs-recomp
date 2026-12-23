@@ -48,6 +48,7 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 #include <array>
 #include <cctype>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -1031,7 +1032,22 @@ static bool build_frame(uint32_t target_width, uint32_t target_height) {
     }
 
     if (!ui::globalMenuOpen() && !in_main_menu) {
-        lcs::subtitles::draw_overlay(ImGui::GetBackgroundDrawList(), io.DisplaySize.x, io.DisplaySize.y);
+        // Laid out inside the game's picture, which the aspect setting can make smaller than the window
+        const auto& rb = lcs::graphics::RenderBridge::instance();
+        float cx = 0.0f, cy = 0.0f, cw = 0.0f, ch = 0.0f;
+        rb.get_content_rect(cx, cy, cw, ch);
+        const float ux = io.DisplaySize.x / static_cast<float>(std::max(1u, rb.get_surface_width()));
+        const float uy = io.DisplaySize.y / static_cast<float>(std::max(1u, rb.get_surface_height()));
+        ImDrawList* dl = ImGui::GetBackgroundDrawList();
+        const int first = dl->VtxBuffer.Size;
+        lcs::subtitles::draw_overlay(dl, cw * ux, ch * uy);
+        const ImVec2 origin(std::round(cx * ux), std::round(cy * uy));
+        if (origin.x > 0.0f || origin.y > 0.0f) {
+            for (int v = first; v < dl->VtxBuffer.Size; ++v) {
+                dl->VtxBuffer[v].pos.x += origin.x;
+                dl->VtxBuffer[v].pos.y += origin.y;
+            }
+        }
     }
     if (ui::globalMenuOpen()) {
         ui::drawGlobalMenu();

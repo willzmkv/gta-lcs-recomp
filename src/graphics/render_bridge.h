@@ -21,6 +21,7 @@ enum class RenderBackend {
 struct Ps2PostProcessParams {
     bool enabled = false;
     bool reset_history = false;
+    bool scene_done = false; // no PS2 look, but the 3D scene ends here all the same
     float blur_rgb[3] = {0.0f, 0.0f, 0.0f};         // (255 - FinalColour.rgb) / 255.0f (CTimeCycle BlurRGB)
     float final_color_rgb[3] = {1.0f, 1.0f, 1.0f};  // FinalColour.rgb / 255.0f
     float trail_tint_rgb[3] = {1.0f, 1.0f, 1.0f};   // (1,1,1) normal PS2 0x00272348 trails, or 2*FinalColour
@@ -170,6 +171,7 @@ public:
     // name: the sniper and laser scope masks, drawn as four mirrored quadrants).
     void set_texture_clamped(uint32_t tex_id, bool clamped);
     void set_stochastic_mode(int mode);
+    void set_scene_quality(int msaa, int scale); // display.msaa, display.scale
     void set_anisotropy(int max_anisotropy);  // mipmapped textures; 0/1 = trilinear
     void queue_ps2_post_process(const Ps2PostProcessParams& params);
     void flush_pending_ps2_post_process();
@@ -377,6 +379,7 @@ private:
     void dispatch_d3d12_draw(uint32_t mode, int32_t first_vertex, int32_t count,
                              bool indexed, uint32_t index_type, const void* indices,
                              uint32_t uniform_copy_bytes = 0);
+    void publish_content_rect(); // tells the renderer where the bars go
     void compute_guest_transform(float& out_scale, float& out_off_x, float& out_off_y,
                                  float& out_fit_w, float& out_fit_h) const;
 

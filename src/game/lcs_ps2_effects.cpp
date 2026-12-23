@@ -440,7 +440,10 @@ uint64_t LCSPs2Effects::on_pre_hud_flush() {
         *reinterpret_cast<uint8_t*>(m_blur_on_addr) = 1u;
     }
     if (!m_has_staged_params) {
-        return 0;
+        lcs::graphics::Ps2PostProcessParams scene_only{};
+        scene_only.scene_done = true;
+        lcs::graphics::RenderBridge::instance().queue_ps2_post_process(scene_only);
+        return 1;
     }
     m_has_staged_params = false;
     lcs::graphics::RenderBridge::instance().queue_ps2_post_process(m_staged_params);

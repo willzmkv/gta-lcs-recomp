@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <iostream>
 
 namespace lcs::graphics::vulkan {
 
@@ -303,6 +304,7 @@ constexpr PostprocessPipeline kFullscreenPipelines[] = {
     {&VulkanState::pp_menu_blur_down_pipe, kMenuBlurDownPS, "pp_menu_blur_down"},
     {&VulkanState::pp_menu_blur_up_pipe, kMenuBlurUpPS, "pp_menu_blur_up"},
     {&VulkanState::pp_video_pipe, kVideoPS, "pp_video"},
+    {&VulkanState::pp_scene_downscale_pipe, gfx::kSceneDownscalePS, "pp_scene_downscale"},
 };
 
 bool ensure_postprocess_pipelines(VkFormat format) {
@@ -573,11 +575,113 @@ void retire_postprocess_targets() {
     g_vk.pp_history_valid = false;
 }
 
+void retire_scene_targets() {
+    retire_texture_image(g_vk.scene_color);
+    retire_texture_image(g_vk.scene_depth);
+    retire_texture_image(g_vk.scene_resolved);
+    g_vk.scene = {};
+    g_vk.scene_built_for = {};
+}
+
+void ensure_scene_targets() {
+    const VkExtent2D e = g_vk.main_extent;
+    if (g_vk.scene_requested.direct()) {
+        if (!g_vk.scene_built_for.direct()) retire_scene_targets();
+        return;
+    }
+    if (g_vk.scene_built_for == g_vk.scene_requested && g_vk.scene_built_extent.width == e.width &&
+        g_vk.scene_built_extent.height == e.height && g_vk.scene_built_format == g_vk.swapchain_format) {
+        return; // also when it fell short of the request: tried once
+    }
+    retire_scene_targets();
+    g_vk.scene_built_for = g_vk.scene_requested;
+    g_vk.scene_built_extent = e;
+    g_vk.scene_built_format = g_vk.swapchain_format;
+
+    const VkPhysicalDeviceLimits& dl = g_vk.device_props.limits;
+    gfx::SceneLimits limits;
+    limits.max_dimension = std::min({dl.maxImageDimension2D, dl.maxFramebufferWidth, dl.maxFramebufferHeight, dl.maxViewportDimensions[0]});
+    limits.sample_mask = dl.framebufferColorSampleCounts & dl.framebufferDepthSampleCounts & dl.framebufferStencilSampleCounts;
+    const VkPhysicalDeviceMemoryProperties* memory = nullptr;
+    vmaGetMemoryProperties(g_vk.allocator, &memory);
+    uint64_t local = 0;
+    for (uint32_t i = 0; i < memory->memoryHeapCount; ++i) {
+        if (memory->memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) local = std::max<uint64_t>(local, memory->memoryHeaps[i].size);
+    }
+    limits.max_bytes = local / 3; // the textures need the rest
+
+    gfx::SceneQuality q = gfx::fit_scene_quality(g_vk.scene_requested, e.width, e.height, limits);
+    for (; !q.direct(); q = gfx::lower_scene_quality(q)) {
+        const uint32_t w = e.width * q.scale, h = e.height * q.scale;
+        const VkImageUsageFlags color_usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | (q.samples == 1 ? VK_IMAGE_USAGE_SAMPLED_BIT : 0u);
+        if (create_texture_image(g_vk.scene_color, w, h, 1, g_vk.swapchain_format, color_usage, q.samples) &&
+            create_texture_image(g_vk.scene_depth, w, h, 1, g_vk.depth_format, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, q.samples) &&
+            (q.samples == 1 || q.scale == 1 ||
+             create_texture_image(g_vk.scene_resolved, w, h, 1, g_vk.swapchain_format,
+                                  VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT))) {
+            break;
+        }
+        retire_texture_image(g_vk.scene_color);
+        retire_texture_image(g_vk.scene_depth);
+        retire_texture_image(g_vk.scene_resolved);
+    }
+    g_vk.scene = q;
+    std::cout << "[Vulkan] Scene: " << q.samples << "x MSAA, " << q.scale << "x the window's resolution"
+              << (q == g_vk.scene_requested ? "" : " (all this graphics card can hold)") << "\n" << std::flush;
+}
+
+void resolve_vulkan_scene() {
+    if (!g_vk.frame_active || !g_vk.scene_open || g_vk.bound_fbo != 0) return;
+    end_rendering_if_active();
+    g_vk.scene_open = false; // from here on, frame buffer 0 is the main target
+    g_vk.main_depth_stale = true;
+    if (!g_vk.scene_cleared) return; // nothing was drawn
+    ensure_postprocess_pipelines(g_vk.swapchain_format);
+
+    const VkCommandBuffer cmd = g_vk.frames[g_vk.frame_idx].cmd;
+    const MainTarget main = main_target();
+    VulkanTexture* scene = &g_vk.scene_color;
+    if (g_vk.scene.samples > 1) {
+        VkImageView resolved = main.view;
+        if (g_vk.scene.scale > 1) {
+            transition_texture(cmd, g_vk.scene_resolved, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+            resolved = g_vk.scene_resolved.view;
+            scene = &g_vk.scene_resolved;
+        } else {
+            begin_main_pass_target(main);
+        }
+        transition_texture(cmd, g_vk.scene_color, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+        VkRenderingAttachmentInfo color{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+        color.imageView = g_vk.scene_color.view;
+        color.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        color.resolveMode = VK_RESOLVE_MODE_AVERAGE_BIT;
+        color.resolveImageView = resolved;
+        color.resolveImageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        color.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+        color.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+        VkRenderingInfo ri{VK_STRUCTURE_TYPE_RENDERING_INFO};
+        ri.renderArea = {{0, 0}, {g_vk.scene_color.width, g_vk.scene_color.height}};
+        ri.layerCount = 1;
+        ri.colorAttachmentCount = 1;
+        ri.pColorAttachments = &color;
+        vkCmdBeginRendering(cmd, &ri);
+        vkCmdEndRendering(cmd);
+    }
+    if (g_vk.scene.scale > 1) {
+        transition_texture(cmd, *scene, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        begin_main_pass_target(main);
+        const float cb[4] = {static_cast<float>(g_vk.scene.scale), 0.0f, 0.0f, 0.0f};
+        draw_pass({main.view, g_vk.main_extent}, g_vk.pp_scene_downscale_pipe, cb, sizeof(cb), scene, nullptr, nullptr, false);
+    }
+}
+
 void apply_vulkan_ps2_post_process(const Ps2PostProcessParams& params) {
+    if (g_vk.initialized && std::this_thread::get_id() == g_vk.render_thread) resolve_vulkan_scene();
     if (!params.enabled || !scene_pass_allowed() || std::this_thread::get_id() != g_vk.render_thread) return;
     if (!ensure_postprocess_targets() || !g_vk.pp_ps2_composite_pipe) return;
 
     if (!g_vk.main_cleared) ensure_rendering_begun();
+    paint_content_bars(); // before the blur and the glow spread the picture
     end_rendering_if_active();
     const VkCommandBuffer cmd = g_vk.frames[g_vk.frame_idx].cmd;
     const MainTarget main = main_target();
@@ -649,8 +753,12 @@ void apply_vulkan_ps2_post_process(const Ps2PostProcessParams& params) {
 
 void draw_frame_overlays() {
     draw_video();
-    if (g_vk.loading_bar_active) return;
+    if (g_vk.loading_bar_active) {
+        paint_content_bars();
+        return;
+    }
     draw_rain_droplets(); // when the PS2 pass did not run this frame
+    paint_content_bars();
     if (g_vk.pre_overlay_hook) g_vk.pre_overlay_hook();
     draw_menu_blur(lcs::ui_overlay::menu_backdrop_blur());
     if (lcs::ui_overlay::has_visible_overlay()) {

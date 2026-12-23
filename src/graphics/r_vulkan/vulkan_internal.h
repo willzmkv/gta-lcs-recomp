@@ -3,6 +3,7 @@
 #if defined(LCS_ENABLE_VULKAN)
 
 #include "vulkan_backend.h"
+#include "graphics/scene_target.h"
 
 // volk loads every Vulkan entry point at run time: nothing links against the Vulkan loader, so the game
 // still starts (with Direct3D 12) on a machine without one. The macros come from CMakeLists.txt.
@@ -107,6 +108,7 @@ struct PipelineKey {
     uint32_t topology = 0;
     uint32_t color_format = 0;
     uint32_t depth_format = 0;
+    uint32_t samples = 1;
     uint32_t sint_mask = 0;
     uint32_t uint_mask = 0;
     uint64_t vertex_layout_hash = 0;
@@ -117,6 +119,7 @@ struct PipelineKey {
                topology == o.topology &&
                color_format == o.color_format &&
                depth_format == o.depth_format &&
+               samples == o.samples &&
                sint_mask == o.sint_mask &&
                uint_mask == o.uint_mask &&
                vertex_layout_hash == o.vertex_layout_hash &&
@@ -132,6 +135,7 @@ struct PipelineKeyHash {
         mix(k.topology);
         mix(k.color_format);
         mix(k.depth_format);
+        mix(k.samples);
         mix((static_cast<uint64_t>(k.sint_mask) << 32) | k.uint_mask);
         mix(k.vertex_layout_hash);
         mix(k.state_hash);
@@ -264,6 +268,8 @@ struct ActiveTargets {
     VkFormat color_format = VK_FORMAT_UNDEFINED; // undefined: a depth-only pass (the shadow map)
     VkFormat depth_format = VK_FORMAT_UNDEFINED;
     VkExtent2D extent{1, 1};
+    uint32_t samples = 1;
+    uint32_t scale = 1; // of the scene: multiplies the viewport and the scissor
 };
 
 // The value of a vertex attribute the game left disabled, as uploaded in this frame.
@@ -318,6 +324,22 @@ struct VulkanState {
     // Main depth-stencil target
     VkFormat depth_format = VK_FORMAT_D24_UNORM_S8_UINT;
     VulkanTexture main_depth{};
+
+    // The 3D scene's own target (anti-aliasing, render scale), reduced into the main one by resolve_vulkan_scene()
+    // before the HUD. None when both options are off.
+    gfx::SceneQuality scene_requested{};
+    gfx::SceneQuality scene{};           // what the graphics card could hold
+    gfx::SceneQuality scene_built_for{}; // the request and the picture the targets were made for
+    VkExtent2D scene_built_extent{};
+    VkFormat scene_built_format = VK_FORMAT_UNDEFINED;
+    VulkanTexture scene_color{};
+    VulkanTexture scene_depth{};
+    VulkanTexture scene_resolved{};      // one sample per pixel, still at the render scale
+    VkPipeline pp_scene_downscale_pipe = VK_NULL_HANDLE;
+    bool scene_open = false;             // this frame still draws to it
+    bool scene_cleared = false;
+    bool main_depth_stale = false;       // the scene's depth stayed in its own target
+    gfx::PixelRect content{};            // where the game's picture is in the window (empty: everywhere)
 
     // Shared PS2 post-process, pause menu blur, and rain droplet resources
     VulkanTexture pp_scene_copy{};
@@ -449,7 +471,7 @@ void transition_image_layout(VkCommandBuffer cmd, VkImage image, VkImageAspectFl
                              uint32_t mip_levels = 1);
 void transition_texture(VkCommandBuffer cmd, VulkanTexture& tex, VkImageLayout new_layout);
 bool create_texture_image(VulkanTexture& tex, uint32_t width, uint32_t height, uint32_t mip_levels,
-                          VkFormat format, VkImageUsageFlags usage);
+                          VkFormat format, VkImageUsageFlags usage, uint32_t samples = 1);
 void retire_texture_image(VulkanTexture& tex); // destroyed once the GPU is done with it
 void defer_destroy(const DeferredDestroy& objects);
 bool create_main_depth(uint32_t width, uint32_t height);
@@ -482,7 +504,8 @@ VkPipeline get_or_create_pipeline(VulkanProgram& prog,
                                   const NativeVertexInputDesc& vi_desc,
                                   uint32_t sint_mask = 0,
                                   uint32_t uint_mask = 0,
-                                  uint64_t state_seq_hint = UINT64_MAX);
+                                  uint64_t state_seq_hint = UINT64_MAX,
+                                  uint32_t samples = 1);
 VkPipeline create_postprocess_pipeline(const char* vs_hlsl,
                                        const char* ps_hlsl,
                                        const char* label,
@@ -509,6 +532,7 @@ void reset_descriptor_sets(FrameContext& f); // forgets every set of a frame the
 bool ensure_frame_open(); // Direct3D 12 opens a frame on the first draw outside one: so does this backend
 void ensure_rendering_begun(); // g_vk.active describes the pass; it stays closed when the target is not ready
 void end_rendering_if_active();
+void paint_content_bars(); // black, around a picture smaller than the window
 
 // Draws (vulkan_draw.cpp)
 size_t uniform_alignment();
@@ -519,6 +543,8 @@ VkDescriptorSet get_or_alloc_desc_set(FrameContext& f, VulkanTexture* const text
 // Full-screen passes (vulkan_postprocess.cpp)
 bool create_postprocess_sampler();
 void retire_postprocess_targets();
+void ensure_scene_targets(); // between frames
+void retire_scene_targets();
 void draw_frame_overlays(); // the video, the rain, the menu's blur, the port's menus and subtitles
 
 } // namespace lcs::graphics::vulkan
