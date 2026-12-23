@@ -953,8 +953,8 @@ void begin_vulkan_frame() {
             return;
         }
     }
+    // The first pass clears it. (main_color keeps its layout: the previous frame may still be writing to it.)
     if (g_vk.image_acquired) g_vk.swapchain_layouts[g_vk.current_image_index] = VK_IMAGE_LAYOUT_UNDEFINED;
-    if (g_vk.use_main_color) g_vk.main_color.layout = VK_IMAGE_LAYOUT_UNDEFINED;
 
     vkResetCommandPool(g_vk.device, f.cmd_pool, 0);
     for (const VkDescriptorPool pool : f.desc_pools) vkResetDescriptorPool(g_vk.device, pool, 0);
