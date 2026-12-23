@@ -1,5 +1,7 @@
 #include "callbacks.h"
 #include "dynarmic_core.h"
+#include "guest_format.h"
+#include "core/win32_compat.h"
 #include "graphics/render_bridge.h"
 #include "audio/openal_bridge.h"
 #include "os/bionic_libc.h"
@@ -105,50 +107,61 @@ void HLEManager::high_res_sleep_ns(uint64_t ns) {
 #include <sys/mman.h>
 #endif
 
-struct Arm64VaList {
-    uint8_t* stack;
-    uint8_t* gr_top;
-    uint8_t* vr_top;
-    int32_t  gr_offs;
-    int32_t  vr_offs;
+namespace {
 
-    uint64_t next_gpr() {
-        if (gr_offs < 0 && gr_top) {
-            uint64_t val = *reinterpret_cast<const uint64_t*>(gr_top + gr_offs);
-            gr_offs += 8;
-            return val;
+// vsnprintf for the game's own calls (guest_format.h).
+int format_arm64_vsnprintf(char* s, size_t maxlen, const char* fmt, uint64_t ap_addr) {
+    // Android's __vsprintf_chk passes SIZE_MAX when the size of the buffer is unknown.
+    maxlen = std::min(maxlen, size_t(1) << 20);
+    if (!s) maxlen = 0;
+    lcs::cpu::Arm64VaList va{};
+    if (ap_addr) std::memcpy(&va, reinterpret_cast<const void*>(ap_addr), sizeof(va));
+    return lcs::cpu::format_guest(s, maxlen, fmt, va);
+}
+
+// The arguments of a variadic call of the game (snprintf, fprintf): what is left of x0..x7, d0..d7, the stack.
+struct GuestCallArgs {
+    const uint64_t* regs;
+    int next_reg;
+    lcs::cpu::DynarmicCore* cpu = lcs::cpu::HLEManager::instance().get_active_cpu();
+    const uint8_t* stack = cpu ? reinterpret_cast<const uint8_t*>(cpu->get_sp()) : nullptr;
+    size_t next_vec = 0;
+
+    uint64_t next_int() {
+        uint64_t v = 0;
+        if (next_reg < 8) {
+            v = regs[next_reg++];
         } else if (stack) {
-            uint64_t val = *reinterpret_cast<const uint64_t*>(stack);
+            std::memcpy(&v, stack, sizeof(v));
             stack += 8;
-            return val;
         }
-        return 0;
+        return v;
     }
+    double next_double() {
+        double v = 0.0;
+        if (next_vec < 8) {
+            if (cpu) v = cpu->get_fp_double(next_vec++);
+        } else if (stack) {
+            std::memcpy(&v, stack, sizeof(v));
+            stack += 8;
+        }
+        return v;
+    }
+    double next_long_double() { return next_double(); } // the game prints none this way
 };
 
-static int format_arm64_vsnprintf(char* s, size_t maxlen, const char* fmt, uint64_t ap_addr) {
-    if (!s || maxlen == 0) return 0;
-    // Android's __vsprintf_chk passes SIZE_MAX ((size_t)-1) when buffer size is unknown.
-    // On Linux glibc, snprintf(s, SIZE_MAX, ...) overflows internal end-pointer arithmetic and
-    // truncates the last character of the formatted string! Clamp to a safe upper bound.
-    if (maxlen > (1u << 20)) maxlen = (1u << 20);
-    if (!fmt) { s[0] = '\0'; return 0; }
-    if (!ap_addr) { return std::snprintf(s, maxlen, "%s", fmt); }
-
-    auto* ap = reinterpret_cast<Arm64VaList*>(ap_addr);
-    Arm64VaList va = *ap;
-
-    uint64_t a0 = va.next_gpr();
-    uint64_t a1 = va.next_gpr();
-    uint64_t a2 = va.next_gpr();
-    uint64_t a3 = va.next_gpr();
-    uint64_t a4 = va.next_gpr();
-    uint64_t a5 = va.next_gpr();
-    uint64_t a6 = va.next_gpr();
-    uint64_t a7 = va.next_gpr();
-
-    return std::snprintf(s, maxlen, fmt, a0, a1, a2, a3, a4, a5, a6, a7);
+#if defined(LCS_PLATFORM_WINDOWS)
+// Android's file names are UTF-8.
+std::wstring wide_path(const char* path) {
+    const int n = MultiByteToWideChar(CP_UTF8, 0, path, -1, nullptr, 0);
+    std::wstring w(n > 0 ? static_cast<size_t>(n) : 1, L'\0');
+    if (n > 0) MultiByteToWideChar(CP_UTF8, 0, path, -1, w.data(), n);
+    w.resize(std::wcslen(w.c_str()));
+    return w;
 }
+#endif
+
+} // namespace
 
 namespace lcs::cpu {
 
@@ -1211,7 +1224,11 @@ void HLEManager::register_default_stubs() {
             }
         }
         if (c_idx == 0) {
-            clean_mode[0] = 'r';
+            clean_mode[c_idx++] = 'r';
+        }
+        // Android has no text mode: Windows would turn each 0x0A written into two bytes and stop at a 0x1A.
+        if (!std::strpbrk(clean_mode, "bt") && c_idx < sizeof(clean_mode) - 1) {
+            clean_mode[c_idx++] = 'b';
         }
 
         std::string spath(path);
@@ -1310,7 +1327,15 @@ void HLEManager::register_default_stubs() {
     register_function("rename", [](const uint64_t* args) -> uint64_t {
         const char* oldp = reinterpret_cast<const char*>(args[0]);
         const char* newp = reinterpret_cast<const char*>(args[1]);
-        return (oldp && newp) ? static_cast<uint64_t>(std::rename(oldp, newp)) : static_cast<uint64_t>(-1);
+        if (!oldp || !newp) return static_cast<uint64_t>(-1);
+#if defined(LCS_PLATFORM_WINDOWS)
+        // POSIX rename replaces an existing file; the Windows one refuses to.
+        return MoveFileExW(wide_path(oldp).c_str(), wide_path(newp).c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)
+                   ? 0
+                   : static_cast<uint64_t>(-1);
+#else
+        return static_cast<uint64_t>(std::rename(oldp, newp));
+#endif
     });
 
     // Android AAssetManager / AAsset mapped to gtalcs/gamefiles/assets/
@@ -1413,7 +1438,11 @@ void HLEManager::register_default_stubs() {
         FILE* fp = lcs::os::translate_guest_file_ptr(args[0]);
         const char* fmt = reinterpret_cast<const char*>(args[1]);
         if (!fp || !fmt) return 0;
-        return static_cast<uint64_t>(std::fprintf(fp, fmt, args[2], args[3], args[4], args[5], args[6], args[7]));
+        char buf[2048];
+        GuestCallArgs rest{args, 2};
+        const int ret = format_guest(buf, sizeof(buf), fmt, rest);
+        std::fputs(buf, fp);
+        return static_cast<uint64_t>(ret);
     });
 
     register_function("vfprintf", [](const uint64_t* args) -> uint64_t {
