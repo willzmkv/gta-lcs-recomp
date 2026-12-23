@@ -327,6 +327,7 @@ void begin_frame_uploads(FrameContext& frame) {
     }
     for (UploadChunk& c : frame.chunks) c.offset = 0;
     frame.chunk_idx = 0;
+    upload_color_grading(frame); // first: the descriptor sets kept from earlier frames point to it
 
     for (const uint32_t id : g_vk.pending_textures) {
         VulkanTexture* tex = find_texture(id);
@@ -439,6 +440,8 @@ bool create_texture_image(VulkanTexture& tex, uint32_t width, uint32_t height, u
         tex.view = VK_NULL_HANDLE;
         return false;
     }
+    static uint32_t s_next_serial = 0;
+    tex.view_serial = ++s_next_serial;
     tex.width = width;
     tex.height = height;
     tex.mip_levels = mip_levels;

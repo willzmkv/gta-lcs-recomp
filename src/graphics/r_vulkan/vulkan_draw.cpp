@@ -345,6 +345,40 @@ void read_indices(const void* src, uint32_t count, std::vector<uint32_t>& out) {
 
 } // namespace
 
+uint64_t DescSetCache::hash(const DescSetKey& key) {
+    uint64_t words[sizeof(DescSetKey) / 8];
+    std::memcpy(words, &key, sizeof(key));
+    uint64_t h = 0x9E3779B97F4A7C15ULL;
+    for (const uint64_t w : words) {
+        h = (h ^ w) * 0xBF58476D1CE4E5B9ULL;
+        h ^= h >> 29;
+    }
+    return h;
+}
+
+VkDescriptorSet DescSetCache::find(const DescSetKey& key, uint64_t h) const {
+    if (m_slots.empty()) return VK_NULL_HANDLE;
+    for (size_t i = h & (kCapacity - 1);; i = (i + 1) & (kCapacity - 1)) {
+        const Slot& slot = m_slots[i];
+        if (!slot.set) return VK_NULL_HANDLE;
+        if (slot.hash == h && std::memcmp(&m_keys[slot.key], &key, sizeof(key)) == 0) return slot.set;
+    }
+}
+
+void DescSetCache::insert(const DescSetKey& key, uint64_t h, VkDescriptorSet set) {
+    if (m_slots.empty()) m_slots.resize(kCapacity);
+    if (m_keys.size() + 1 >= kCapacity) return; // a huge frame: the set is used once and not remembered
+    size_t i = h & (kCapacity - 1);
+    while (m_slots[i].set) i = (i + 1) & (kCapacity - 1);
+    m_slots[i] = {h, set, static_cast<uint32_t>(m_keys.size())};
+    m_keys.push_back(key);
+}
+
+void DescSetCache::clear() {
+    std::fill(m_slots.begin(), m_slots.end(), Slot{});
+    m_keys.clear();
+}
+
 size_t uniform_alignment() {
     return std::max<size_t>(16, static_cast<size_t>(g_vk.device_props.limits.minUniformBufferOffsetAlignment));
 }
@@ -352,20 +386,19 @@ size_t uniform_alignment() {
 VkDescriptorSet get_or_alloc_desc_set(FrameContext& f, VulkanTexture* const textures[kMaxSamplers],
                                       const VkSampler samplers[kMaxSamplers],
                                       VkBuffer ubo0_buffer, uint32_t ubo0_range, uint8_t sto_mask) {
-    DescSetCacheKey key{};
+    DescSetKey key{};
     key.ubo0_buffer = ubo0_buffer;
     key.ubo0_range = ubo0_range;
     key.sto_mask = sto_mask & 7u;
     for (uint32_t i = 0; i < kMaxSamplers; ++i) {
-        key.views[i] = textures[i]->view;
+        key.views[i] = textures[i]->view_serial;
         key.samplers[i] = samplers[i];
     }
-    if (f.last_desc_valid && key == f.last_desc_key) return f.last_desc_set;
+    if (f.last_desc_valid && std::memcmp(&key, &f.last_desc_key, sizeof(key)) == 0) return f.last_desc_set;
 
-    VkDescriptorSet set = VK_NULL_HANDLE;
-    if (const auto it = f.desc_cache.find(key); it != f.desc_cache.end()) {
-        set = it->second;
-    } else {
+    const uint64_t hash = DescSetCache::hash(key);
+    VkDescriptorSet set = f.desc_cache.find(key, hash);
+    if (!set) {
         set = alloc_descriptor_set(f);
         if (!set) return VK_NULL_HANDLE;
 
@@ -387,14 +420,14 @@ VkDescriptorSet get_or_alloc_desc_set(FrameContext& f, VulkanTexture* const text
         add(0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC).pBufferInfo = &ubo0;
         add(1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER).pBufferInfo = &ubo1;
         for (uint32_t i = 0; i < kMaxSamplers; ++i) {
-            images[i].imageView = key.views[i];
+            images[i].imageView = textures[i]->view;
             images[i].imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
             smps[i].sampler = key.samplers[i];
             add(kTextureBindingBase + i, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE).pImageInfo = &images[i];
             add(kSamplerBindingBase + i, VK_DESCRIPTOR_TYPE_SAMPLER).pImageInfo = &smps[i];
         }
         vkUpdateDescriptorSets(g_vk.device, n, writes, 0, nullptr);
-        f.desc_cache.emplace(key, set);
+        f.desc_cache.insert(key, hash, set);
     }
     f.last_desc_valid = true;
     f.last_desc_key = key;

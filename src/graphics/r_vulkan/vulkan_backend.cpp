@@ -586,19 +586,6 @@ void upload_white_pixel() {
     transition_texture(cmd, g_vk.white_tex, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 }
 
-// b1 of every shader: the colour grading, and in w which textures use stochastic sampling (one copy per value).
-void upload_color_grading(FrameContext& f) {
-    const size_t stride = uniform_alignment();
-    const VulkanUploadSlice slice = alloc_upload_slice(f, stride * std::size(f.color_grade_ubo_offsets), stride);
-    if (!slice.cpu_ptr) return;
-    f.color_grade_ubo_buffer = slice.buffer;
-    for (uint32_t mask = 0; mask < std::size(f.color_grade_ubo_offsets); ++mask) {
-        const float values[4] = {g_vk.color_grade[0], g_vk.color_grade[1], g_vk.color_grade[2], static_cast<float>(mask)};
-        std::memcpy(slice.cpu_ptr + mask * stride, values, sizeof(values));
-        f.color_grade_ubo_offsets[mask] = slice.offset + mask * stride;
-    }
-}
-
 // The commands recorded so far no longer say what is bound.
 void forget_bound_state() {
     g_vk.bound_pipeline = VK_NULL_HANDLE;
@@ -827,6 +814,19 @@ bool vk_check(VkResult result, const char* what) {
     return false;
 }
 
+// b1 of every shader: the colour grading, and in w which textures use stochastic sampling (one copy per value).
+void upload_color_grading(FrameContext& f) {
+    const size_t stride = uniform_alignment();
+    const VulkanUploadSlice slice = alloc_upload_slice(f, stride * std::size(f.color_grade_ubo_offsets), stride);
+    if (!slice.cpu_ptr) return;
+    f.color_grade_ubo_buffer = slice.buffer;
+    for (uint32_t mask = 0; mask < std::size(f.color_grade_ubo_offsets); ++mask) {
+        const float values[4] = {g_vk.color_grade[0], g_vk.color_grade[1], g_vk.color_grade[2], static_cast<float>(mask)};
+        std::memcpy(slice.cpu_ptr + mask * stride, values, sizeof(values));
+        f.color_grade_ubo_offsets[mask] = slice.offset + mask * stride;
+    }
+}
+
 MainTarget main_target() {
     if (g_vk.use_main_color) return {g_vk.main_color.image, g_vk.main_color.view, &g_vk.main_color.layout};
     const uint32_t i = g_vk.current_image_index;
@@ -957,9 +957,11 @@ void begin_vulkan_frame() {
     if (g_vk.image_acquired) g_vk.swapchain_layouts[g_vk.current_image_index] = VK_IMAGE_LAYOUT_UNDEFINED;
 
     vkResetCommandPool(g_vk.device, f.cmd_pool, 0);
-    for (const VkDescriptorPool pool : f.desc_pools) vkResetDescriptorPool(g_vk.device, pool, 0);
-    f.desc_pool_idx = 0;
-    f.desc_cache.clear();
+    if (f.desc_cache.full()) {
+        for (const VkDescriptorPool pool : f.desc_pools) vkResetDescriptorPool(g_vk.device, pool, 0);
+        f.desc_pool_idx = 0;
+        f.desc_cache.clear();
+    }
     f.dyn_buf_cache.clear();
     f.last_desc_valid = false;
     f.upload_cmd_open = false;
@@ -981,7 +983,6 @@ void begin_vulkan_frame() {
     flush_deferred_destroys(g_vk.total_frames);
     begin_frame_uploads(f);
     upload_white_pixel();
-    upload_color_grading(f);
 }
 
 void clear_vulkan_targets(bool clear_color, const float color[4],

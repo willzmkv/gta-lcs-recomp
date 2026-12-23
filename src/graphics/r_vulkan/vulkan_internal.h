@@ -54,6 +54,7 @@ struct VulkanTexture {
     VkImage image = VK_NULL_HANDLE;
     VmaAllocation alloc = VK_NULL_HANDLE;
     VkImageView view = VK_NULL_HANDLE;
+    uint32_t view_serial = 0; // see DescSetKey
     VkFormat format = VK_FORMAT_R8G8B8A8_UNORM;
     VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;
     uint32_t width = 0;
@@ -163,35 +164,38 @@ struct SamplerKeyHash {
     }
 };
 
-struct DescSetCacheKey {
-    VkImageView views[kMaxSamplers]{};
+// What a descriptor set points to. Textures are named by a serial that is never reused, since the driver
+// does reuse the handles of destroyed views.
+struct DescSetKey {
+    uint32_t views[kMaxSamplers]{};
     VkSampler samplers[kMaxSamplers]{};
     VkBuffer ubo0_buffer = VK_NULL_HANDLE; // the upload chunk that holds the draw's uniforms
-    uint32_t ubo0_range = 256;
-    uint8_t sto_mask = 0;
-
-    bool operator==(const DescSetCacheKey& o) const {
-        if (ubo0_buffer != o.ubo0_buffer || ubo0_range != o.ubo0_range || sto_mask != o.sto_mask) return false;
-        for (uint32_t i = 0; i < kMaxSamplers; ++i) {
-            if (views[i] != o.views[i] || samplers[i] != o.samplers[i]) return false;
-        }
-        return true;
-    }
+    uint32_t ubo0_range = 0;
+    uint32_t sto_mask = 0;
 };
+static_assert(sizeof(DescSetKey) == 112, "compared with memcmp: no padding");
 
-struct DescSetCacheKeyHash {
-    size_t operator()(const DescSetCacheKey& k) const noexcept {
-        uint64_t h = 14695981039346656037ULL ^ k.ubo0_range ^ (static_cast<uint64_t>(k.sto_mask) << 24);
-        h ^= reinterpret_cast<uintptr_t>(k.ubo0_buffer);
-        h *= 1099511628211ULL;
-        for (uint32_t i = 0; i < kMaxSamplers; ++i) {
-            h ^= reinterpret_cast<uintptr_t>(k.views[i]);
-            h *= 1099511628211ULL;
-            h ^= reinterpret_cast<uintptr_t>(k.samplers[i]);
-            h *= 1099511628211ULL;
-        }
-        return static_cast<size_t>(h);
-    }
+// The descriptor sets of one frame in flight, kept from frame to frame: most draws use the textures they used
+// a frame ago. Open addressing, at most half full; emptied (with the pools) when it fills up.
+class DescSetCache {
+public:
+    static constexpr size_t kCapacity = 16384;
+    static constexpr size_t kMaxEntries = kCapacity / 2;
+
+    static uint64_t hash(const DescSetKey& key);
+    VkDescriptorSet find(const DescSetKey& key, uint64_t h) const;
+    void insert(const DescSetKey& key, uint64_t h, VkDescriptorSet set);
+    bool full() const { return m_keys.size() >= kMaxEntries; }
+    void clear();
+
+private:
+    struct Slot {
+        uint64_t hash = 0;
+        VkDescriptorSet set = VK_NULL_HANDLE; // null: free slot
+        uint32_t key = 0;
+    };
+    std::vector<Slot> m_slots;
+    std::vector<DescSetKey> m_keys;
 };
 
 // Objects the GPU may still be using: destroyed once the frames that could reference them are done.
@@ -246,12 +250,12 @@ struct FrameContext {
     size_t chunk_idx = 0;
     uint32_t idle_chunk_frames = 0;
     VkBuffer color_grade_ubo_buffer = VK_NULL_HANDLE;
-    VkDeviceSize color_grade_ubo_offsets[8]{};
+    VkDeviceSize color_grade_ubo_offsets[8]{}; // always the same: the first slice of the first chunk
 
-    std::unordered_map<DescSetCacheKey, VkDescriptorSet, DescSetCacheKeyHash> desc_cache;
+    DescSetCache desc_cache;
     std::unordered_map<uint32_t, DynBufSlice> dyn_buf_cache;
     bool last_desc_valid = false;
-    DescSetCacheKey last_desc_key{};
+    DescSetKey last_desc_key{};
     VkDescriptorSet last_desc_set = VK_NULL_HANDLE;
 };
 
@@ -498,6 +502,7 @@ struct MainTarget {
 MainTarget main_target();
 
 // Rendering pass helpers (vulkan_backend.cpp)
+void upload_color_grading(FrameContext& f);
 bool ensure_frame_open(); // Direct3D 12 opens a frame on the first draw outside one: so does this backend
 void ensure_rendering_begun(); // g_vk.active describes the pass; it stays closed when the target is not ready
 void end_rendering_if_active();
