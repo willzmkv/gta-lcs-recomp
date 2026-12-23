@@ -1,6 +1,8 @@
 #include <iostream>
 #include <iomanip>
 #include <filesystem>
+#include <fstream>
+#include <string_view>
 #include <thread>
 #include <atomic>
 #include <string>
@@ -1393,6 +1395,9 @@ static void apply_bench_set() {
     lcs::settings::apply_live();
 }
 
+// libGame.so 2.4.379, arm64 (tools/common.py checks the same id when the files are copied)
+constexpr std::string_view kLibGameBuildId = "abcc6e2504b75b83b676f4dd5f1fde3233ef7107";
+
 int main(int argc, char* argv[]) {
     // Automatically detect project root directory (handles launching from build/bin/Release, Desktop shortcut, etc.)
     auto resolve_project_root = []() {
@@ -1412,6 +1417,17 @@ int main(int argc, char* argv[]) {
                 if (!cur.has_parent_path() || cur == cur.parent_path()) break;
                 cur = cur.parent_path();
             }
+        }
+#else
+        std::error_code ec;
+        for (std::filesystem::path cur = std::filesystem::read_symlink("/proc/self/exe", ec).parent_path(); !ec && !cur.empty();
+             cur = cur.parent_path()) {
+            if (std::filesystem::exists(cur / "gtalcs/gamefiles/android-libs/libGame.so")) {
+                std::filesystem::current_path(cur, ec);
+                std::cout << "[Init] Switched working directory to: " << cur.string() << "\n";
+                return;
+            }
+            if (cur == cur.parent_path()) break;
         }
 #endif
     };
@@ -1495,16 +1511,35 @@ int main(int argc, char* argv[]) {
     std::string openal_so = base_dir + "/libopenal.so";
     std::string mpg123_so = base_dir + "/libVendor_mpg123.so";
 
-    if (!std::filesystem::exists(game_so)) {
-        std::cerr << "[ERROR] Game binary not found: " << game_so << "\n";
-#if defined(LCS_PLATFORM_WINDOWS)
-        if (!headless) {
-            std::wstring msg = L"Game binary not found:\n" + std::filesystem::absolute(game_so).wstring() +
-                               L"\n\nPlease ensure game assets are extracted into gtalcs/gamefiles/.";
-            MessageBoxW(nullptr, msg.c_str(), L"GTA: Liberty City Stories", MB_ICONERROR | MB_OK);
-        }
-#endif
+    using lcs::player_text;
+    // Everything that keeps the game from starting is told to the player: no window has opened yet.
+    const auto cannot_start = [&](const char* pt, const char* en) {
+        if (headless) std::cerr << "[ERROR] " << en << "\n";
+        else lcs::show_fatal_message(player_text(pt, en));
         return 1;
+    };
+    for (const std::string& lib : {game_so, openal_so, mpg123_so}) {
+        if (std::filesystem::exists(lib)) continue;
+        std::cerr << "[ERROR] Game file not found: " << lib << "\n";
+        return cannot_start("Faltam arquivos do jogo nesta pasta.\n\nAbra o launcher e use \"Arquivos do jogo\" para copiá-los do seu .apk.",
+                            "Files of the game are missing from this folder.\n\nOpen the launcher and use \"Game files\" to copy them from your .apk.");
+    }
+    // Saves, settings and logs live in the game's own folder.
+    {
+        std::error_code ec;
+        std::filesystem::create_directories("gtalcs/userdata", ec);
+        const std::filesystem::path probe = "gtalcs/userdata/.write_test";
+        const bool writable = [&] {
+            std::ofstream out(probe, std::ios::binary);
+            return out.put('1') && out.flush();
+        }();
+        std::filesystem::remove(probe, ec);
+        if (!writable) {
+            return cannot_start("O jogo não consegue gravar nesta pasta, então não poderia salvar.\n\nMova a pasta do jogo para um lugar seu "
+                                "(Documentos, por exemplo), fora de \"Arquivos de Programas\", e confira se o disco não está cheio.",
+                                "The game cannot write to this folder, so it could not save.\n\nMove the game's folder somewhere of yours "
+                                "(Documents, for example), outside \"Program Files\", and check that the disk is not full.");
+        }
     }
 
     std::cout << "[Step 1] Loading AArch64 ELF images into virtual memory...\n";
@@ -1532,7 +1567,22 @@ int main(int argc, char* argv[]) {
     // Load main game
     if (!image_game.load(game_so, 0x7f80000000)) {
         std::cerr << "[ERROR] Failed to map libGame.so into virtual memory.\n";
-        return 1;
+        return cannot_start("O arquivo libGame.so está danificado, ou outro programa ocupou a memória de que ele precisa.\n\nReinicie o "
+                            "computador; se continuar, copie os arquivos do jogo de novo pelo launcher.",
+                            "The file libGame.so is damaged, or another program took the memory it needs.\n\nRestart the computer; if it "
+                            "goes on, copy the game's files again with the launcher.");
+    }
+    // Every hook of the port is an address inside this exact library.
+    if (image_game.get_build_id() != kLibGameBuildId) {
+        std::cerr << "[ERROR] libGame.so has build id \"" << image_game.get_build_id() << "\", not " << kLibGameBuildId << "\n";
+        return cannot_start("Estes arquivos são de outra versão do jogo.\n\nO port funciona com o GTA: Liberty City Stories 2.4.379 para "
+                            "Android (arm64). Copie os arquivos dessa versão pelo launcher.",
+                            "These files are from another version of the game.\n\nThe port works with GTA: Liberty City Stories 2.4.379 for "
+                            "Android (arm64). Copy that version's files with the launcher.");
+    }
+    if (!image_openal.is_loaded() || !image_mpg123.is_loaded()) {
+        return cannot_start("Os arquivos libopenal.so e libVendor_mpg123.so estão danificados.\n\nCopie os arquivos do jogo de novo pelo launcher.",
+                            "The files libopenal.so and libVendor_mpg123.so are damaged.\n\nCopy the game's files again with the launcher.");
     }
     std::cout << "  - Mapped libGame.so at 0x" << std::hex << image_game.get_load_bias()
               << " (size: " << std::dec << (image_game.get_image_size() / (1024 * 1024)) << " MB)\n\n";
@@ -1620,7 +1670,8 @@ int main(int argc, char* argv[]) {
     lcs::cpu::DynarmicCore cpu;
     if (!cpu.initialize()) {
         std::cerr << "[ERROR] Failed to initialize Dynarmic ARM64 JIT.\n";
-        return 1;
+        return cannot_start("Não foi possível reservar a memória do jogo.\n\nFeche outros programas ou reinicie o computador.",
+                            "The game's memory could not be reserved.\n\nClose other programs or restart the computer.");
     }
     std::cout << "  - Dynarmic ARM64 JIT engine online.\n";
     lcs::cpu::HLEManager::instance().wire_to_cpu(cpu);
@@ -1917,7 +1968,7 @@ int main(int argc, char* argv[]) {
                 "GTA: Liberty City Stories - Native PC Port",
                 lcs::core::g_config.fullscreen)) {
             std::cerr << "[ERROR] Failed to create native game window.\n";
-            return 1;
+            return cannot_start("Não foi possível abrir a janela do jogo.", "The game's window could not be opened.");
         }
         lcs::graphics::get_window_size(win_width, win_height);
         native_window = lcs::graphics::get_native_window_handle();
@@ -1937,7 +1988,10 @@ int main(int argc, char* argv[]) {
         if (!lcs::graphics::gfx::backend_available(other) ||
             !render_bridge.initialize(other, native_window, win_width, win_height)) {
             std::cerr << "[ERROR] Failed to initialize RenderBridge.\n";
-            return 1;
+            return cannot_start("A placa de vídeo não conseguiu iniciar nem o Direct3D 12 nem o Vulkan.\n\nAtualize o driver da placa de vídeo. O jogo "
+                                "precisa de uma placa com suporte a Direct3D 12 ou Vulkan 1.3.",
+                                "The graphics card could start neither Direct3D 12 nor Vulkan.\n\nUpdate the graphics driver. The game needs a "
+                                "card with Direct3D 12 or Vulkan 1.3.");
         }
         std::cerr << "[WARN] " << lcs::graphics::gfx::backend_name(backend) << " is not available here: rendering with "
                   << lcs::graphics::gfx::backend_name(other) << " instead.\n";

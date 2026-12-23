@@ -8,7 +8,10 @@ namespace lcs {
 void install_crash_handler();
 
 // An error box for the player; only stderr in automated runs (hidden window) and on Linux.
+// (UTF-8 text)
 void show_fatal_message(const char* text);
+// The one in the player's language: Portuguese when the game or the system uses it, else English.
+const char* player_text(const char* pt, const char* en);
 
 #if defined(LCS_PLATFORM_WINDOWS)
 // The filter of the __try around the native code the game calls (CoreCallbacks::CallSVC). Reports the

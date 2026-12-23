@@ -48,6 +48,23 @@ uintptr_t align_down(uintptr_t val, size_t align) {
 
 } // namespace
 
+namespace lcs::platform {
+
+void* map_at(uint64_t address, size_t size, int protection) {
+    void* const wanted = reinterpret_cast<void*>(address);
+    int flags = MAP_PRIVATE | MAP_ANONYMOUS;
+#ifdef MAP_FIXED_NOREPLACE
+    flags |= MAP_FIXED_NOREPLACE;
+#endif
+    void* got = mmap(wanted, size, protection, flags, -1, 0);
+    if (got == wanted) return got;
+    if (got != MAP_FAILED) munmap(got, size); // an old kernel takes the address as a wish only
+    std::fprintf(stderr, "[Memory] 0x%llx is already in use.\n", static_cast<unsigned long long>(address));
+    return nullptr;
+}
+
+} // namespace lcs::platform
+
 LPVOID VirtualAlloc(LPVOID lpAddress, SIZE_T dwSize, DWORD /*flAllocationType*/, DWORD flProtect) {
     if (dwSize == 0) return nullptr;
     const size_t ps = page_size();

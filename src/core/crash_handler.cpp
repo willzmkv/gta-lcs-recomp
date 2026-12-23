@@ -2,6 +2,7 @@
 
 #include "cpu/callbacks.h"
 #include "cpu/dynarmic_core.h"
+#include "settings/settings.h"
 
 #include <atomic>
 #include <csignal>
@@ -12,6 +13,7 @@
 #include <ctime>
 #include <exception>
 #include <filesystem>
+#include <iterator>
 #include <string>
 #include <system_error>
 
@@ -280,7 +282,24 @@ void show_fatal_message(const char* text) {
 #if defined(LCS_PLATFORM_WINDOWS)
     // Automated runs (hidden window, benchmark) must never wait for a click.
     if (std::getenv("LCS_HIDDEN_WINDOW") || std::getenv("LCS_DIAG_VERIFY")) return;
-    MessageBoxA(nullptr, text, "GTA: Liberty City Stories", MB_ICONERROR | MB_OK | MB_SETFOREGROUND);
+    wchar_t wide[2048];
+    if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text, -1, wide, static_cast<int>(std::size(wide))) > 0) {
+        MessageBoxW(nullptr, wide, L"GTA: Liberty City Stories", MB_ICONERROR | MB_OK | MB_SETFOREGROUND);
+    } else { // longer, or with a path in the system's own code page
+        MessageBoxA(nullptr, text, "GTA: Liberty City Stories", MB_ICONERROR | MB_OK | MB_SETFOREGROUND);
+    }
+#endif
+}
+
+const char* player_text(const char* pt, const char* en) {
+    if (lcs::settings::get().game_language == 7) return pt;
+#if defined(LCS_PLATFORM_WINDOWS)
+    return PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_PORTUGUESE ? pt : en;
+#else
+    for (const char* name : {"LC_ALL", "LC_MESSAGES", "LANG"}) {
+        if (const char* e = std::getenv(name); e && *e) return std::strncmp(e, "pt", 2) == 0 ? pt : en;
+    }
+    return en;
 #endif
 }
 

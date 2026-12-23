@@ -205,4 +205,12 @@ void clear_all_vk_states();
 int sdl_scancode_to_vk(int sdl_scancode);
 } // namespace lcs::platform
 
+namespace lcs::platform {
+
+// Memory at exactly this address (the game's code and its fixed tables), or nullptr when something else is
+// already there: a plain MAP_FIXED would silently take the place of a library or of the heap.
+void* map_at(uint64_t address, size_t size, int protection);
+
+} // namespace lcs::platform
+
 #endif // !defined(_WIN32)

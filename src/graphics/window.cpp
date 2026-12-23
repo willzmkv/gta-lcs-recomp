@@ -978,10 +978,6 @@ bool poll_window_events() {
             case SDL_EVENT_KEY_UP: {
                 const bool down = (ev.type == SDL_EVENT_KEY_DOWN);
                 const int vk = lcs::platform::sdl_scancode_to_vk(static_cast<int>(ev.key.scancode));
-                if (down && ev.button.button == SDL_BUTTON_LEFT && lcs::os::JNIBridge::instance().is_video_playing()) {
-                    lcs::os::JNIBridge::instance().skip_video();
-                    break;
-                }
                 if (vk > 0) {
                     lcs::platform::set_vk_state(vk, down);
                     if (down && !ev.key.repeat && vk == VK_RETURN && (ev.key.mod & SDL_KMOD_ALT)) {

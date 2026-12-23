@@ -192,10 +192,7 @@ bool HLEManager::initialize() {
                                     MEM_RESERVE | MEM_COMMIT,
                                     PAGE_EXECUTE_READWRITE);
 #else
-    m_trampoline_mem = mmap(reinterpret_cast<void*>(TRAMPOLINE_BASE),
-                            MAX_TRAMPOLINES * 8,
-                            PROT_READ | PROT_WRITE | PROT_EXEC,
-                            MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
+    m_trampoline_mem = lcs::platform::map_at(TRAMPOLINE_BASE, MAX_TRAMPOLINES * 8, PROT_READ | PROT_WRITE | PROT_EXEC);
 #endif
 
     if (!m_trampoline_mem) {

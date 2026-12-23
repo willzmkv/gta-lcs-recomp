@@ -207,17 +207,14 @@ struct DynarmicCore::Impl {
         return_trampoline = VirtualAlloc(reinterpret_cast<void*>(MAGIC_RETURN_PC), 0x1000,
                                          MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE);
 #else
-        stack_mem = mmap(reinterpret_cast<void*>(0x7f60000000ULL), 0x200000,
-                         PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
-        tls_mem = mmap(reinterpret_cast<void*>(0x7f60200000ULL), 0x10000,
-                       PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
-        if (tls_mem != MAP_FAILED) {
+        stack_mem = lcs::platform::map_at(0x7f60000000ULL, 0x200000, PROT_READ | PROT_WRITE);
+        tls_mem = lcs::platform::map_at(0x7f60200000ULL, 0x10000, PROT_READ | PROT_WRITE);
+        if (tls_mem) {
             std::memset(tls_mem, 0, 0x10000);
             tpidr_el0 = reinterpret_cast<uint64_t>(tls_mem);
             tpidrro_el0 = reinterpret_cast<uint64_t>(tls_mem);
         }
-        return_trampoline = mmap(reinterpret_cast<void*>(MAGIC_RETURN_PC), 0x1000,
-                                 PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
+        return_trampoline = lcs::platform::map_at(MAGIC_RETURN_PC, 0x1000, PROT_READ | PROT_WRITE | PROT_EXEC);
 #endif
 
         if (return_trampoline) {

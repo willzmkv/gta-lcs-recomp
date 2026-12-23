@@ -1,4 +1,5 @@
 #include "elf_loader.h"
+#include "core/win32_compat.h"
 #include <fstream>
 #include <iostream>
 #include <cstring>
@@ -20,6 +21,9 @@ static constexpr uint64_t PAGE_SIZE_4K = 4096;
 static inline uint64_t page_align_down(uint64_t val) { return val & ~(PAGE_SIZE_4K - 1); }
 static inline uint64_t page_align_up(uint64_t val) { return (val + PAGE_SIZE_4K - 1) & ~(PAGE_SIZE_4K - 1); }
 
+// Far more than any library of the game needs; anything past it is a damaged header.
+static constexpr uint64_t kMaxImageSize = 1ULL << 30;
+
 struct GnuHashHeader {
     uint32_t nbuckets;
     uint32_t symndx;
@@ -27,12 +31,15 @@ struct GnuHashHeader {
     uint32_t shift2;
 };
 
-static size_t determine_gnu_hash_sym_count(const void* gnu_hash_ptr) {
+// 0 when the table does not fit in the image.
+static size_t determine_gnu_hash_sym_count(const void* gnu_hash_ptr, const uint8_t* image_end) {
     if (!gnu_hash_ptr) return 0;
     auto* hdr = reinterpret_cast<const GnuHashHeader*>(gnu_hash_ptr);
+    if (reinterpret_cast<const uint8_t*>(hdr + 1) > image_end || hdr->nbuckets > (1u << 24) || hdr->maskwords > (1u << 24)) return 0;
     const uint64_t* bloom = reinterpret_cast<const uint64_t*>(hdr + 1);
     const uint32_t* buckets = reinterpret_cast<const uint32_t*>(bloom + hdr->maskwords);
     const uint32_t* chains = buckets + hdr->nbuckets;
+    if (reinterpret_cast<const uint8_t*>(chains) > image_end) return 0;
 
     uint32_t max_sym = 0;
     for (uint32_t i = 0; i < hdr->nbuckets; ++i) {
@@ -46,6 +53,7 @@ static size_t determine_gnu_hash_sym_count(const void* gnu_hash_ptr) {
     uint32_t curr = max_sym;
     while (true) {
         uint32_t chain_idx = curr - hdr->symndx;
+        if (reinterpret_cast<const uint8_t*>(chains + chain_idx + 1) > image_end) return 0;
         uint32_t hval = chains[chain_idx];
         curr++;
         if ((hval & 1) != 0) {
@@ -69,6 +77,7 @@ ElfImage& ElfImage::operator=(ElfImage&& other) noexcept {
     if (this != &other) {
         cleanup();
         m_name = std::move(other.m_name);
+        m_build_id = std::move(other.m_build_id);
         m_load_bias = other.m_load_bias;
         m_min_vaddr = other.m_min_vaddr;
         m_max_vaddr = other.m_max_vaddr;
@@ -111,11 +120,13 @@ bool ElfImage::load(const std::string& filepath, uint64_t load_bias) {
     m_name = filepath;
     m_load_bias = load_bias;
 
-    std::ifstream file(filepath, std::ios::binary);
+    std::ifstream file(filepath, std::ios::binary | std::ios::ate);
     if (!file.is_open()) {
         std::cerr << "[ELF] Failed to open file: " << filepath << "\n";
         return false;
     }
+    const uint64_t file_size = static_cast<uint64_t>(file.tellg());
+    file.seekg(0);
 
     Elf64_Ehdr ehdr;
     file.read(reinterpret_cast<char*>(&ehdr), sizeof(ehdr));
@@ -151,6 +162,11 @@ bool ElfImage::load(const std::string& filepath, uint64_t load_bias) {
 
     for (const auto& ph : phdrs) {
         if (ph.p_type == PT_LOAD) {
+            if (ph.p_offset > file_size || ph.p_filesz > file_size - ph.p_offset || ph.p_filesz > ph.p_memsz ||
+                ph.p_vaddr > kMaxImageSize || ph.p_memsz > kMaxImageSize) {
+                std::cerr << "[ELF] Damaged or incomplete file: " << filepath << "\n";
+                return false;
+            }
             has_load = true;
             min_vaddr = std::min(min_vaddr, page_align_down(ph.p_vaddr));
             max_vaddr = std::max(max_vaddr, page_align_up(ph.p_vaddr + ph.p_memsz));
@@ -172,10 +188,7 @@ bool ElfImage::load(const std::string& filepath, uint64_t load_bias) {
     void* mapped = VirtualAlloc(reinterpret_cast<void*>(target_base), m_image_size,
                                 MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE);
 #else
-    void* mapped = mmap(reinterpret_cast<void*>(target_base), m_image_size,
-                        PROT_READ | PROT_WRITE | PROT_EXEC,
-                        MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
-    if (mapped == MAP_FAILED) mapped = nullptr;
+    void* mapped = lcs::platform::map_at(target_base, m_image_size, PROT_READ | PROT_WRITE | PROT_EXEC);
 #endif
 
     if (!mapped) {
@@ -194,11 +207,27 @@ bool ElfImage::load(const std::string& filepath, uint64_t load_bias) {
             file.seekg(ph.p_offset);
             if (ph.p_filesz > 0) {
                 file.read(reinterpret_cast<char*>(seg_dest), ph.p_filesz);
+                if (!file) {
+                    std::cerr << "[ELF] Failed to read " << filepath << "\n";
+                    cleanup();
+                    return false;
+                }
             }
         }
     }
 
-    return parse_dynamic_section(phdrs);
+    if (!parse_dynamic_section(phdrs)) {
+        cleanup();
+        return false;
+    }
+    return true;
+}
+
+// Whether count elements from ptr on lie inside the image.
+template <typename T>
+bool ElfImage::holds(const T* ptr, uint64_t count) const {
+    const uint64_t begin = m_load_bias + m_min_vaddr, at = reinterpret_cast<uint64_t>(ptr);
+    return at >= begin && at - begin <= m_image_size && count <= (m_image_size - (at - begin)) / sizeof(T);
 }
 
 bool ElfImage::parse_dynamic_section(const std::vector<Elf64_Phdr>& phdrs) {
@@ -220,6 +249,10 @@ bool ElfImage::parse_dynamic_section(const std::vector<Elf64_Phdr>& phdrs) {
 
     const Elf64_Dyn* dyn = reinterpret_cast<const Elf64_Dyn*>(dyn_addr);
     size_t num_dyn = dyn_sz / sizeof(Elf64_Dyn);
+    if (!holds(dyn, num_dyn)) {
+        std::cerr << "[ELF] Damaged PT_DYNAMIC segment\n";
+        return false;
+    }
 
     uint64_t rela_addr = 0;
     size_t rela_sz = 0;
@@ -270,10 +303,12 @@ bool ElfImage::parse_dynamic_section(const std::vector<Elf64_Phdr>& phdrs) {
     }
 
     if (gnu_hash_ptr) {
-        m_sym_count = determine_gnu_hash_sym_count(gnu_hash_ptr);
+        if (holds(static_cast<const uint8_t*>(gnu_hash_ptr), 1)) {
+            m_sym_count = determine_gnu_hash_sym_count(gnu_hash_ptr, reinterpret_cast<const uint8_t*>(m_load_bias + m_max_vaddr));
+        }
     } else if (sysv_hash_ptr) {
         const uint32_t* h = reinterpret_cast<const uint32_t*>(sysv_hash_ptr);
-        m_sym_count = h[1]; // nchain
+        if (holds(h, 2)) m_sym_count = h[1]; // nchain
     }
 
     if (rela_addr) {
@@ -285,6 +320,33 @@ bool ElfImage::parse_dynamic_section(const std::vector<Elf64_Phdr>& phdrs) {
         m_jmprel_count = plt_rel_sz / sizeof(Elf64_Rela);
     }
 
+    if (m_sym_count == 0 || !holds(m_symtab, m_sym_count) || !holds(m_strtab, m_strsz) || m_strsz == 0 ||
+        m_strtab[m_strsz - 1] != '\0' || (m_rela && !holds(m_rela, m_rela_count)) ||
+        (m_jmprel && !holds(m_jmprel, m_jmprel_count)) || (m_init_array && !holds(m_init_array, m_init_array_count))) {
+        std::cerr << "[ELF] Damaged symbol or relocation tables: " << m_name << "\n";
+        return false;
+    }
+    for (const auto& ph : phdrs) {
+        if (ph.p_type != PT_NOTE) continue;
+        const uint8_t* note = reinterpret_cast<const uint8_t*>(m_load_bias + ph.p_vaddr);
+        if (!holds(note, ph.p_memsz)) continue;
+        // Elf64_Nhdr: name size, descriptor size, type; then both, padded to 4 bytes. GNU type 3 is the build id.
+        for (uint64_t at = 0; at + 12 <= ph.p_memsz;) {
+            uint32_t h[3];
+            std::memcpy(h, note + at, sizeof(h));
+            const uint64_t desc = at + 12 + ((uint64_t(h[0]) + 3) & ~3ULL), next = desc + ((uint64_t(h[1]) + 3) & ~3ULL);
+            if (next > ph.p_memsz) break;
+            if (h[2] == 3 && h[0] == 4 && std::memcmp(note + at + 12, "GNU", 4) == 0) {
+                static constexpr char kHex[] = "0123456789abcdef";
+                m_build_id.clear();
+                for (uint64_t i = 0; i < h[1]; ++i) {
+                    m_build_id += kHex[note[desc + i] >> 4];
+                    m_build_id += kHex[note[desc + i] & 15];
+                }
+            }
+            at = next;
+        }
+    }
     return true;
 }
 
@@ -301,6 +363,10 @@ bool ElfImage::relocate(const SymbolResolver& resolver, RelocationStats* out_sta
             uint32_t sym_idx = static_cast<uint32_t>(ELF64_R_SYM(rel.r_info));
 
             uint64_t* target = reinterpret_cast<uint64_t*>(m_load_bias + rel.r_offset);
+            if (!holds(target, 1)) {
+                stats.unresolved++;
+                continue;
+            }
 
             uint64_t sym_val = 0;
             if (sym_idx != 0 && sym_idx < m_sym_count && m_symtab) {

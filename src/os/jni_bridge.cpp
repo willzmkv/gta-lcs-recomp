@@ -6,6 +6,7 @@
 #include "graphics/render_bridge.h"
 #include "graphics/window.h"
 #include "settings/settings.h"
+#include "core/win32_compat.h"
 
 #include <algorithm>
 #include <cmath>
@@ -59,10 +60,7 @@ bool JNIBridge::initialize(cpu::DynarmicCore& cpu, cpu::HLEManager& hle) {
                                   MEM_RESERVE | MEM_COMMIT,
                                   PAGE_READWRITE);
 #else
-    m_memory_block = mmap(reinterpret_cast<void*>(JNI_GUEST_VM_ADDR),
-                          0x100000,
-                          PROT_READ | PROT_WRITE,
-                          MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
+    m_memory_block = lcs::platform::map_at(JNI_GUEST_VM_ADDR, 0x100000, PROT_READ | PROT_WRITE);
 #endif
 
     if (!m_memory_block) {

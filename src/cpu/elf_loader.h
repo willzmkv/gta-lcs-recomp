@@ -52,12 +52,18 @@ public:
     bool is_loaded() const { return m_mapping != nullptr; }
     bool is_relocated() const { return m_relocated; }
     const std::string& get_name() const { return m_name; }
+    // The linker's id of this exact library, in hexadecimal ("" when it has none)
+    const std::string& get_build_id() const { return m_build_id; }
 
 private:
     void cleanup();
     bool parse_dynamic_section(const std::vector<Elf64_Phdr>& phdrs);
 
+    template <typename T>
+    bool holds(const T* ptr, uint64_t count) const;
+
     std::string m_name;
+    std::string m_build_id;
     uint64_t m_load_bias = 0;
     uint64_t m_min_vaddr = 0;
     uint64_t m_max_vaddr = 0;
