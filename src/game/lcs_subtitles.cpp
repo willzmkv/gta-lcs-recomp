@@ -4,8 +4,10 @@
 #include "cpu/callbacks.h"
 #include "cpu/dynarmic_core.h"
 #include "cpu/elf_loader.h"
+#include "game/lcs_hud_layout.h"
 #include "game/lcs_prompts.h"
 #include "game/lcs_trainer.h"
+#include "graphics/render_bridge.h"
 #include "input/pc_controls.h"
 #include "settings/settings.h"
 #include "ui/ui_assets.h"
@@ -557,7 +559,29 @@ std::string token_fallback_label(const std::string& tok) {
     return key;
 }
 
-uint64_t handle_print_string(const uint64_t* args) {
+// Texts CHud puts at a fixed place near the right edge: the area and vehicle names and the mission title. The
+// others follow the radar and the clock / weapon block, or are centred.
+bool is_right_edge_text(uint64_t ra_rva) {
+    return ra_rva == 0x47fd7cULL || ra_rva == 0x480560ULL || ra_rva == 0x48230cULL || ra_rva == 0x485414ULL;
+}
+
+float* g_native_text_x = nullptr;  // the x the game's own CFont::PrintString gets, when it is not replaced
+
+uint64_t handle_print_string(const uint64_t* args_in) {
+    uint64_t args[4] = {args_in[0], args_in[1], args_in[2], args_in[3]};
+    float text_x = 0.0f;
+    const uint32_t text_x_bits = static_cast<uint32_t>(args[2]);
+    std::memcpy(&text_x, &text_x_bits, sizeof(text_x));
+    if (g_load_bias && is_right_edge_text(args[1] - g_load_bias)) {
+        const auto& rb = lcs::graphics::RenderBridge::instance();
+        const float aspect = static_cast<float>(rb.get_guest_width()) / static_cast<float>(std::max(1u, rb.get_guest_height()));
+        text_x -= 640.0f * lcs::game::hud_layout::side_inset(lcs::game::hud_layout::mode(), aspect);
+        uint32_t bits = 0;
+        std::memcpy(&bits, &text_x, sizeof(bits));
+        args[2] = bits;
+    }
+    if (g_native_text_x) *g_native_text_x = text_x;
+
     const auto& cfg = lcs::settings::get();
     if (cfg.subtitle_font != 1) {
         return 0; // Original bitmap font
@@ -864,27 +888,30 @@ void install_hooks(const lcs::cpu::ElfImage& image_game, lcs::cpu::DynarmicCore&
     //   0x0c: mov x1,  x30                0xaa1e03e1u  (args[1] = caller RA; args[0] already str!)
     //   0x10: fmov w2, s0                 0x1e260002u  (args[2] = float x bits)
     //   0x14: fmov w3, s1                 0x1e260023u  (args[3] = float y bits)
-    //   0x18: ldr x16, +0x28 -> 0x40      0x58000150u  (lit_hle_print)
+    //   0x18: ldr x16, +0x30 -> 0x48      0x58000190u  (lit_hle_print)
     //   0x1c: blr x16                     0xd63f0200u
-    //   0x20: cbnz x0, +0x18 -> 0x38      0xb50000c0u  (if intercepted, skip native PrintString)
+    //   0x20: cbnz x0, +0x1c -> 0x3c      0xb50000e0u  (if intercepted, skip native PrintString)
     //   0x24: ldp x0,  x1,  [sp, #16]     0xa94107e0u
     //   0x28: ldp d0,  d1,  [sp, #32]     0x6d4207e0u
-    //   0x2c: ldp x29, x30, [sp], #48     0xa8c37bfdu
-    //   0x30: ldr x16, +0x18 -> 0x48      0x580000d0u  (lit_orig_print)
-    //   0x34: br  x16                     0xd61f0200u
-    //   0x38: ldp x29, x30, [sp], #48     0xa8c37bfdu
-    //   0x3c: ret                         0xd65f03c0u
-    //   0x40: hle_print
-    //   0x48: orig_print
-    const uint32_t stub_print[16] = {
+    //   0x2c: ldr s0, +0x2c -> 0x58       0x1c000160u  (the x the HUD layout asks for)
+    //   0x30: ldp x29, x30, [sp], #48     0xa8c37bfdu
+    //   0x34: ldr x16, +0x1c -> 0x50      0x580000f0u  (lit_orig_print)
+    //   0x38: br  x16                     0xd61f0200u
+    //   0x3c: ldp x29, x30, [sp], #48     0xa8c37bfdu
+    //   0x40: ret                         0xd65f03c0u
+    //   0x48: hle_print
+    //   0x50: orig_print
+    //   0x58: x
+    const uint32_t stub_print[17] = {
         0xa9bd7bfdu, 0xa90107e0u, 0x6d0207e0u, 0xaa1e03e1u,
-        0x1e260002u, 0x1e260023u, 0x58000150u, 0xd63f0200u,
-        0xb50000c0u, 0xa94107e0u, 0x6d4207e0u, 0xa8c37bfdu,
-        0x580000d0u, 0xd61f0200u, 0xa8c37bfdu, 0xd65f03c0u,
+        0x1e260002u, 0x1e260023u, 0x58000190u, 0xd63f0200u,
+        0xb50000e0u, 0xa94107e0u, 0x6d4207e0u, 0x1c000160u,
+        0xa8c37bfdu, 0x580000f0u, 0xd61f0200u, 0xa8c37bfdu, 0xd65f03c0u,
     };
     std::memcpy(code + 0x100, stub_print, sizeof(stub_print));
-    std::memcpy(code + 0x140, &hle_print, sizeof(uint64_t));
-    std::memcpy(code + 0x148, &orig_print, sizeof(uint64_t));
+    std::memcpy(code + 0x148, &hle_print, sizeof(uint64_t));
+    std::memcpy(code + 0x150, &orig_print, sizeof(uint64_t));
+    g_native_text_x = reinterpret_cast<float*>(code + 0x158);
 
     // Stub 2 (+0x200): CCamera::DrawBordersForWideScreen(CCamera* this [x0])
     const uint64_t hle_borders = hle.register_function("__pc_draw_borders_ws", handle_draw_borders);
@@ -974,6 +1001,8 @@ void draw_overlay(ImDrawList* dl, float display_w, float display_h) {
     const float safe_w = std::min(display_w, display_h * (16.0f / 9.0f));
     const float safe_x = (display_w - safe_w) * 0.5f;
     const float base_h = display_h / 720.0f;
+    const int hud_mode = lcs::game::hud_layout::mode();
+    const float hud_stretch = aspect / lcs::game::hud_layout::width_aspect(hud_mode, aspect);
 
     const float size_mul = std::clamp(cfg.subtitle_size, 80, 150) / 100.0f;
     const float outline_pct = static_cast<float>(std::clamp(cfg.subtitle_outline, 0, 100));
@@ -998,8 +1027,8 @@ void draw_overlay(ImDrawList* dl, float display_w, float display_h) {
         // than Pricedown Bl's own proportions at scale_x / scale_y = 1 / 1.8.
         const float px_per_scale = h.style == 2 ? 22.0f : (h.style == 0 ? 22.0f : 17.5f);
         const float font_sz = std::max(10.0f, h.scale_y * px_per_scale * vy);
-        const float stretch = pricedown ? std::clamp(2.215f * h.scale_x / h.scale_y, 0.5f, 3.0f) : 1.0f;
-        const float max_w = h.wrap_w > 0.0f ? h.wrap_w * vx : FLT_MAX;
+        const float stretch = hud_stretch * (pricedown ? std::clamp(2.215f * h.scale_x / h.scale_y, 0.5f, 3.0f) : 1.0f);
+        const float max_w = h.wrap_w > 0.0f ? h.wrap_w * vx / hud_stretch : FLT_MAX;
         const ImU32 base = (h.color & 0x00FFFFFFu) | (static_cast<ImU32>(h.alpha) << IM_COL32_A_SHIFT);
         const auto words = tokenize_words(parse_tagged_segments(h.raw_tagged, base, false, h.alpha));
         std::vector<std::vector<RenderedRun>> lines;
@@ -1064,7 +1093,7 @@ void draw_overlay(ImDrawList* dl, float display_w, float display_h) {
             const float box_h = static_cast<float>(lines.size()) * line_h + pad_y * 2.0f;
 
             // Keep HelpBox inside the safe top-left HUD margin (or wide left edge with generous safe margin)
-            const float bx = safe_x * 0.25f + 28.0f * base_h;
+            const float bx = (hud_mode == 1 ? display_w * lcs::game::hud_layout::side_inset(hud_mode, aspect) : safe_x * 0.25f) + 28.0f * base_h;
             const float by = 24.0f * base_h;
             const float box_alpha_f = (item.bg_alpha > 0.05f ? item.bg_alpha : 0.78f) * (alpha / 255.0f);
             const uint8_t box_a = static_cast<uint8_t>(std::clamp(box_alpha_f, 0.0f, 0.92f) * 255.0f + 0.5f);

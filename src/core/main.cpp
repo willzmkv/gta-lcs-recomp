@@ -51,6 +51,7 @@
 #include "game/lcs_texture_loader.h"
 #include "game/lcs_speed_cam.h"
 #include "game/lcs_free_camera.h"
+#include "game/lcs_hud_layout.h"
 #include "game/lcs_save_thumbs.h"
 #include "game/lcs_stochastic.h"
 #include "game/lcs_subtitles.h"
@@ -780,7 +781,8 @@ static void place_hud_timers_below_hud(uint64_t touchscreen) {
     const uint64_t timer_btn = *reinterpret_cast<const uint64_t*>(touchscreen + kButtons + kTimers * 8ULL);
     if (!hud_btn || !timer_btn) return;
     const auto* scale = reinterpret_cast<const float*>(touchscreen + 0x4b0ULL);  // screen / 1280x720, +0x4c0 sy
-    const float aspect = (scale[1] > 0.0f) ? (1280.0f * scale[0]) / (720.0f * scale[1]) : 16.0f / 9.0f;
+    const float aspect = lcs::game::hud_layout::width_aspect(lcs::game::hud_layout::mode(),
+        (scale[1] > 0.0f) ? (1280.0f * scale[0]) / (720.0f * scale[1]) : 16.0f / 9.0f);
     const float sx = scale[3], sy = scale[4];
     if (!(aspect > 0.5f && aspect < 8.0f) || !(sx > 0.05f && sx < 4.0f) || !(sy > 0.05f && sy < 4.0f)) return;
     const auto* hud = reinterpret_cast<const float*>(hud_btn + 8ULL);  // x, y, w, h
@@ -810,6 +812,7 @@ static void update_pc_ultrawide_menu_scales(UltrawideScaleState* state,
         state->menu_scale_x = 1.0f;
         state->hud_scale_x = 1.0f;
     }
+    if (lcs::game::hud_layout::mode() == 0) state->hud_scale_x = 1.0f; // as wide as the picture makes them
 }
 
 // The save pickup's script raises FrontEndMenuManager+0x17 (ACTIVATE_SAVE_MENU) and
@@ -2019,6 +2022,7 @@ int main(int argc, char* argv[]) {
     lcs::graphics::RenderBridge::instance().set_guest_dimensions(guest_width, guest_height);
     UltrawideScaleState* uw_scale_state =
         setup_pc_ultrawide_menu_hooks(image_game, cpu, guest_width, guest_height);
+    lcs::game::hud_layout::install(image_game, cpu);
     setup_save_zone_menu_hook(image_game);
     volatile uint32_t* audio_sfx_allow = setup_pc_audio_timing_hooks(image_game, cpu);
     lcs::game::install_physics_timing_hooks(image_game, cpu);
@@ -2156,8 +2160,18 @@ int main(int argc, char* argv[]) {
                 };
                 constexpr float kAspectNorm = 1.4285715f; // 10.0f / 7.0f
                 constexpr float kPcRadarY = 525.0f;       // Bottom-left PC/PS2 radar placement (720p ref space)
-                const float summary_x = 1280.0f - (342.85715f / aspect) - 12.8f;
-                const float timer_x = summary_x - (414.28574f / aspect);
+                const int hud_mode = lcs::game::hud_layout::mode();
+                const float hud_aspect = lcs::game::hud_layout::width_aspect(hud_mode, aspect);
+                const float hud_inset = 1280.0f * lcs::game::hud_layout::side_inset(hud_mode, aspect);
+                const float summary_x = 1280.0f - (342.85715f / hud_aspect) - 12.8f - hud_inset;
+                const float timer_x = summary_x - (414.28574f / hud_aspect);
+                static const float s_radar_x = *reinterpret_cast<const float*>(def + 24 * 0x28 + 0x08);
+                static bool s_radar_moved = false;
+                if (hud_inset > 0.0f || s_radar_moved) {
+                    s_radar_moved = true;
+                    update_btn_x(24, s_radar_x + hud_inset);
+                }
+                lcs::game::hud_layout::apply(gw, gh);
                 const float btn21_x = tbl_f(0x198) + ((tbl_f(0x1a0) - tbl_f(0x358)) * 0.5f * kAspectNorm) / aspect;
                 const float btn22_x = tbl_f(0x1c0) + ((tbl_f(0x1c8) - tbl_f(0x380)) * 0.5f * kAspectNorm) / aspect;
                 *reinterpret_cast<float*>(def + 24 * 0x28 + 0x0c) = kPcRadarY;
@@ -2381,6 +2395,12 @@ int main(int argc, char* argv[]) {
                     s_applied_aspect = aspect_setting;
                     const auto& rb = lcs::graphics::RenderBridge::instance();
                     apply_runtime_resolution(rb.get_surface_width(), rb.get_surface_height());
+                }
+                static int s_applied_hud = lcs::game::hud_layout::mode();
+                if (const int hud_mode = lcs::game::hud_layout::mode(); hud_mode != s_applied_hud) {
+                    s_applied_hud = hud_mode;
+                    sync_touchscreen_hud_layout(current_guest_w, current_guest_h, true);
+                    update_pc_ultrawide_menu_scales(uw_scale_state, current_guest_w, current_guest_h);
                 }
                 // If Touchscreen::Initialize() completed AFTER an opening/boot resize, sync its HUD coordinates immediately
                 sync_touchscreen_hud_layout(current_guest_w, current_guest_h, false);
