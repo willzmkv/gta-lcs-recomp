@@ -1077,6 +1077,19 @@ void end_vulkan_frame_and_present(uint32_t sync_interval) {
     bind_vulkan_framebuffer(0, 0, 0, 0, 0);
     if (!g_vk.main_cleared) ensure_rendering_begun(); // a frame nothing drew to is black
     draw_frame_overlays();
+    // The game presents its own frames while it loads: the bar goes over them.
+    if (g_vk.loading_bar_active && !g_vk.video_overlay_active && g_vk.main_extent.width >= 64 && g_vk.main_extent.height >= 64) {
+        ensure_rendering_begun();
+        for (const gfx::LoadingBarRect& r :
+             gfx::loading_bar_rects(g_vk.main_extent.width, g_vk.main_extent.height, g_vk.loading_bar_progress)) {
+            if (r.w <= 0 || !g_vk.rendering_active) continue;
+            VkClearAttachment clear{};
+            clear.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+            std::memcpy(clear.clearValue.color.float32, r.color, sizeof(r.color));
+            const VkClearRect rect{{{r.x, r.y}, {static_cast<uint32_t>(r.w), static_cast<uint32_t>(r.h)}}, 0, 1};
+            vkCmdClearAttachments(g_vk.frames[g_vk.frame_idx].cmd, 1, &clear, 1, &rect);
+        }
+    }
     end_rendering_if_active();
     take_screenshot();
 

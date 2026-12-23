@@ -1,5 +1,7 @@
 #pragma once
 
+#include <array>
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 
@@ -64,5 +66,17 @@ struct FastEboRef {
     size_t ebo_size = 0;
     uint64_t index_byte_offset = 0;
 };
+
+// The loading screen: a thin bar low on a black screen. Both renderers fill these rectangles in this order.
+struct LoadingBarRect {
+    int32_t x, y, w, h;
+    float color[4];
+};
+inline std::array<LoadingBarRect, 2> loading_bar_rects(uint32_t width, uint32_t height, float progress) {
+    const int32_t w = static_cast<int32_t>(width) * 2 / 5, h = std::max(4, static_cast<int32_t>(height) / 180);
+    const int32_t x = (static_cast<int32_t>(width) - w) / 2, y = static_cast<int32_t>(height) * 9 / 10;
+    const int32_t done = static_cast<int32_t>(static_cast<float>(w) * std::clamp(progress, 0.0f, 1.0f));
+    return {{{x, y, w, h, {0.16f, 0.16f, 0.16f, 1.0f}}, {x, y, done, h, {0.92f, 0.92f, 0.92f, 1.0f}}}};
+}
 
 } // namespace lcs::graphics::gfx

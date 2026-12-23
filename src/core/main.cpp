@@ -5863,8 +5863,11 @@ int main(int argc, char* argv[]) {
         lcs::graphics::destroy_game_window();
     }
     if (gpu_lost) {
-        lcs::show_fatal_message("The graphics card stopped responding and the game had to close.\n\n"
-                                "If it happens again, update the graphics driver or choose the other graphics API in the settings.");
+        lcs::show_fatal_message(player_text(
+            "A placa de vídeo parou de responder e o jogo precisou fechar.\n\n"
+            "Se acontecer de novo, atualize o driver da placa de vídeo ou escolha a outra API gráfica nas configurações.",
+            "The graphics card stopped responding and the game had to close.\n\n"
+            "If it happens again, update the graphics driver or choose the other graphics API in the settings."));
     }
 
 #if defined(_WIN32)

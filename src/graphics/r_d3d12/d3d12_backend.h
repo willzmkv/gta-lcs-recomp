@@ -79,6 +79,7 @@ void set_d3d12_video_frame(uint32_t width, uint32_t height, const void* rgba_pix
 void clear_d3d12_video_frame();
 void shutdown_d3d12();
 bool is_d3d12_initialized();
+bool is_d3d12_device_lost(); // the GPU stopped answering: the game is closing
 void set_d3d12_screenshot_request(const char* filepath);
 // Copies the frame drawn so far (the 3D scene when called before the game's HUD) for a thumbnail.
 // The copy is read back asynchronously and handed to `done`, box-filtered down to out_w x out_h

@@ -223,6 +223,8 @@ struct D3D12State {
 
     bool initialized = false;
     bool frame_recording = false;
+    bool device_lost = false;
+    HWND window = nullptr;
     bool cleared_this_frame = false;
     bool tearing_supported = false;
 
@@ -502,6 +504,19 @@ std::atomic<uint32_t> g_aniso_sampler_set{0};
 void log_hresult_failure(const char* stage, HRESULT hr) {
     std::cerr << "[D3D12] " << stage << " failed (HRESULT=0x"
               << std::hex << static_cast<uint32_t>(hr) << std::dec << ").\n";
+}
+
+// The GPU stopped answering (driver crash or update, overclock, reset). Nothing can be drawn any more: say so
+// and close the game the normal way, so that the settings are saved (main tells the player why).
+void check_device(const char* stage, HRESULT hr) {
+    if (SUCCEEDED(hr) || g_d3d.device_lost || !g_d3d.device) return;
+    const HRESULT reason = g_d3d.device->GetDeviceRemovedReason();
+    if (SUCCEEDED(reason)) return; // the call failed for another reason; the device is fine
+    g_d3d.device_lost = true;
+    log_hresult_failure(stage, hr);
+    std::cerr << "[D3D12] The GPU stopped responding (device removed, reason 0x" << std::hex << static_cast<uint32_t>(reason)
+              << std::dec << "). Closing the game.\n" << std::flush;
+    if (g_d3d.window) PostMessageW(g_d3d.window, WM_CLOSE, 0, 0);
 }
 
 D3D12_CPU_DESCRIPTOR_HANDLE cpu_srv_handle(uint32_t slot) {
@@ -2296,6 +2311,8 @@ void create_fallback_white_texture() {
 bool init_d3d12_device(void* native_window, uint32_t width, uint32_t height) {
     if (g_d3d.initialized) return true;
     HWND hwnd = static_cast<HWND>(native_window);
+    g_d3d.window = hwnd;
+    g_d3d.device_lost = false;
     if (!hwnd) {
         std::cerr << "[D3D12] Cannot initialize without a valid HWND.\n";
         return false;
@@ -2544,7 +2561,7 @@ bool init_d3d12_device(void* native_window, uint32_t width, uint32_t height) {
 }
 
 void resize_d3d12_swapchain(uint32_t width, uint32_t height) {
-    if (!g_d3d.initialized || width == 0 || height == 0) return;
+    if (!g_d3d.initialized || g_d3d.device_lost || width == 0 || height == 0) return;
     if (width == g_d3d.width && height == g_d3d.height) return;
 
     if (g_d3d.frame_recording) {
@@ -2565,6 +2582,7 @@ void resize_d3d12_swapchain(uint32_t width, uint32_t height) {
         kFrameCount, width, height, DXGI_FORMAT_R8G8B8A8_UNORM, sc_flags);
     if (FAILED(hr)) {
         log_hresult_failure("IDXGISwapChain3::ResizeBuffers", hr);
+        check_device("IDXGISwapChain3::ResizeBuffers", hr);
         return;
     }
 
@@ -2682,7 +2700,7 @@ bool capture_d3d12_thumbnail(uint32_t out_w, uint32_t out_h,
 }
 
 void begin_d3d12_frame() {
-    if (!g_d3d.initialized || g_d3d.frame_recording) return;
+    if (!g_d3d.initialized || g_d3d.frame_recording || g_d3d.device_lost) return;
     service_thumbnail_readback();
     if (!g_d3d.tmp_audit_checked) {
         g_d3d.tmp_audit_checked = true;
@@ -2783,6 +2801,7 @@ void clear_d3d12_targets(bool clear_color, const float color[4],
                          bool clear_stencil, uint8_t stencil) {
     if (!g_d3d.initialized) return;
     if (!g_d3d.frame_recording) begin_d3d12_frame();
+    if (!g_d3d.frame_recording) return;
 
     if (g_d3d.bound_fbo != 0) {
         if (clear_depth && g_d3d.fbo_depth_tex_id != 0) {
@@ -2812,6 +2831,7 @@ void clear_d3d12_targets(bool clear_color, const float color[4],
 void set_d3d12_viewport(float x, float y, float width, float height, float min_depth, float max_depth) {
     if (!g_d3d.initialized) return;
     if (!g_d3d.frame_recording) begin_d3d12_frame();
+    if (!g_d3d.frame_recording) return;
 
     D3D12_VIEWPORT vp{x, y, width, height, min_depth, max_depth};
     g_d3d.current_viewport = vp;
@@ -2831,6 +2851,7 @@ void set_d3d12_viewport(float x, float y, float width, float height, float min_d
 void set_d3d12_scissor(int32_t x, int32_t y, uint32_t width, uint32_t height) {
     if (!g_d3d.initialized) return;
     if (!g_d3d.frame_recording) begin_d3d12_frame();
+    if (!g_d3d.frame_recording) return;
 
     // RenderBridge::gl_scissor already converts GL bottom-left Y to D3D12 top-left Y.
     const LONG max_w = static_cast<LONG>(active_target_width());
@@ -2861,6 +2882,7 @@ void bind_d3d12_framebuffer(uint32_t fbo_id, uint32_t color_tex_id, uint32_t dep
                             uint32_t width, uint32_t height) {
     if (!g_d3d.initialized) return;
     if (!g_d3d.frame_recording) begin_d3d12_frame();
+    if (!g_d3d.frame_recording) return;
     flush_pending_texture_uploads();
 
     if (g_d3d.fbo_depth_tex_id != 0 && (fbo_id == 0 || depth_tex_id != g_d3d.fbo_depth_tex_id)) {
@@ -4596,6 +4618,7 @@ void draw_d3d12(uint32_t prog_id,
     const D3D12ProgramEntry& prog = *prog_ptr;
 
     if (!g_d3d.frame_recording) begin_d3d12_frame();
+    if (!g_d3d.frame_recording) return;
     flush_pending_texture_uploads();
     if (!check_fbo_depth_ready()) return;
 
@@ -4811,6 +4834,7 @@ void draw_d3d12_fast(
     }
 
     if (!g_d3d.frame_recording) begin_d3d12_frame();
+    if (!g_d3d.frame_recording) return;
     flush_pending_texture_uploads();
     if (!check_fbo_depth_ready()) return;
 
@@ -5264,9 +5288,8 @@ void notify_d3d12_buffer_deleted(uint32_t buf_id) {
 
 void end_d3d12_frame_and_present(uint32_t sync_interval) {
     if (!g_d3d.initialized) return;
-    if (!g_d3d.frame_recording) {
-        begin_d3d12_frame();
-    }
+    if (!g_d3d.frame_recording) begin_d3d12_frame();
+    if (!g_d3d.frame_recording) return;
 
     if (g_d3d.bound_fbo != 0) {
         bind_d3d12_framebuffer(0, 0, 0, g_d3d.width, g_d3d.height);
@@ -5394,6 +5417,14 @@ void end_d3d12_frame_and_present(uint32_t sync_interval) {
     if (!g_d3d.loading_bar_active && g_d3d.pre_overlay_hook) g_d3d.pre_overlay_hook();
     if (!g_d3d.loading_bar_active) apply_menu_blur(lcs::ui_overlay::menu_backdrop_blur());
 
+    // The game presents its own frames while it loads: the bar goes over them.
+    if (g_d3d.loading_bar_active && !g_d3d.video_overlay_active && g_d3d.width >= 64 && g_d3d.height >= 64) {
+        for (const gfx::LoadingBarRect& r : gfx::loading_bar_rects(g_d3d.width, g_d3d.height, g_d3d.loading_bar_progress)) {
+            const D3D12_RECT rect{r.x, r.y, r.x + r.w, r.y + r.h};
+            if (r.w > 0) g_d3d.command_list->ClearRenderTargetView(current_rtv(), r.color, 1, &rect);
+        }
+    }
+
     // Render Dear ImGui in-game menus (F2 Settings, F5 Trainer, Notices, FPS Counter) only when active
     if (!g_d3d.loading_bar_active && lcs::ui_overlay::has_visible_overlay()) {
         const D3D12_VIEWPORT ui_vp{0.0f, 0.0f, static_cast<float>(g_d3d.width), static_cast<float>(g_d3d.height), 0.0f, 1.0f};
@@ -5499,7 +5530,7 @@ void end_d3d12_frame_and_present(uint32_t sync_interval) {
 
     UINT present_flags = (sync_interval == 0 && g_d3d.tearing_supported) ? DXGI_PRESENT_ALLOW_TEARING : 0;
     const auto p_t0 = g_d3d.tmp_audit_enabled ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
-    g_d3d.swap_chain->Present(sync_interval, present_flags);
+    check_device("IDXGISwapChain::Present", g_d3d.swap_chain->Present(sync_interval, present_flags));
     if (g_d3d.tmp_audit_enabled) {
         const auto p_t1 = std::chrono::steady_clock::now();
         g_d3d.tmp_pres_ns = static_cast<uint64_t>(
@@ -5678,6 +5709,7 @@ void present_d3d12_loading_bar(float progress) {
         return;
     }
     begin_d3d12_frame();
+    if (!g_d3d.frame_recording) return;
     constexpr float kBgColor[4] = {0.0f, 0.0f, 0.0f, 1.0f};
     std::memcpy(g_d3d.last_clear_color, kBgColor, sizeof(kBgColor));
     g_d3d.command_list->ClearRenderTargetView(current_rtv(), kBgColor, 0, nullptr);
@@ -5791,6 +5823,8 @@ void shutdown_d3d12() {
 bool is_d3d12_initialized() {
     return g_d3d.initialized;
 }
+
+bool is_d3d12_device_lost() { return g_d3d.device_lost; }
 
 void set_d3d12_screenshot_request(const char* filepath) {
     if (!filepath || !*filepath) return;
