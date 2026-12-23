@@ -82,6 +82,7 @@ e gravadas no perfil de controles `gtalcs/controls.ini` a cada troca.
 | `pad.ds_police` | 0..1 | Barra de luz dinâmica do DualSense pisca em vermelho e azul com nível de procurado |
 | `pad.ds_speaker` | 0..2 | Alto-falante do DualSense por USB: 0 = mudo (padrão), 1 = todo o som; 2 = só a central da polícia. O que toca nele sai da saída normal |
 | `enhance.prompts` | 1..4 | Ícones: auto, PlayStation, Xbox, teclado |
+| `enhance.driveby_rate` | 0..1 | Tiro de dentro do veículo: 0 = ritmo do PS2 (múltiplos de 1/30 s: Uzi a cada 67 ms); 1 = cadência da própria arma (padrão; Uzi a cada 59 ms, no quadro seguinte) |
 | `enhance.subtitle_font` | 0..1 | Original / Oswald |
 | `enhance.subtitle_outline`, `_size`, `_shadow`, `_background`, `_colour` | — | Estilo de legenda |
 | `ui.font_scale` | 90..140 | Escala da fonte dos menus |

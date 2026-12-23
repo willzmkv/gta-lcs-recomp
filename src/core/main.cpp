@@ -56,6 +56,7 @@
 #include "game/lcs_stochastic.h"
 #include "game/lcs_subtitles.h"
 #include "game/lcs_prompts.h"
+#include "game/lcs_driveby.h"
 #include "game/lcs_police_radio.h"
 #include "game/lcs_rain_droplets.h"
 #include "game/lcs_ps2_effects.h"
@@ -2019,6 +2020,7 @@ int main(int argc, char* argv[]) {
     lcs::game::install_speed_camera(image_game, cpu);
     lcs::game::free_camera::install(image_game, cpu);
     lcs::game::install_stochastic_texture_hooks(image_game, cpu);
+    lcs::game::install_driveby_rate(image_game, cpu);
     lcs::game::save_thumbs::install(image_game, cpu);  // after physics timing: wraps its CHud::Draw wrapper
     lcs::subtitles::install_hooks(image_game, cpu);
     lcs::game::LCSTrainer::instance().install_brief_hooks(image_game, cpu);
@@ -3952,7 +3954,10 @@ int main(int argc, char* argv[]) {
                                 {"dright", 645, 1u << 11, 0.0f, 0.0f},
                                 {"l1", 660, 1u << 6, 0.0f, 0.0f},
                                 {"r1", 675, 1u << 7, 0.0f, 0.0f},
-                                {"end", 690, 0u, 0.0f, 0.0f},
+                                // drive-by with the modern layout: L1 looks left, Circle fires
+                                {"look_left", 690, 1u << 6, 0.0f, 0.0f},
+                                {"driveby", 760, (1u << 6) | (1u << 1), 0.0f, 0.0f},
+                                {"end", 1060, 0u, 0.0f, 0.0f},
                             };
                             const uint64_t pad0 = *reinterpret_cast<const uint64_t*>(image_game.get_load_bias() + 0x7f9280ULL);
                             auto pad_u16 = [pad0](uint64_t off) -> int {

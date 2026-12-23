@@ -2762,6 +2762,12 @@ namespace ui
                 section("COMBATE & MIRA");
                 toggleRow("##mfa", "Mira livre 1:1 com mouse", cfg.mouse_free_aim,
                           "MIRA LIVRE 1:1", "Ativa a mira direta de precisão com o mouse a pé (lcs_free_aim). Desative para trava clássica.");
+                {
+                    static const char *kDrvO[] = {"Original (PS2)", "Real da arma"};
+                    static const int kDrvV[] = {0, 1};
+                    cycleRow("##drv", "Cadência de tiro em veículos", cfg.driveby_rate, kDrvO, kDrvV, 2,
+                             "CADÊNCIA DE TIRO EM VEÍCULOS", "Cadência das armas ao atirar de um veículo. Original: o ritmo do PlayStation 2, que rodava a 30 quadros por segundo. Real da arma: a cadência da própria arma, um pouco mais rápida.");
+                }
                 section("INICIALIZAÇÃO");
                 toggleRow("##skip", "Pular vídeos de introdução", cfg.skip_intro,
                           "PULAR INTRODUÇÃO", "Inicia o jogo diretamente na tela principal sem exibir os vídeos de abertura.");

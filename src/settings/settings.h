@@ -91,6 +91,7 @@ struct RuntimeSettings {
     int ds_haptics_gain_db = 8;   // 0..14 dB (default +8 dB)
     int ds_speaker = 0;           // the DualSense's speaker over USB: 0 = silent, 1 = all the sound, 2 = the police dispatcher
     int button_prompts = 1;       // 1 = Auto, 2 = PlayStation, 3 = Xbox, 4 = Keyboard
+    int driveby_rate = 1;         // guns fired from a vehicle: 0 = the PS2's pace, 1 = the gun's own rate
 
     // Enhancements
     int skip_intro = 0;           // 0 = Off, 1 = On

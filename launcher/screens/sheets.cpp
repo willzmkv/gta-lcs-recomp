@@ -1168,6 +1168,11 @@ namespace screens
             toggle("#mfa", "Mira livre 1:1 com mouse", "1:1 Mouse Free Aim", s.mouse_free_aim, "MIRA LIVRE 1:1", "1:1 FREE AIM",
                    "Ativa a mira direta de precisão com o mouse a pé (lcs_free_aim). Desative para trava clássica.",
                    "Enables direct 1:1 mouse aiming on foot. Disable for classic lock-on.");
+            cycle("#drv", "Cadência de tiro em veículos", "Drive-By Firing Rate", s.driveby_rate,
+                  {{0, "Original (PS2)", "Original (PS2)"}, {1, "Real da arma", "Gun's own rate"}},
+                  "CADÊNCIA DE TIRO EM VEÍCULOS", "DRIVE-BY FIRING RATE",
+                  "Cadência das armas ao atirar de um veículo. Original: o ritmo do PlayStation 2, que rodava a 30 quadros por segundo. Real da arma: a cadência da própria arma, um pouco mais rápida.",
+                  "How fast guns fire from a vehicle. Original: the PlayStation 2's pace, which ran at 30 frames per second. Gun's own rate: the weapon's real rate, slightly faster.");
             section("INICIALIZAÇÃO", "STARTUP");
             toggle("#skip", "Pular vídeos de introdução", "Skip Intro Videos", s.skip_intro, "PULAR INTRODUÇÃO", "SKIP INTRO",
                    "Inicia o jogo diretamente na tela principal sem exibir os vídeos de abertura.",
