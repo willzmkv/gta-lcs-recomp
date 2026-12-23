@@ -11,6 +11,7 @@ Todas são lidas por `lcs.exe` (`src/core/main.cpp`, salvo indicação).
 | `LCS_TEX_CACHE_MB=N` | Orçamento do cache de texturas decodificadas (padrão 256, `0` = desligado) |
 | `LCS_MIPMAPS=0` | Sem cadeia de mips (A/B; padrão: mips nas texturas com filtro `*_MIPMAP_*`, `src/graphics/texture_pipeline.cpp`) |
 | `LCS_ANISO=n` | Sobrepõe `display.aniso` (0 = trilinear, 2/4/8/16) nas texturas com mips |
+| `LCS_DIAG_WORLDDROP=1` | Detector do mundo sumindo em velocidade: `lcs_worlddrop.log` e capturas `lcs_worlddrop_N.bmp` na raiz |
 | `LCS_DIAG_F3=1` | Abre o painel F3 já na partida (capturas automáticas) |
 | `LCS_DIAG_POPIN=1` | Com `CRUISE`: parado ao meio-dia em 3 pontos, 40 s cada, conta entidades novas por distância e visão (`[Popin]`, `src/game/lcs_popin_probe.*`) |
 | `LCS_DIAG_POPIN_DRIVE=1` | A mesma contagem durante o trecho dirigindo do cruzeiro |

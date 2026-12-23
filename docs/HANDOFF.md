@@ -3,11 +3,11 @@
 Leia este arquivo antes de qualquer outra coisa. Ele registra onde o trabalho parou,
 o que está compilado agora, o que está aberto e a ordem recomendada para continuar.
 
-> **Trabalho em andamento:** a rodada 4 de feedback (ícones das telas de ajuda, pisca do táxi,
+> **Rodada 4 de feedback, de novembro, já commitada** (ícones das telas de ajuda, pisca do táxi,
 > timer das missões, buzina × sub-missões) está em [HANDOFF_RODADA4.md](HANDOFF_RODADA4.md),
-> com mudanças ainda sem commit no working tree.
+> histórico daquela rodada.
 
-> **2026-12-23:** estado mais recente, Vulkan, bloqueios e plano de lançamento em
+> **2026-12-23:** estado mais recente, Vulkan, correções e plano de lançamento em
 > [AUDITORIA_LANCAMENTO_2026-12-23.md](AUDITORIA_LANCAMENTO_2026-12-23.md).
 
 Documentos relacionados:
@@ -260,7 +260,7 @@ código foi feita depois do `audit4`.** A sessão parou sem resposta final ao us
 | 15 | Câmera do mouse puxa ao centro / trava | **Corrigido 2026-11-25** (mola e giro automático) | `Process_FollowPed_SA` é a câmera de console | "Travando no chão/paredes": reavaliar com o usuário |
 | 16 | Toni empurra carros | **Corrigido 2026-11-25** (medido) | Correção antiga invertida | `LCS_DIAG_PUSH` |
 | 17 | Janela da safehouse preta com HD World | **Corrigido 2026-11-25** (verificado com o slot 0 do usuário no rig) | Troca de prédio do jogo (936 → 2485) desfeita pelas listas em cache | Filtro de trocas com trava (`LCS_WHD_SWAP_FILTER`, `LCS_WHD_SWAP_LOG`) |
-| 18 | Sombras de baixa qualidade | **Melhorado 2026-11-25** (4096) | Shadow map 1024 | `graphics.ipad_shadows` do menu continua sem efeito (não é lido por ninguém) |
+| 18 | Sombras de baixa qualidade | **Melhorado 2026-11-25** (4096) | Shadow map 1024 | `graphics.ipad_shadows` liga e desliga as sombras dinâmicas do jogo (`lcs_shadows.cpp`) |
 | 19 | Toni flutua em 1158.91,-218.89 | **Provável bug do jogo** | Colisão estática; igual sem HD World | — |
 | 20 | Controles: entradas duplicadas no controle, L3/R3 mortos, teclas "mapeadas" sem função | **Corrigido 2026-11-25** (`LCS_DIAG_PADMAP`) | Layout mobile + esquema moderno somados; Select não troca câmera no LCS | Falta drive-by lateral no esquema moderno do controle |
 | 21 | Carros freiam pouco / sem sensação de velocidade em FPS alto | **Medido 2026-11-25: física igual em qualquer FPS** | — | `LCS_DIAG_DRIVE` (+ `_TIMESCALE` para 240+ FPS) |

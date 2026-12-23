@@ -8,6 +8,9 @@ próprio. Versão: `0.1.0-alpha` (arquivo `VERSION`).
 > **Agentes e desenvolvedores: comecem por [docs/HANDOFF.md](docs/HANDOFF.md).** Ele traz o
 > estado atual, regras de isolamento desta pasta e os próximos passos.
 
+> **Só quer jogar?** [Como instalar](docs/JOGADOR.md) · [How to install](docs/PLAYER.md). O launcher monta o jogo no seu PC
+> a partir das suas cópias de Android e de iPad; este repositório não tem arquivos do jogo.
+
 ## Documentação
 
 | Documento | Conteúdo |
@@ -35,6 +38,7 @@ python tools/doctor.py            # ambiente e arquivos
 python tools/build.py             # Release + LTO → lcs.exe
 python tools/build.py --quick     # sem LTO (iteração rápida)
 python tools/build.py --launcher  # LCSLauncher.exe
+python tools/release.py           # pacote dos jogadores (build/dist), sem lcs.exe e sem arquivos do jogo
 .\LCSLauncher.exe                 # ou .\lcs.exe direto
 ```
 

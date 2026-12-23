@@ -246,7 +246,7 @@ Pendente:
 - Depois: menu estilo GTA VI (seção 7).
 
 Retorno do usuário (2026-12-01): o mundo sumindo em alta velocidade não acontece mais nos testes dele
-(detector `lcs_worlddrop.log` continua instalado); o giro da moto ao frear em curva não foi percebido
+(detector `lcs_worlddrop.log`: desde 2026-12-23 só com `LCS_DIAG_WORLDDROP=1`); o giro da moto ao frear em curva não foi percebido
 (descartado); gotas de chuva na tela são recurso extra opcional (já funciona no Vice City Stories, pode ser
 portado depois). Próximo: menu estilo GTA VI (seção 7).
 

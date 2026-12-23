@@ -4,22 +4,24 @@ Estado do port no Windows e no Linux, o que falta para a primeira versão públi
 Base: branch local `feature/vulkan`, sem push. Segunda versão, revista depois de uma crítica independente.
 Entra como fato só o que foi medido ou lido no código; o resto está marcado como **não verificado**.
 
+> **Decisão do usuário (23/12):** não se distribui um `lcs.exe` pronto. O launcher recebe os arquivos de Android e de
+> iPad do jogador e faz a compilação completa no PC dele. A arte do launcher é do usuário, feita por fã, e vai no
+> pacote. As seções 1, 4.1 e 8 foram atualizadas; o que já foi corrigido está marcado na seção 4.
+
 **A inspeção foi ampla, mas não linha a linha.** Os arquivos que não foram lidos por inteiro estão na seção 9.
 
 ## 1. Veredito
 
-O jogo em si está pronto para um **alfa público no Windows**. O produto em volta dele, não. O que impede o
-lançamento hoje:
+O jogo e o produto em volta dele estão prontos para um **alfa público no Windows**, faltando os testes que só outra
+máquina responde:
 
-1. **Não está decidido como o jogo chega ao jogador.** O launcher foi feito para compilar o port no PC de cada um,
-   mas a peça que instala o compilador não existe. Num PC sem Visual Studio ninguém passa da primeira tela.
-2. O `lcs.exe` precisa de DLLs do Visual C++ que um Windows limpo pode não ter.
-3. Vários botões do launcher e dez opções do jogo não fazem nada.
-4. Há arte da Rockstar no repositório, que é público.
-5. Cinco fechamentos inesperados em 18/12 continuam sem causa.
+1. Instalação das ferramentas da Microsoft num Windows limpo (o launcher baixa e abre o instalador; nunca foi
+   executado até o fim).
+2. NVIDIA, Intel e Windows 10.
+3. Uma hora de jogo real, em tela cheia, em cada API gráfica.
+4. Os cinco fechamentos de 18/12 continuam sem causa confirmada.
 
-**Recomendação:** publicar um `lcs.exe` já compilado, tirar a compilação do caminho do jogador e lançar só para
-Windows, como alfa. O Linux sai depois.
+O Linux sai depois.
 
 ## 2. O que foi feito nesta sessão
 
@@ -80,61 +82,47 @@ mais borrado; a hipótese é o driver por software, a confirmar no notebook.
 
 ## 4. Achados
 
-### 4.1 Bloqueiam o lançamento
+### 4.1 Bloqueavam o lançamento
 
-1. **Distribuição.** `tools/setup_vs.py` não existe (`launcher/model/tasks.cpp:756`). No Linux, o launcher chama
-   `build.py --install-deps`, opção que o `build.py` não tem. Sem compilador, `doctor.py` responde "tools" e o
-   launcher não libera o botão Jogar (`screens.cpp:407`), mesmo com um `lcs.exe` pronto na pasta.
-2. **DLLs.** `lcs.exe` importa `MSVCP140`, `VCRUNTIME140` e `VCRUNTIME140_1`. Também importa `MFPlat` e
-   `MFReadWrite`, ausentes nas edições N do Windows. O launcher já usa a versão estática.
-3. **Python.** O launcher depende dele para verificar e extrair; o pacote precisa levar um.
-4. **Ferramentas inexistentes** chamadas por botões: `backup.py`, `report.py`, `update.py`, `build_dir.py`,
-   `rip_disc.py`. "Atualização automática" diz que baixa mudanças e só recompila. A escolha da pasta de build grava
-   `.lcs-build-dir`, mas o launcher lê `.vcs-build-dir`.
-5. **Pasta do projeto VCS.** Sem `tools/build.py` por perto, o launcher procura `%LOCALAPPDATA%\VCSRecomp\engine`
-   (`tasks.cpp:216`). Quem tiver o launcher do Vice City pode ver um abrir a pasta do outro.
-6. **`libGame.so` não é conferido.** Os ganchos usam endereços da versão 2.4.379; outra versão seria corrompida
-   em silêncio.
-7. **Falhas ao abrir são mudas.** Se `libGame.so` não mapear (`main.cpp:1532`) ou nenhum renderizador iniciar, o jogo
-   some sem mensagem.
-8. **Pasta sem permissão de escrita.** Configuração, saves, caches e logs são relativos à pasta do jogo. Em
-   `Arquivos de Programas`, falham.
-9. **Dez opções sem efeito:** `display.aspect`, `display.hud`, `display.scale`, `display.msaa`,
-   `display.skip_intro`, `audio.volume`, `audio.music_volume`, `enhance.free_cam_speed`, `mods.enabled`,
-   `graphics.texture_replacements`.
-10. **Arte da Rockstar no repositório público:** `launcher/assets/toni.png`, `hero.png`, `grid.png`, `logo.png`,
-    `icone.png` e o ícone. Apagar do branch não apaga do histórico.
-11. **Licença.** O repositório é GPLv3: publicar o executável exige publicar o código exato que o gerou, e ele está
-    só no seu PC. Faltam os avisos das bibliotecas. `fonts/Pricedown` tem licença não verificada: fora do pacote.
-12. **Fechamentos de 18/12** (`abort` em `ucrtbase.dll`). Causa desconhecida. O relatório novo mostra a pilha do
-    próximo, desde que o `.map` e o `.pdb` da versão sejam guardados.
-13. **Detector de "mundo sumindo" sempre ligado** (`main.cpp:2825`): capturas de até 33 MB na pasta do jogo. Aqui há 23.
+| # | Achado | Situação |
+|---|---|---|
+| 1 | O launcher chamava `setup_vs.py`, que não existia, e no Linux uma opção que o `build.py` não tinha | corrigido; a instalação real do compilador não foi testada |
+| 2 | `lcs.exe` dependia de DLLs do Visual C++ e do Media Foundation | corrigido: nenhuma dessas DLLs é exigida |
+| 3 | O launcher dependia do Python do sistema | corrigido: o pacote leva um |
+| 4 | Botões chamavam `backup.py`, `report.py`, `update.py` e `build_dir.py`, inexistentes | corrigido |
+| 5 | O launcher podia abrir a pasta do projeto do Vice City | corrigido |
+| 6 | `libGame.so` não era conferido | corrigido: outra versão é recusada, com mensagem |
+| 7 | Falhas ao abrir eram mudas | corrigido: mensagem em português ou inglês |
+| 8 | Pasta sem permissão de escrita | corrigido: o jogo avisa e não abre |
+| 9 | Dez opções sem efeito | volume, música, pular abertura e as duas chaves de mods funcionam; as outras cinco saíram |
+| 10 | Arte do launcher | não é bloqueio: é do usuário, feita por fã |
+| 11 | Licenças das bibliotecas | corrigido: `THIRD_PARTY_LICENSES.txt` vai no pacote. O código da versão precisa estar público (GPLv3) |
+| 12 | Fechamentos de 18/12 (`abort` em `ucrtbase.dll`) | causa não confirmada |
+| 13 | Detector de "mundo sumindo" sempre ligado | corrigido: só com `LCS_DIAG_WORLDDROP=1` |
+
+Achado depois: **travamento ao carregar um save**, intermitente. O carregador de texturas do próprio jogo guarda os
+nomes dos arquivos numa área única, usada por duas threads sem trava; uma abria o arquivo da outra, e um `.pvr` lido
+como `.png` terminava em laço infinito (`longjmp` não estava implementado). Corrigido em `lcs_texture_loader.cpp`.
 
 ### 4.2 Robustez
 
-- **Saves:** `rename` no Windows falha quando o destino existe, e no Android substitui (`callbacks.cpp:1310`).
-  `fopen` não força modo binário. Não se sabe se o save usa esses caminhos; testar sobrescrever um slot.
-- D3D12 ignora o resultado de `Present` (`d3d12_backend.cpp:5502`) e `Signal` (`:5547`). Efeito de um reset do driver:
-  não testado.
-- `ElfImage::load` não valida deslocamentos nem relocações. Conferir o hash (item 6) resolve na prática.
-- `format_arm64_vsnprintf` (`callbacks.cpp:129`) só repassa inteiros: `%f` do jogo sai errado.
-- A barra de carregamento nunca é desenhada, nos dois renderizadores: a tela fica preta.
-- A parada 5 do benchmark derruba e mata o jogador; o número dela não vale.
+Corrigidos: `rename` por cima de um save (três gravações no mesmo slot e recarga testadas), `fopen` em modo binário,
+perda da placa de vídeo no D3D12 (simulada), limites do carregador de ELF, `printf` do jogo com números reais, barra de
+carregamento, e a parada 5 do benchmark, que ficava dentro da água.
 
 ### 4.3 Só no Linux
 
-- O jogo só abre se iniciado na pasta certa (`resolve_project_root` não tem ramo Linux).
-- Vídeos dependem de `ffmpeg` instalado (`video_player.cpp:527`).
-- `mmap` com `MAP_FIXED` em `callbacks.cpp:185`, `dynarmic_core.cpp:210` e na carga do ELF pode sobrescrever memória
-  em uso; `win32_compat.cpp:61` já faz da forma segura.
-- O teste para pular vídeo lê o botão do mouse num evento de teclado (`window.cpp:981`).
+- Corrigidos no código: o jogo acha a própria pasta; os endereços fixos não substituem memória em uso; o teste do
+  botão do mouse num evento de teclado saiu.
+- Vídeos dependem do `ffmpeg` instalado (`tools/build.py --check-deps` avisa).
 - Estouro de pilha fora da thread principal não gera relatório.
+- `tools/build_appimage.py` ainda empacota um `lcs` pronto, contra a decisão acima: refazer ou remover na fase do Linux.
 - O trabalho do notebook segue **sem commit** (47 entradas no `git status`): se o disco falhar, some.
 
 ### 4.4 Manutenção
 
 - `main.cpp` tem 5811 linhas, a maior parte em uma função; `d3d12_backend.cpp`, 5802.
-- 133 variáveis `LCS_*` em 179 leituras. 10 alvos de teste, nenhum abre o jogo. Não há CI.
+- 133 variáveis `LCS_*` em 179 leituras. 11 alvos de teste, nenhum abre o jogo. Não há CI.
 - `HANDOFF.md` é de 2026-11-25.
 
 ## 5. Sistemas modernos
@@ -143,8 +131,8 @@ mais borrado; a hipótese é o driver por software, a confirmar no notebook.
 |---|---|---|
 | Ultrawide | funciona (testado em 3818×1492) | — |
 | Latência | D3D12 com swapchain de espera; Vulkan sem | `VK_KHR_present_wait` |
-| Antisserrilhado | a opção MSAA não faz nada | começar por SMAA ou FXAA, que não mexem nos passes PS2; MSAA depois |
-| Escala interna | a opção não faz nada | a GPU sobra: ligar supersampling de 1,5× e 2× dá ganho visível a custo baixo |
+| Antisserrilhado | não existe (a opção MSAA, que não fazia nada, saiu) | começar por SMAA ou FXAA, que não mexem nos passes PS2; MSAA depois |
+| Escala interna | não existe (a opção, que não fazia nada, saiu) | a GPU sobra: ligar supersampling de 1,5× e 2× dá ganho visível a custo baixo |
 | HDR e VRR | não verificados | VRR: testar em tela cheia. HDR: depois do lançamento |
 | Vários núcleos | a CPU inteira fica em 6,5% | seção 7: é onde está o FPS |
 | Portáteis (Steam Deck) | não testado | depois do Linux |
@@ -157,8 +145,7 @@ mais borrado; a hipótese é o driver por software, a confirmar no notebook.
 | Texturas decodificadas pela GPU | compute shader para PVRTC e ETC, saída RGBA8 no início; compressão BC1/BC3 com cache em disco depois | imagem idêntica à da CPU e `texwait` zero |
 | Gravação paralela dos lotes de mundo | só desenho: copiar os lotes na thread do jogo e gravar comandos em workers; física intocada | mesma imagem e menos tempo de emissão (hoje 1,3 a 2 ms) |
 | Missões e timers "uma por uma" | percorrer o script com `tools/scm/` e jogar cada tipo com `LCS_SCRIPTS_30HZ=1` | lista completa; só então ligar por padrão |
-| Arte do SteamGridDB | precisa da chave da API ou dos arquivos. **Atenção:** essa arte também é da Rockstar; melhor o jogador baixar do que ela ir no pacote | — |
-| Launcher com as mesmas opções do jogo | depois de resolver as opções sem efeito | listas iguais |
+| Arte do SteamGridDB | precisa da chave da API ou dos arquivos. As imagens de lá têm autores próprios: conferir a licença de cada uma antes de pôr no pacote | — |
 | Save pelo CD, táxi, Kuruma duplicado, pedestres reagindo à mira livre | corrigidos ou medidos antes; falta você confirmar jogando | sua confirmação |
 | Tabela exata do SpeedFX do SA | executável sem símbolos; baixo retorno | — |
 
@@ -206,11 +193,10 @@ As metas são alvos, não previsões.
 
 | Dia | Tarefa | Pronto quando |
 |---|---|---|
-| 24/12 | Decidir a distribuição. Primeiro zip: CRT estático, Media Foundation opcional, Python incluído, launcher que aceita `lcs.exe` pronto e pasta própria (não a do VCS) | abre numa máquina virtual limpa sem Visual Studio |
-| 25–26/12 | Conferir `libGame.so` (recusar) e WADs (só avisar, por causa de traduções e mods); mensagens ao falhar na abertura; teste de escrita na pasta; esconder botões quebrados; aviso de GPU perdida no D3D12; `rename` e modo binário | cada caso provocado mostra um texto claro; sobrescrever um save funciona |
-| 27/12 | Opções sem efeito: ligar volume, música e pular abertura; esconder as demais. Detector desligado por padrão. Arte própria no launcher. Avisos de licença | toda opção visível muda algo; sessão normal não grava capturas; nenhuma arte do jogo no pacote |
-| 28/12 | Congelar o código. Zip candidato, `.map` e `.pdb` guardados. README do jogador, problemas conhecidos (aviso do SmartScreen, engasgo inicial dos shaders), `HANDOFF.md` | outra pessoa instala só lendo o README |
-| 29–30/12 | Uma hora sua em cada API, em tela cheia, com missão, save, load e troca de ilha. Outra pessoa numa máquina com NVIDIA ou Intel. Só correção de bloqueio | nenhuma falha sem causa conhecida |
+| 23/12 | Distribuição, mensagens, opções, licenças, guias do jogador, pacote | feito, com os testes da seção 9 |
+| 24–27/12 | Instalar num Windows limpo (máquina virtual), do zip até jogar | outra pessoa instala só lendo o `LEIA-ME.txt` |
+| 28/12 | Congelar o código; `python tools/release.py`; guardar `.map` e `.pdb` | zip e `.exe` com SHA-256 |
+| 29–30/12 | Uma hora em cada API, em tela cheia, com missão, save, load e troca de ilha; outra máquina com NVIDIA ou Intel. Só correção de bloqueio | nenhuma falha sem causa conhecida |
 | 31/12 | Publicar código, tag e release | — |
 
 **Se atrasar, adie a data.** Itens que não se cortam: máquina limpa, conferência do `libGame.so`, saves e licença.
@@ -231,13 +217,13 @@ depois, em execuções intercaladas; reverter o que não atingir a meta.
 
 ### Fase 4 — Base
 
-CI (Windows, Linux, testes e um teste que abre o jogo); dividir `main.cpp` e `d3d12_backend.cpp`; `%f` no
-`vsnprintf`; auditoria das missões; piloto em Rust.
+CI (Windows, Linux, testes e um teste que abre o jogo); dividir `main.cpp` e `d3d12_backend.cpp`;
+auditoria das missões; piloto em Rust.
 
 ## 9. O que está fraco ou não foi verificado
 
 **Não testado:** janela visível e tela cheia; NVIDIA, Intel e Windows 10; Linux em GPU real com este código; máquina
-limpa; launcher rodando com a opção nova (só compilado); missões completas, save e load em Vulkan; perda real de GPU
+limpa; missões completas; save e load em Vulkan; perda real de GPU
 (só simulada); controles e áudio.
 
 **Não lido por inteiro:** `d3d12_backend.cpp`, `lcs_world_hd.cpp`, `global_menu.cpp`, `video_player.cpp`, a maior parte
