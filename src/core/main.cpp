@@ -2877,11 +2877,11 @@ int main(int argc, char* argv[]) {
                         }
                     }
                 }
-                // World-drop detector (always on, cheap): when a gameplay frame draws far fewer calls than
+                // LCS_DIAG_WORLDDROP=1, the world-drop detector: when a gameplay frame draws far fewer calls than
                 // the last ~2 s (the static world vanishing at speed, HANDOFF_RODADA4.md), lcs_worlddrop.log
                 // gets a line with where and how it happened plus a screenshot (lcs_worlddrop_N.bmp), at most
                 // once every 10 s, and a second line when the draws come back.
-                {
+                if (static const bool s_wd_on = std::getenv("LCS_DIAG_WORLDDROP") != nullptr; s_wd_on) {
                     static uint64_t s_wd_prev = 0;
                     static float s_wd_avg = 0.0f;
                     static int s_wd_low = 0, s_wd_count = 0, s_wd_recover = -1;
@@ -2972,7 +2972,7 @@ int main(int argc, char* argv[]) {
                         {785.0f, -645.0f, 15.2f, "Portland waterfront"}, // the skyline across the water
                         {260.0f, -680.0f, 26.2f, "Staunton Island"},     // downtown
                         {45.0f, -725.0f, 23.0f, "Belleville Park"},
-                        {-580.0f, -100.0f, 26.2f, "Shoreside Vale"},
+                        {-663.0f, 245.0f, 65.5f, "Shoreside Vale"}, // Cedar Grove
                     };
                     // the launcher's task view reads these (its "@lcs" progress events)
                     auto bench_progress = [](int done, int total, const char* note) {
@@ -3006,11 +3006,25 @@ int main(int argc, char* argv[]) {
                     } else if (s_bstage == 0) {
                         s_bmark = BClock::now(); // the main menu: wait until it has been up a moment
                     } else if (s_bstage == 1) {
-                        // in the game, out of any cutscene, for 3 s on end
-                        if (!tr.is_in_gameplay() || s_in_cutscene_ctx) s_bmark = BClock::now();
+                        // in the game with the player in control, for 3 s on end. A new game opens with its story
+                        // scenes: Cross skips them.
+                        static const uint64_t s_bcam = image_game.find_symbol("TheCamera");
+                        static const uint64_t s_bpad = image_game.find_symbol("_ZN4CPad6GetPadEi");
+                        const uint64_t pad = s_bpad ? cpu.call(s_bpad, {0}) : 0;
+                        const bool scene = s_in_cutscene_ctx || (s_bcam && *reinterpret_cast<const uint8_t*>(s_bcam + 0x85) != 0) ||
+                                           (pad && *reinterpret_cast<const uint16_t*>(pad + 0xa2) != 0); // widescreen, controls off
+                        static bool s_bcross = false;
+                        const bool cross = tr.is_in_gameplay() && scene && std::fmod(since_start, 1.5) < 0.2;
+                        if (cross != s_bcross) {
+                            s_bcross = cross;
+                            if (cross) lcs::input::InputSystem::instance().queue_joy_button_down(0, 0);
+                            else lcs::input::InputSystem::instance().queue_joy_button_up(0, 0);
+                        }
+                        if (!tr.is_in_gameplay() || scene) s_bmark = BClock::now();
                         else if (since_mark > 3.0) {
                             s_bstage = 2;
                             s_spot = -1;
+                            tr.god_mode = true; // a car or a fall must not end the tour
                             s_bmark = BClock::now() - std::chrono::seconds(100);
                         }
                     }
