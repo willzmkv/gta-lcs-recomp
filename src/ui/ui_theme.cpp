@@ -59,6 +59,7 @@ namespace ui
             addIfDir("fonts"); // fonts supplied with the port (e.g. Pricedown Bl.otf), not in git
             addIfDir("assets/fonts/oswald");
             addIfDir("assets/fonts");
+            addIfDir("third_party/fonts"); // Inter and Oswald, in every release
 #if defined(_WIN32)
             if (const char *localApp = std::getenv("LOCALAPPDATA"))
                 addIfDir(std::filesystem::path(localApp) / "Microsoft" / "Windows" / "Fonts");
