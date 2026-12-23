@@ -353,6 +353,7 @@ struct VulkanState {
     VkPipelineLayout pipeline_layout = VK_NULL_HANDLE;
     VkPipelineCache pipeline_cache = VK_NULL_HANDLE;
     bool pipeline_cache_dirty = false;
+    uint64_t last_pipeline_frame = 0; // when a pipeline was last created
 
     // Frames in flight
     std::array<FrameContext, kFramesInFlight> frames{};
@@ -467,6 +468,7 @@ void destroy_all_resources();
 bool compile_hlsl_to_spirv(const std::string& source, VkShaderStageFlagBits stage, const std::string& label,
                            std::vector<uint32_t>& out_spirv);
 void create_pipeline_cache();
+void save_pipeline_cache(); // to disk, when there is anything new
 void save_and_destroy_pipeline_cache();
 
 // Pipeline helpers (vulkan_pipeline.cpp)

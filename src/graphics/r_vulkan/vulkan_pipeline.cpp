@@ -446,6 +446,7 @@ VkPipeline get_or_create_pipeline(VulkanProgram& prog,
     }
 
     g_vk.pipeline_cache_dirty = true;
+    g_vk.last_pipeline_frame = g_vk.total_frames;
     g_vk.pipelines[key] = pipeline;
     g_vk.last_pipe_valid = true;
     g_vk.last_pipe_key = key;

@@ -995,6 +995,8 @@ void begin_vulkan_frame() {
     flush_deferred_destroys(g_vk.total_frames);
     begin_frame_uploads(f);
     upload_white_pixel();
+    // Ten quiet seconds or so after the last new pipeline: a crash later on does not lose them.
+    if (g_vk.pipeline_cache_dirty && g_vk.total_frames > g_vk.last_pipeline_frame + 600) save_pipeline_cache();
 }
 
 void clear_vulkan_targets(bool clear_color, const float color[4],

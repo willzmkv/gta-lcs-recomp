@@ -241,7 +241,7 @@ void create_pipeline_cache() {
     g_vk.pipeline_cache_dirty = false;
 }
 
-void save_and_destroy_pipeline_cache() {
+void save_pipeline_cache() {
     if (!g_vk.pipeline_cache) return;
     size_t size = 0;
     if (g_vk.pipeline_cache_dirty && !g_vk.device_lost &&
@@ -260,6 +260,12 @@ void save_and_destroy_pipeline_cache() {
             if (out) fs::rename(temp, kPipelineCachePath, ec);
         }
     }
+    g_vk.pipeline_cache_dirty = false; // written, or not worth trying again until there is something new
+}
+
+void save_and_destroy_pipeline_cache() {
+    if (!g_vk.pipeline_cache) return;
+    save_pipeline_cache();
     vkDestroyPipelineCache(g_vk.device, g_vk.pipeline_cache, nullptr);
     g_vk.pipeline_cache = VK_NULL_HANDLE;
 }
