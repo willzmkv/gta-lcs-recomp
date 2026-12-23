@@ -176,13 +176,13 @@ target_include_directories(lcs PRIVATE
     third_party/imgui/backends
 )
 
-# Crash reports: the version, and a .pdb next to the executable in the build folder (keep the one of
-# every release: it turns the report's offsets and the minidump into source lines).
+# Crash reports: the version, and a .pdb and a .map next to the executable in the build folder (keep those of
+# every release: they name the functions behind a report's offsets). Function names only, on purpose: with
+# /Zi or /Z7 this MSVC toolset writes corrupt type records in LTO builds (LNK4020, LNK1103).
 file(STRINGS VERSION LCS_VERSION LIMIT_COUNT 1)
 set_source_files_properties(src/core/crash_handler.cpp PROPERTIES COMPILE_DEFINITIONS "LCS_VERSION=\"${LCS_VERSION}\"")
 if(MSVC)
-    target_compile_options(lcs PRIVATE $<$<CONFIG:Release>:/Z7>)
-    target_link_options(lcs PRIVATE $<$<CONFIG:Release>:/DEBUG /OPT:REF /OPT:ICF>)
+    target_link_options(lcs PRIVATE "$<$<CONFIG:Release>:/DEBUG;/OPT:REF;/OPT:ICF;/MAP:$<TARGET_FILE_DIR:lcs>/lcs.map>")
 endif()
 
 # System libraries
