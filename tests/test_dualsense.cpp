@@ -1,6 +1,7 @@
 #include "test_harness.h"
 #include "input/dualsense_effects.h"
 #include "audio/dualsense_haptics_dsp.h"
+#include "audio/stereo_ring.h"
 
 #include <cmath>
 #include <ostream>
@@ -210,6 +211,45 @@ LCS_TEST(usb_padhaptics_dsp_silent_speaker_and_lowpass_response) {
     }
     EXPECT_TRUE(peak_bass > 0.5f);
     EXPECT_TRUE(peak_treble < 0.02f);
+}
+
+LCS_TEST(speaker_gets_its_own_sound) {
+    DualSenseHapticsDsp dsp;
+    dsp.reset(48000, 180.0f);
+    const int16_t game[4] = {1000, 1000, 1000, 1000}, radio[4] = {16384, -16384, 0, 8192};
+    float quad[8];
+    dsp.process_stereo_s16_to_4ch_f32(game, quad, 2, 8, 0.0f, radio);
+    EXPECT_EQ(quad[0], 0.5f);
+    EXPECT_EQ(quad[1], -0.5f);
+    EXPECT_EQ(quad[5], 0.25f);
+    EXPECT_EQ(quad[2], 0.0f);  // haptics off: the speaker still plays
+}
+
+LCS_TEST(ring_converts_the_sample_rate_without_gaps) {
+    // 10 s of a 440 Hz tone, pushed in the mixer's blocks at 44100 Hz and read at 48000 Hz.
+    static StereoRing ring;
+    std::vector<int16_t> in(1024 * 2), out(480 * 2);
+    size_t pushed = 0, read = 0, silent = 0, crossings = 0;
+    int16_t last = 0;
+    while (read < 480000) {
+        while (pushed * 480 < (read + 480) * 441) {
+            for (size_t i = 0; i < 1024; ++i) {
+                const double t = static_cast<double>(pushed + i) / 44100.0;
+                in[i * 2] = in[i * 2 + 1] = static_cast<int16_t>(std::sin(6.283185307 * 440.0 * t) * 12000.0 + 13000.0);
+            }
+            ring.push(in.data(), 1024, 44100);
+            pushed += 1024;
+        }
+        ring.pop(out.data(), 480, 48000);
+        for (size_t i = 0; i < 480; ++i) {
+            if (out[i * 2] == 0) ++silent;
+            if (last && last < 13000 && out[i * 2] >= 13000) ++crossings;
+            last = out[i * 2];
+        }
+        read += 480;
+    }
+    EXPECT_TRUE(silent < 4800);  // only while it fills up at the start
+    EXPECT_TRUE(crossings > 4340 && crossings < 4410);
 }
 
 int main() {

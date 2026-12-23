@@ -89,6 +89,7 @@ struct RuntimeSettings {
     int ds_police = 1;            // 1 = the dynamic light bar flashes red and blue while wanted
     int ds_haptics = 1;           // 0 = Off, 1 = On (DualSense USB 4-ch PadHaptics)
     int ds_haptics_gain_db = 8;   // 0..14 dB (default +8 dB)
+    int ds_speaker = 0;           // the DualSense's speaker over USB: 0 = silent, 1 = all the sound, 2 = the police dispatcher
     int button_prompts = 1;       // 1 = Auto, 2 = PlayStation, 3 = Xbox, 4 = Keyboard
 
     // Enhancements

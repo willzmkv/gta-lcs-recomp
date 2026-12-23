@@ -987,8 +987,8 @@ namespace screens
             changed |= ui::vcToggleRow("#dshap", {tableR.x, y, tableR.w, rowH}, rowIdx++,
                                        tr("Háptica USB PadHaptics", "USB PadHaptics"), s.ds_haptics, &hov, editable);
             describe(hov, "HÁPTICA USB DUALSENSE", "DUALSENSE USB HAPTICS",
-                     "Envia a submixagem de graves do jogo para os atuadores USB do DualSense (canais 3 e 4; alto-falante mudo).",
-                     "Routes low-frequency game audio to DualSense USB haptic actuators (channels 3 & 4; speaker silent).");
+                     "Envia a submixagem de graves do jogo para os atuadores USB do DualSense (canais 3 e 4).",
+                     "Routes low-frequency game audio to DualSense USB haptic actuators (channels 3 & 4).");
             y += rowH;
         }
         {
@@ -999,6 +999,23 @@ namespace screens
             describe(hov, "GANHO HÁPTICO DUALSENSE", "DUALSENSE HAPTICS GAIN",
                      "Ganho da háptica USB PadHaptics do DualSense (padrão +8 dB).",
                      "DualSense USB PadHaptics gain (default +8 dB).");
+            y += rowH;
+        }
+        {
+            bool hov = false;
+            const std::vector<std::string> opts = app.isPt()
+                ? std::vector<std::string>{"Desligado", "Todo o som", "Só a rádio da polícia"}
+                : std::vector<std::string>{"Off", "All sound", "Police radio only"};
+            int sel = std::clamp(s.ds_speaker, 0, 2);
+            if (ui::vcCycleRow("#dsspk", {tableR.x, y, tableR.w, rowH}, rowIdx++,
+                               tr("Áudio no alto-falante do controle", "Controller Speaker Audio"), opts, sel, &hov, editable))
+            {
+                s.ds_speaker = sel;
+                changed = true;
+            }
+            describe(hov, "ALTO-FALANTE DO CONTROLE", "CONTROLLER SPEAKER",
+                     "Toca no alto-falante do DualSense, ligado por USB, todo o som do jogo ou só a central da polícia. Esse som deixa de sair na saída normal.",
+                     "Plays all the game's sound, or only the police dispatcher, on the speaker of a DualSense connected by USB. That sound leaves the normal output.");
             y += rowH;
         }
 

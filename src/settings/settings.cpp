@@ -120,6 +120,7 @@ void apply_live() {
     auto& dsHap = lcs::audio::DualSenseHaptics::instance();
     dsHap.set_enabled(g_settings.ds_haptics != 0);
     dsHap.set_gain_db(g_settings.ds_haptics_gain_db);
+    dsHap.set_speaker_mode(g_settings.ds_speaker);
 
     // Apply World HD Streaming & Distance / Density Multipliers
     lcs::game::LcsWorldHd::instance().set_radius(g_settings.world_hd_radius);

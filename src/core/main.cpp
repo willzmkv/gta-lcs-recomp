@@ -56,6 +56,7 @@
 #include "game/lcs_stochastic.h"
 #include "game/lcs_subtitles.h"
 #include "game/lcs_prompts.h"
+#include "game/lcs_police_radio.h"
 #include "game/lcs_rain_droplets.h"
 #include "game/lcs_ps2_effects.h"
 #include "game/lcs_trainer.h"
@@ -2604,6 +2605,8 @@ int main(int argc, char* argv[]) {
 
                     ds_hap.set_enabled(cfg.ds_haptics != 0);
                     ds_hap.set_gain_db(cfg.ds_haptics_gain_db);
+                    ds_hap.set_speaker_mode(cfg.ds_speaker);
+                    lcs::game::tick_police_radio(image_game, cpu, dt, in_gp && !s_in_cutscene_ctx, in_menu_ui);
                     const float hap_scale = (in_gp && !in_menu_ui && !s_in_cutscene_ctx)
                         ? (static_cast<float>(cfg.pad_vibration) / 100.0f) : 0.0f;
                     ds_hap.set_master_scale(hap_scale);
@@ -3990,6 +3993,8 @@ int main(int argc, char* argv[]) {
                             }
                             for (int i = 0; i < static_cast<int>(std::size(kPhases)); ++i) {
                                 if (s_vframes != kPhases[i].start) continue;
+                                if (const char* e = std::getenv("LCS_DIAG_WANTED"); e && i == 0)
+                                    lcs::game::LCSTrainer::instance().set_wanted_level(std::atoi(e));
                                 const float* cp = reinterpret_cast<const float*>(s_veh + 0x40ULL);
                                 if (s_phase >= 0) {
                                     const float dx = cp[0] - s_p0[0], dy = cp[1] - s_p0[1];

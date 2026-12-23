@@ -30,7 +30,7 @@ Todas são lidas por `lcs.exe` (`src/core/main.cpp`, salvo indicação).
 | `LCS_DIAG_SHOT_HOUR=h` | Com `SHOTS`: hora do jogo nas capturas (padrão 12) |
 | `LCS_DIAG_SET="ps2_pipeline=0;color_grading=0"` | Com `SHOTS` (e `ps2_speed_blur=0` com `DRIVE`): pós-processamento só nesta execução — campos `ps2_pipeline`, `ps2_radiosity`, `ps2_color_filter`, `ps2_trails`, `ps2_timecycle`, `color_grading`. Nunca grava e não chama `apply_live` (que poderia mostrar a janela) |
 | `LCS_DIAG_FONT=0\|1` | Com `SHOTS`: fonte do HUD/legendas nesta execução (0 = original, 1 = Oswald), nunca gravada |
-| `LCS_DIAG_WANTED=n` | Com `SHOTS`: põe n estrelas de procurado (checar layout do HUD) |
+| `LCS_DIAG_WANTED=n` | Com `SHOTS` ou `PADMAP`: põe n estrelas de procurado (checar layout do HUD) |
 | `LCS_DIAG_LOAD_SLOT=n` | Com `VERIFY_HD`/`CRUISE`: carrega o slot n (0..8) em vez do mais recente. Só leitura |
 | `LCS_DIAG_INTERIOR=1` | Com `CRUISE`: fica onde o save deixou o jogador (ex.: safehouse de St Mark's com o slot 0 do usuário), gira a câmera (`LCS_DIAG_INTERIOR_HEADING`, padrão 159,5) e captura `scratch/interior.bmp`; `LCS_DIAG_INTERIOR_RADIUS` = raio do HD World |
 | `LCS_DIAG_PADMAP=1` | Com `CRUISE`: num Kuruma, passa máscaras de botões físicos por `InputSystem::remap_physical_pad` (como os drivers SDL3/XInput) e loga os campos do `CPad` de cada fase (`[PadMap]`) e quanto o carro andou (`[PadMapMove]`) |
@@ -52,6 +52,8 @@ Todas são lidas por `lcs.exe` (`src/core/main.cpp`, salvo indicação).
 | `LCS_LARGE_OBJ_FAR=0` | Desliga a regra de objetos grandes (raio de colisão ≥ 15 m desenhados até 30× o raio, máx. 1500 m; `src/game/lcs_distance.cpp`, `large_object_far`) |
 | `LCS_SET="chave=valor;…"` | Opções do `lcs.ini` só nesta execução |
 | `LCS_DIAG_BACKGROUND=a,b` | Finge que outra janela está em uso entre os segundos `a` e `b` (`game.background`) |
+| `LCS_DIAG_SPEAKER=1` | Finge que há um DualSense tocando e loga o pico, por segundo, do som que iria ao alto-falante dele (`pad.ds_speaker`) |
+| `LCS_DIAG_POLICE_RADIO=n` | O jogador comete o crime `n` a cada 8 s; loga as frases da central da polícia e as grava em `scratch/police_radio.raw` (mono, 16 bits, 44100 Hz). Só há relatório com nível de procurado: usar com `LCS_DIAG_PADMAP=1 LCS_DIAG_WANTED=n` |
 | `LCS_STOCHASTIC=0\|1\|2` | Sobrepõe `graphics.stochastic_textures` do `lcs.ini` (A/B): `0` desligado, `1` SkyGfx (mistura linear), `2` pesos aguçados (`w⁴`, mais contraste) |
 | `LCS_DIAG_TEXNAMES=1` | Loga cada textura enviada uma vez (`[TexName] Textures_ETC_LOD/<txd>/<nome>.pvr`, com `stochastic` se está na lista branca; `src/game/lcs_stochastic.cpp`) |
 | `LCS_SIREN_TAP_FIX=0` | Desliga a sirene/buzina por tempo (toque < 233 ms alterna a sirene, segurar toca a buzina; `src/game/lcs_physics_timing.cpp`) |

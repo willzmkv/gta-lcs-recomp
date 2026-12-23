@@ -1,10 +1,11 @@
 #include "dualsense_haptics.h"
 #include "dualsense_haptics_dsp.h"
+#include "stereo_ring.h"
 
 #include <algorithm>
-#include <array>
 #include <atomic>
 #include <chrono>
+#include <cstdlib>
 #include <cstring>
 #include <iostream>
 #include <string>
@@ -20,14 +21,13 @@
 #include <audioclient.h>
 #include <functiondiscoverykeys_devpkey.h>
 #include <propvarutil.h>
+#elif defined(LCS_HAS_SDL3)
+#include <SDL3/SDL.h>
 #endif
 
 namespace lcs::audio {
 
 namespace {
-
-constexpr uint32_t kRingFrames = 16384; // ~341 ms at 48 kHz, power of 2
-constexpr uint32_t kRingMask = kRingFrames - 1;
 
 #if defined(LCS_PLATFORM_WINDOWS)
 bool is_dualsense_endpoint_name(const std::wstring& name) {
@@ -94,6 +94,23 @@ IMMDevice* find_dualsense_4ch_endpoint(IMMDeviceEnumerator* enumerator, uint32_t
     col->Release();
     return found;
 }
+#elif defined(LCS_HAS_SDL3)
+// The controller's own sound card, when it shows its four channels; 0 when it is not there.
+SDL_AudioDeviceID find_dualsense_4ch_device() {
+    int count = 0;
+    SDL_AudioDeviceID found = 0;
+    SDL_AudioDeviceID* ids = SDL_GetAudioPlaybackDevices(&count);
+    for (int i = 0; ids && i < count && !found; ++i) {
+        const char* raw = SDL_GetAudioDeviceName(ids[i]);
+        std::string name = raw ? raw : "";
+        for (char& c : name) c = static_cast<char>(SDL_tolower(static_cast<unsigned char>(c)));
+        if (name.find("dualsense") == std::string::npos && name.find("wireless controller") == std::string::npos) continue;
+        SDL_AudioSpec spec{};
+        if (SDL_GetAudioDeviceFormat(ids[i], &spec, nullptr) && spec.channels == 4) found = ids[i];
+    }
+    SDL_free(ids);
+    return found;
+}
 #endif
 
 } // namespace
@@ -105,11 +122,17 @@ struct DualSenseHaptics::Impl {
     std::atomic<float> master_scale{1.0f};
     std::atomic<bool> playing{false};
 
-    // Lock-free SPSC stereo int16 ring buffer
-    std::array<int16_t, kRingFrames * 2> ring{};
-    std::atomic<uint32_t> write_pos{0};
-    std::atomic<uint32_t> read_pos{0};
-    std::atomic<uint32_t> src_rate{48000};
+    StereoRing haptics;
+    StereoRing speaker;
+    std::atomic<int> speaker_mode{0};
+
+    bool wanted() const {
+        return enabled.load(std::memory_order_relaxed) || speaker_mode.load(std::memory_order_relaxed) != 0;
+    }
+    void drop_waiting() {
+        haptics.clear();
+        speaker.clear();
+    }
 
     std::thread worker;
     bool started = false;
@@ -127,13 +150,12 @@ struct DualSenseHaptics::Impl {
 
         DualSenseHapticsDsp dsp;
         std::vector<int16_t> tmp_stereo;
-        std::vector<float> tmp_quad;
+        std::vector<int16_t> tmp_speaker;
 
         while (!stop_requested.load(std::memory_order_acquire)) {
-            if (!enumerator || !enabled.load(std::memory_order_relaxed)) {
+            if (!enumerator || !wanted()) {
                 playing.store(false, std::memory_order_relaxed);
-                // Drain stale ring samples while disabled
-                read_pos.store(write_pos.load(std::memory_order_acquire), std::memory_order_release);
+                drop_waiting();
                 std::this_thread::sleep_for(std::chrono::milliseconds(100));
                 continue;
             }
@@ -142,7 +164,7 @@ struct DualSenseHaptics::Impl {
             IMMDevice* dev = find_dualsense_4ch_endpoint(enumerator, dev_rate);
             if (!dev) {
                 playing.store(false, std::memory_order_relaxed);
-                read_pos.store(write_pos.load(std::memory_order_acquire), std::memory_order_release);
+                drop_waiting();
                 for (int w = 0; w < 20 && !stop_requested.load(std::memory_order_acquire); ++w) {
                     std::this_thread::sleep_for(std::chrono::milliseconds(100));
                 }
@@ -167,20 +189,19 @@ struct DualSenseHaptics::Impl {
                         dsp.reset(mix_fmt->nSamplesPerSec, 180.0f);
                         playing.store(true, std::memory_order_relaxed);
                         std::cout << "[DualSenseHaptics] USB PadHaptics active (4-ch @ "
-                                  << mix_fmt->nSamplesPerSec << " Hz, speaker silent, gain=+"
+                                  << mix_fmt->nSamplesPerSec << " Hz, gain=+"
                                   << gain_db.load(std::memory_order_relaxed) << " dB).\n" << std::flush;
                     }
                 }
             }
 
             if (ok) {
-                // Flush ring buffer before starting playback
-                read_pos.store(write_pos.load(std::memory_order_acquire), std::memory_order_release);
+                drop_waiting();
                 tmp_stereo.resize(buf_frames * 2);
-                tmp_quad.resize(buf_frames * 4);
+                tmp_speaker.resize(buf_frames * 2);
+                const uint32_t rate = mix_fmt->nSamplesPerSec;
 
-                while (!stop_requested.load(std::memory_order_acquire) &&
-                       enabled.load(std::memory_order_relaxed)) {
+                while (!stop_requested.load(std::memory_order_acquire) && wanted()) {
                     UINT32 padding = 0;
                     if (FAILED(client->GetCurrentPadding(&padding))) break;
                     const UINT32 avail = (buf_frames > padding) ? (buf_frames - padding) : 0;
@@ -192,37 +213,13 @@ struct DualSenseHaptics::Impl {
                     BYTE* dst = nullptr;
                     if (FAILED(render->GetBuffer(avail, &dst)) || !dst) break;
 
-                    const uint32_t wp = write_pos.load(std::memory_order_acquire);
-                    uint32_t rp = read_pos.load(std::memory_order_relaxed);
-                    const uint32_t queued = wp - rp;
-
-                    // Keep latency low: if ring has > 40ms queued, skip ahead
-                    if (queued > buf_frames * 2) {
-                        rp = wp - buf_frames;
-                    }
-
-                    const uint32_t take = std::min<uint32_t>(avail, wp - rp);
-                    for (uint32_t i = 0; i < take; ++i) {
-                        const uint32_t idx = (rp + i) & kRingMask;
-                        tmp_stereo[i * 2 + 0] = ring[idx * 2 + 0];
-                        tmp_stereo[i * 2 + 1] = ring[idx * 2 + 1];
-                    }
-                    if (take < avail) {
-                        std::memset(&tmp_stereo[take * 2], 0, (avail - take) * 2 * sizeof(int16_t));
-                    }
-                    read_pos.store(rp + take, std::memory_order_release);
-
-                    const float scale = master_scale.load(std::memory_order_relaxed);
-                    if (scale <= 0.001f) {
-                        std::memset(dst, 0, avail * 4 * sizeof(float));
-                    } else {
-                        dsp.process_stereo_s16_to_4ch_f32(
-                            tmp_stereo.data(),
-                            reinterpret_cast<float*>(dst),
-                            avail,
-                            gain_db.load(std::memory_order_relaxed),
-                            scale);
-                    }
+                    haptics.pop(tmp_stereo.data(), avail, rate);
+                    speaker.pop(tmp_speaker.data(), avail, rate);
+                    const bool haptics_on = enabled.load(std::memory_order_relaxed);
+                    dsp.process_stereo_s16_to_4ch_f32(
+                        tmp_stereo.data(), reinterpret_cast<float*>(dst), avail, gain_db.load(std::memory_order_relaxed),
+                        haptics_on ? master_scale.load(std::memory_order_relaxed) : 0.0f,
+                        speaker_mode.load(std::memory_order_relaxed) ? tmp_speaker.data() : nullptr);
 
                     if (FAILED(render->ReleaseBuffer(avail, 0))) break;
                     std::this_thread::sleep_for(std::chrono::milliseconds(5));
@@ -241,6 +238,51 @@ struct DualSenseHaptics::Impl {
 
         if (enumerator) enumerator->Release();
         if (com_init) CoUninitialize();
+#elif defined(LCS_HAS_SDL3)
+        constexpr int kRate = 48000;
+        constexpr int kBlock = 240;  // 5 ms
+        DualSenseHapticsDsp dsp;
+        std::vector<int16_t> tmp_stereo(kBlock * 2), tmp_speaker(kBlock * 2);
+        std::vector<float> quad(kBlock * 4);
+        const int block_bytes = static_cast<int>(quad.size() * sizeof(float));
+
+        while (!stop_requested.load(std::memory_order_acquire)) {
+            const SDL_AudioDeviceID dev = wanted() ? find_dualsense_4ch_device() : 0;
+            const SDL_AudioSpec spec{SDL_AUDIO_F32, 4, kRate};
+            SDL_AudioStream* stream = dev ? SDL_OpenAudioDeviceStream(dev, &spec, nullptr, nullptr) : nullptr;
+            if (!stream) {
+                drop_waiting();
+                for (int w = 0; w < 20 && !stop_requested.load(std::memory_order_acquire); ++w)
+                    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                continue;
+            }
+            SDL_ResumeAudioStreamDevice(stream);
+            dsp.reset(kRate, 180.0f);
+            drop_waiting();
+            playing.store(true, std::memory_order_relaxed);
+            std::cout << "[DualSenseHaptics] USB PadHaptics active (4-ch, SDL).\n" << std::flush;
+            auto last_look = std::chrono::steady_clock::now();
+            while (!stop_requested.load(std::memory_order_acquire) && wanted()) {
+                const auto now = std::chrono::steady_clock::now();
+                if (now - last_look > std::chrono::seconds(2)) {  // unplugged: SDL would move the stream to another card
+                    last_look = now;
+                    if (find_dualsense_4ch_device() != dev) break;
+                }
+                if (SDL_GetAudioStreamQueued(stream) >= block_bytes * 4) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(4));
+                    continue;
+                }
+                haptics.pop(tmp_stereo.data(), kBlock, kRate);
+                speaker.pop(tmp_speaker.data(), kBlock, kRate);
+                dsp.process_stereo_s16_to_4ch_f32(
+                    tmp_stereo.data(), quad.data(), kBlock, gain_db.load(std::memory_order_relaxed),
+                    enabled.load(std::memory_order_relaxed) ? master_scale.load(std::memory_order_relaxed) : 0.0f,
+                    speaker_mode.load(std::memory_order_relaxed) ? tmp_speaker.data() : nullptr);
+                if (!SDL_PutAudioStreamData(stream, quad.data(), block_bytes)) break;
+            }
+            playing.store(false, std::memory_order_relaxed);
+            SDL_DestroyAudioStream(stream);
+        }
 #endif
     }
 };
@@ -290,18 +332,31 @@ bool DualSenseHaptics::is_playing() const {
 }
 
 void DualSenseHaptics::push_stereo_s16(const int16_t* interleaved_lr, size_t frame_count, uint32_t sample_rate) {
-    if (!interleaved_lr || frame_count == 0) return;
-    if (!m_impl->playing.load(std::memory_order_relaxed)) return;
-    m_impl->src_rate.store(sample_rate, std::memory_order_relaxed);
+    if (m_impl->playing.load(std::memory_order_relaxed)) m_impl->haptics.push(interleaved_lr, frame_count, sample_rate);
+}
 
-    uint32_t wp = m_impl->write_pos.load(std::memory_order_relaxed);
-    const size_t n = std::min<size_t>(frame_count, kRingFrames / 2);
-    for (size_t i = 0; i < n; ++i) {
-        const uint32_t idx = (wp + static_cast<uint32_t>(i)) & kRingMask;
-        m_impl->ring[idx * 2 + 0] = interleaved_lr[i * 2 + 0];
-        m_impl->ring[idx * 2 + 1] = interleaved_lr[i * 2 + 1];
+void DualSenseHaptics::set_speaker_mode(int mode) {
+    m_impl->speaker_mode.store(std::clamp(mode, 0, 2), std::memory_order_relaxed);
+}
+
+int DualSenseHaptics::speaker_mode() const {
+    // LCS_DIAG_SPEAKER=1: as if a controller were playing, to measure what its speaker would get.
+    static const bool s_pretend = std::getenv("LCS_DIAG_SPEAKER") != nullptr;
+    return is_playing() || s_pretend ? m_impl->speaker_mode.load(std::memory_order_relaxed) : 0;
+}
+
+void DualSenseHaptics::push_speaker_s16(const int16_t* interleaved_lr, size_t frame_count, uint32_t sample_rate) {
+    if (m_impl->playing.load(std::memory_order_relaxed)) m_impl->speaker.push(interleaved_lr, frame_count, sample_rate);
+    static const bool s_log = std::getenv("LCS_DIAG_SPEAKER") != nullptr;
+    if (!s_log || !interleaved_lr) return;
+    static int s_peak = 0;
+    static size_t s_frames = 0;
+    for (size_t i = 0; i < frame_count * 2; ++i) s_peak = std::max(s_peak, std::abs(static_cast<int>(interleaved_lr[i])));
+    if ((s_frames += frame_count) >= sample_rate) {
+        std::cout << "[DualSenseSpeaker] peak=" << s_peak << "\n" << std::flush;
+        s_peak = 0;
+        s_frames = 0;
     }
-    m_impl->write_pos.store(wp + static_cast<uint32_t>(n), std::memory_order_release);
 }
 
 } // namespace lcs::audio

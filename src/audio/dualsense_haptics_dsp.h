@@ -8,7 +8,7 @@
 namespace lcs::audio {
 
 // Pure DSP for DualSense USB 4-channel PadHaptics (matches GTA VI / Clancy behavior):
-//   - Channels 0 & 1 (built-in speaker): strictly 0.0f (silent)
+//   - Channels 0 & 1 (built-in speaker): silent, unless process() is given sound for it (pad.ds_speaker)
 //   - Channels 2 & 3 (Left & Right voice-coil actuators): 2nd-order low-pass (~180 Hz)
 //     scaled by live dB gain (0..+14 dB, default +8 dB) and soft-limited via tanh.
 class DualSenseHapticsDsp {
@@ -38,12 +38,13 @@ public:
     }
 
     // Processes stereo int16 PCM into 4-channel float32 output (4 floats per frame):
-    // [speaker_l=0, speaker_r=0, haptic_l, haptic_r].
+    // [speaker_l, speaker_r, haptic_l, haptic_r]. `speaker`: stereo int16 PCM for the built-in speaker, or null.
     void process_stereo_s16_to_4ch_f32(const int16_t* stereo_in,
                                        float* quad_out,
                                        size_t frame_count,
                                        int gain_db,
-                                       float master_scale = 1.0f) {
+                                       float master_scale = 1.0f,
+                                       const int16_t* speaker = nullptr) {
         const float gain = gain_db_to_linear(gain_db) * std::clamp(master_scale, 0.0f, 2.0f);
         constexpr float kInvS16 = 1.0f / 32768.0f;
         for (size_t i = 0; i < frame_count; ++i) {
@@ -59,8 +60,8 @@ public:
             m_z1_r = m_b1 * xr - m_a1 * yr + m_z2_r;
             m_z2_r = m_b2 * xr - m_a2 * yr;
 
-            quad_out[i * 4 + 0] = 0.0f; // Built-in DualSense speaker stays silent
-            quad_out[i * 4 + 1] = 0.0f;
+            quad_out[i * 4 + 0] = speaker ? static_cast<float>(speaker[i * 2 + 0]) * kInvS16 : 0.0f;
+            quad_out[i * 4 + 1] = speaker ? static_cast<float>(speaker[i * 2 + 1]) * kInvS16 : 0.0f;
             quad_out[i * 4 + 2] = std::tanh(yl * gain);
             quad_out[i * 4 + 3] = std::tanh(yr * gain);
         }

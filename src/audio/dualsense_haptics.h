@@ -7,7 +7,7 @@ namespace lcs::audio {
 
 // Streams low-pass filtered stereo game audio to a USB-connected PS5 DualSense's
 // 4-channel WASAPI audio endpoint (channels 3 & 4 = voice-coil haptic actuators;
-// channels 1 & 2 = built-in speaker kept strictly silent).
+// channels 1 & 2 = built-in speaker, silent unless pad.ds_speaker sends it the game's sound).
 class DualSenseHaptics {
 public:
     static DualSenseHaptics& instance();
@@ -19,6 +19,12 @@ public:
     void set_enabled(bool enabled);
     void set_gain_db(int gain_db);
     void set_master_scale(float scale); // 0..2 (from pad_vibration / 100, or 0 in menus)
+
+    // pad.ds_speaker: 0 silent, 1 all the game's sound, 2 the police dispatcher only (lcs_police_radio).
+    void set_speaker_mode(int mode);
+    // The mode in effect: 0 while no controller is playing.
+    int speaker_mode() const;
+    void push_speaker_s16(const int16_t* interleaved_lr, size_t frame_count, uint32_t sample_rate);
 
     bool is_playing() const;
 

@@ -121,6 +121,7 @@ set(SOURCES
     src/game/lcs_free_camera.cpp
     src/game/lcs_hud_layout.cpp
     src/game/lcs_stochastic.cpp
+    src/game/lcs_police_radio.cpp
     src/game/lcs_save_thumbs.cpp
     src/game/lcs_dialogue_speakers.cpp
     src/game/lcs_subtitles.cpp

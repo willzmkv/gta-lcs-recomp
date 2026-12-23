@@ -94,6 +94,7 @@ constexpr Key kKeys[] = {
     {"pad.ds_police", &RuntimeSettings::ds_police, 0, 1},
     {"pad.ds_haptics", &RuntimeSettings::ds_haptics, 0, 1},
     {"pad.ds_haptics_gain_db", &RuntimeSettings::ds_haptics_gain_db, 0, 14},
+    {"pad.ds_speaker", &RuntimeSettings::ds_speaker, 0, 2},
     {"enhance.prompts", &RuntimeSettings::button_prompts, 1, 4},
     {"display.skip_intro", &RuntimeSettings::skip_intro, 0, 1},
     {"enhance.free_cam_speed", &RuntimeSettings::free_cam_speed, 25, 400},
@@ -125,7 +126,6 @@ const std::map<std::string, std::string>& aliases() {
 const std::set<std::string>& obsolete() {
     static const std::set<std::string> k = { "memory.streaming", "world.crowd_bands",
         "world.fps_target", "world.distant_traffic", "world.distant_crowds",
-        "enhance.prompt_style", "enhance.driveby_rate", "pad.ds_speaker",
     };
     return k;
 }

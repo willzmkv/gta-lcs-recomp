@@ -38,6 +38,28 @@ void clear_video_audio() {
     s_video_pcm_fifo.clear();
 }
 
+static std::mutex s_voice_mutex;
+static std::deque<int16_t> s_voice;
+
+static std::atomic<bool> s_voice_paused{false};
+
+void queue_radio_voice(const int16_t* mono_44100, size_t frame_count) {
+    std::lock_guard<std::mutex> lock(s_voice_mutex);
+    s_voice.insert(s_voice.end(), mono_44100, mono_44100 + frame_count);
+}
+
+void clear_radio_voice() {
+    std::lock_guard<std::mutex> lock(s_voice_mutex);
+    s_voice.clear();
+}
+
+void pause_radio_voice(bool paused) { s_voice_paused.store(paused, std::memory_order_relaxed); }
+
+bool radio_voice_playing() {
+    std::lock_guard<std::mutex> lock(s_voice_mutex);
+    return !s_voice.empty();
+}
+
 static std::atomic<int> s_output_mode{0};
 static std::atomic<BackgroundMode> s_background{BackgroundMode::Normal};
 
@@ -89,6 +111,25 @@ static void SDLCALL audio_stream_callback(void* userdata, SDL_AudioStream* strea
         }
     }
 
+    // The police radio: to the controller's speaker alone, or over the rest, at the volume of the effects
+    auto& controller = DualSenseHaptics::instance();
+    const int speaker = controller.speaker_mode();
+    static thread_local std::vector<int16_t> radio;
+    radio.assign(frame_count * 2, 0);
+    if (!s_voice_paused.load(std::memory_order_relaxed)) {
+        const auto& cfg = lcs::settings::get();
+        // The recordings are at full level: half of it over the rest of the game, which has its own peaks.
+        const int volume = std::clamp(cfg.audio_sfx, 0, 100) * (speaker == 2 ? std::clamp(cfg.audio_volume, 0, 100) : 50);
+        std::lock_guard<std::mutex> lock(s_voice_mutex);
+        const size_t n = std::min(frame_count, s_voice.size());
+        for (size_t i = 0; i < n; ++i) radio[i * 2] = radio[i * 2 + 1] = static_cast<int16_t>(s_voice[i] * volume / 10000);
+        s_voice.erase(s_voice.begin(), s_voice.begin() + static_cast<ptrdiff_t>(n));
+    }
+    if (speaker != 2) {
+        for (size_t i = 0; i < mix_buffer.size(); ++i)
+            mix_buffer[i] = static_cast<int16_t>(std::clamp(mix_buffer[i] + radio[i], -32768, 32767));
+    }
+
     // The master volume, over everything (the DualSense's haptics take the mix before it)
     if (const int volume = lcs::settings::get().audio_volume; volume < 100) {
         for (int16_t& v : mix_buffer) v = static_cast<int16_t>(v * std::max(volume, 0) / 100);
@@ -100,6 +141,12 @@ static void SDLCALL audio_stream_callback(void* userdata, SDL_AudioStream* strea
     }();
     apply_output_mode(mix_buffer.data(), frame_count, s_output_mode.load(std::memory_order_relaxed));
     if (s_silent || background == BackgroundMode::Muted) std::fill(mix_buffer.begin(), mix_buffer.end(), int16_t(0));
+    if (speaker) {
+        const bool silent = s_silent || background == BackgroundMode::Muted;
+        if (speaker == 2 && silent) std::fill(radio.begin(), radio.end(), int16_t(0));
+        controller.push_speaker_s16(speaker == 1 ? mix_buffer.data() : radio.data(), frame_count, 44100);
+        if (speaker == 1) std::fill(mix_buffer.begin(), mix_buffer.end(), int16_t(0));  // all of it there, none here
+    }
     SDL_PutAudioStreamData(stream, mix_buffer.data(), static_cast<int>(frame_count * 2 * sizeof(int16_t)));
 }
 #endif

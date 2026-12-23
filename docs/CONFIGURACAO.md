@@ -80,6 +80,7 @@ e gravadas no perfil de controles `gtalcs/controls.ini` a cada troca.
 | `pad.invert_y` | 0..1 | Inverte o analógico direito. Sem a chave no arquivo, vale `mouse.invert_y` |
 | `pad.vibration` | 0..200 | % |
 | `pad.ds_police` | 0..1 | Barra de luz dinâmica do DualSense pisca em vermelho e azul com nível de procurado |
+| `pad.ds_speaker` | 0..2 | Alto-falante do DualSense por USB: 0 = mudo (padrão), 1 = todo o som; 2 = só a central da polícia. O que toca nele sai da saída normal |
 | `enhance.prompts` | 1..4 | Ícones: auto, PlayStation, Xbox, teclado |
 | `enhance.subtitle_font` | 0..1 | Original / Oswald |
 | `enhance.subtitle_outline`, `_size`, `_shadow`, `_background`, `_colour` | — | Estilo de legenda |
