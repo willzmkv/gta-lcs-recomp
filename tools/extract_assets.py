@@ -188,7 +188,7 @@ def extract_ipad(archive, force):
 
 def extract(path, force):
     if not os.path.isfile(path):
-        c.fail(tr("Arquivo não encontrado: ", "File not found: ") + path, "disc_not_found")
+        c.fail(tr("Arquivo não encontrado: ", "File not found: ") + path, "no_files")
     ext = os.path.splitext(path)[1].lower()
     if ext in (".so", ".wad"):  # a loose file: the same path as from an archive
         target = android_target(os.path.basename(path))

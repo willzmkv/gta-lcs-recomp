@@ -1,4 +1,4 @@
-// A small JSON reader for what the tools print (tools/doctor.py --json, the `@vcs {...}` events of tools/toolchain.py).
+// A small JSON reader for what the tools print (tools/doctor.py --json, the `@lcs {...}` events of tools/common.py).
 // Reading only; numbers are doubles.
 #pragma once
 

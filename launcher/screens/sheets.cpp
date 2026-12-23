@@ -95,7 +95,7 @@ namespace screens
         // game will take from this PC with these settings - its frame rate, its share of the processor and the graphics
         // card, its memory - measured by the "Measure performance" benchmark (or the last time it was played), else
         // estimated (launcher::perf::expected).
-        void drawVcInspectorPanel(Rect panelR, const VcOptionInspector &info)
+        void drawVcInspectorPanel(Rect panelR, const VcOptionInspector &info, bool gauges = true)
         {
             rect(panelR, withAlpha(theme::kBase, 0.94f));
             rect({panelR.x, panelR.y, panelR.w, px(2)}, theme::kPink);
@@ -117,6 +117,12 @@ namespace screens
                 const float q[8] = {badgeR.x + lean, badgeR.y, badgeR.right(), badgeR.y, badgeR.right() - lean, badgeR.bottom(), badgeR.x, badgeR.bottom()};
                 quad(q, theme::kPink);
                 ui::label(kFontDisplay, px(12.5f), badgeR, theme::kOnPink, badge, ui::Align::Centre);
+            }
+
+            if (!gauges) // Setup: what the step means, whole, where the settings pages have the PC's numbers
+            {
+                ui::paragraph(kFontBody, px(14.0f), {padL, topR.y + px(36), topR.w - px(36), 0}, theme::kDim, info.desc);
+                return;
             }
 
             const Rect descR{padL, topR.y + px(34), topR.w - px(32), px(22)};
@@ -235,7 +241,7 @@ namespace screens
 
     void pagePanel(Rect r, std::string_view title, std::string_view desc, std::string_view badge)
     {
-        drawVcInspectorPanel(r, {std::string(title), std::string(desc), std::string(badge)});
+        drawVcInspectorPanel(r, {std::string(title), std::string(desc), std::string(badge)}, false);
     }
 
     // =================================================================================================================
@@ -1385,8 +1391,8 @@ namespace screens
 
         VcOptionInspector inspector{
             "GRAND THEFT AUTO: LIBERTY CITY STORIES (PC)",
-            tr("Port nativo para PC: o libGame.so ARM64 do Android rodando sob JIT, com os gráficos HD do iPad, renderizado em Direct3D 12.",
-               "Native PC port: the Android ARM64 libGame.so running under a JIT, with the iPad's HD art, rendered in Direct3D 12."),
+            tr("Port nativo para PC: o libGame.so ARM64 do Android rodando sob JIT, com os gráficos HD do iPad, renderizado em Direct3D 12 ou Vulkan.",
+               "Native PC port: the Android ARM64 libGame.so running under a JIT, with the iPad's HD art, rendered in Direct3D 12 or Vulkan."),
             tr("VERSÃO ", "VERSION ") + app.sourceVersion,
         };
 
@@ -1409,20 +1415,19 @@ namespace screens
             {
                 bool hov = false;
                 if (ui::vcActionRow("#abt-autoupdate", {tableR.x, y, tableR.w, rowH}, rowIdx++,
-                                    tr("Buscar Atualizações e Atualizar Build", "Check for Updates & Rebuild Project"),
+                                    tr("Procurar atualização", "Check for updates"),
                                     tr("< Buscar e Atualizar >", "< Check & Update >"), 0, &hov, !app.busy()))
                 {
                     shell.tab = Tab::Game;
                     shell.buildConfirmOpen = false;
-                    shell.c64TerminalOpen = true;
-                    app.startAutoUpdateBuild();
+                    app.startUpdateAndBuild();
                 }
                 if (hov)
                 {
-                    inspector.title = tr("ATUALIZAÇÃO AUTOMÁTICA DA BUILD", "AUTOMATIC BUILD UPDATER");
-                    inspector.desc = tr("Baixa as mudanças mais recentes do repositório oficial e compila o lcs.exe de novo, com o registro na tela.",
-                                        "Pulls the latest changes from the official repository and builds lcs.exe again, with the log on screen.");
-                    inspector.badge = "AUTO-UPDATER";
+                    inspector.title = tr("ATUALIZAR O PORT", "UPDATE THE PORT");
+                    inspector.desc = tr("Procura uma versão nova no GitHub e pergunta antes de instalar. Se esta já é a mais nova, compila só o que mudou.",
+                                        "Looks for a new version on GitHub and asks before installing it. If this is the newest, builds only what changed.");
+                    inspector.badge = "GITHUB";
                 }
                 y += rowH;
             }
@@ -1528,10 +1533,10 @@ namespace screens
             {
                 bool hov = false;
                 const std::string androidStatus = app.gameFiles.android.ok
-                                                      ? tr("VERIFICADO (libGame.so + WAD)", "VERIFIED (libGame.so + WAD)")
+                                                      ? tr("ENCONTRADO", "FOUND")
                                                       : tr("< Selecionar Android >", "< Select Android >");
                 if (ui::vcActionRow("#abt-android", {tableR.x, y, tableR.w, rowH}, rowIdx++,
-                                    tr("Base Android (.apk/.obb/.so)", "Android Base (.apk/.obb/.so)"), androidStatus, 0, &hov))
+                                    tr("Cópia do Android (.apk)", "Android copy (.apk)"), androidStatus, 0, &hov))
                 {
                     chooseAndroidFile();
                 }
@@ -1546,10 +1551,10 @@ namespace screens
             {
                 bool hov = false;
                 const std::string ipadStatus = app.gameFiles.ipad.ok
-                                                   ? tr("VERIFICADO (GTALcs.ipa)", "VERIFIED (GTALcs.ipa)")
+                                                   ? tr("ENCONTRADO", "FOUND")
                                                    : tr("< Selecionar iPad .ipa >", "< Select iPad .ipa >");
                 if (ui::vcActionRow("#abt-ipad", {tableR.x, y, tableR.w, rowH}, rowIdx++,
-                                    tr("Assets HD iPad (GTALcs.ipa)", "iPad HD Assets (GTALcs.ipa)"), ipadStatus, 0, &hov))
+                                    tr("Cópia do iPad (.ipa)", "iPad copy (.ipa)"), ipadStatus, 0, &hov))
                 {
                     chooseIpadFile();
                 }
@@ -1564,33 +1569,33 @@ namespace screens
             {
                 bool hov = false;
                 if (ui::vcActionRow("#abt-builddir", {tableR.x, y, tableR.w, rowH}, rowIdx++,
-                                    tr("Pasta de Instalação / Build", "Installation / Build Folder"),
+                                    tr("Pasta de compilação", "Build folder"),
                                     launcher::pathText(app.build), 0, &hov))
                 {
                     launcher::openFolder(app.build);
                 }
                 if (hov)
                 {
-                    inspector.title = tr("PASTA DE INSTALAÇÃO DO JOGO", "GAME INSTALLATION DIRECTORY");
-                    inspector.desc = tr("Abre a pasta onde ficam o lcs.exe, o cache de shaders e as configurações do jogo.",
-                                        "Opens the folder that holds lcs.exe, the shader cache and the game's settings.");
-                    inspector.badge = "LCS.EXE";
+                    inspector.title = tr("PASTA DE COMPILAÇÃO", "BUILD FOLDER");
+                    inspector.desc = tr("Abre a pasta com os arquivos do compilador e os registros. O jogo fica na pasta do launcher.",
+                                        "Opens the folder with the compiler's files and the logs. The game is in the launcher's folder.");
+                    inspector.badge = tr("COMPILAÇÃO", "BUILD");
                 }
                 y += rowH;
             }
             {
                 bool hov = false;
                 if (ui::vcActionRow("#abt-changebuild", {tableR.x, y, tableR.w, rowH}, rowIdx++,
-                                    tr("Alterar Pasta de Instalação", "Change Installation Folder"),
+                                    tr("Trocar a pasta de compilação", "Change the build folder"),
                                     tr("< Escolher Pasta >", "< Choose Folder >"), 0, &hov, !app.busy()))
                 {
                     chooseBuildDir(app.build);
                 }
                 if (hov)
                 {
-                    inspector.title = tr("ALTERAR PASTA DE INSTALAÇÃO FINAL", "CHANGE TARGET INSTALLATION FOLDER");
-                    inspector.desc = tr("Seleciona outro diretório ou unidade de disco para instalar e compilar o jogo.",
-                                        "Selects another directory or drive to install and build the game.");
+                    inspector.title = tr("TROCAR A PASTA DE COMPILAÇÃO", "CHANGE THE BUILD FOLDER");
+                    inspector.desc = tr("Compila em outro disco ou pasta. O jogo continua na pasta do launcher.",
+                                        "Builds on another drive or folder. The game stays in the launcher's folder.");
                     inspector.badge = tr("SELECIONAR PASTA", "SELECT FOLDER");
                 }
                 y += rowH;
@@ -1606,9 +1611,9 @@ namespace screens
                 if (hov)
                 {
                     inspector.title = tr("DIAGNÓSTICO DE FERRAMENTAS DE COMPILAÇÃO", "BUILD TOOLS ENVIRONMENT DIAGNOSTICS");
-                    inspector.desc = tr("Verifica a presença do CMake, Ninja, Clang-CL, Windows SDK e Python necessários para compilar.",
-                                        "Verifies CMake, Ninja, Clang-CL, Windows SDK and Python required for building from source.");
-                    inspector.badge = "CMAKE / CLANG-CL";
+                    inspector.desc = tr("Mostra o que já está pronto para compilar e o que falta: compilador, SDK do Windows, CMake e espaço.",
+                                        "Shows what is ready for the build and what is missing: compiler, Windows SDK, CMake and space.");
+                    inspector.badge = tr("FERRAMENTAS", "TOOLS");
                 }
                 y += rowH;
             }
@@ -1623,8 +1628,8 @@ namespace screens
                 if (hov)
                 {
                     inspector.title = tr("RELATÓRIO TÉCNICO DE DIAGNÓSTICO", "TECHNICAL DIAGNOSTIC REPORT");
-                    inspector.desc = tr("Gera um resumo técnico completo do ambiente para suporte e resolução de problemas.",
-                                        "Generates a complete technical summary of your setup for troubleshooting.");
+                    inspector.desc = tr("Junta os registros e os dados do PC num zip, para mandar ao pedir ajuda. Sem arquivos do jogo, jogos salvos nem o seu nome.",
+                                        "Collects the logs and the PC's details in a zip, to send when asking for help. No game files, no saves, not your name.");
                     inspector.badge = "DIAGNÓSTICO";
                 }
                 y += rowH;

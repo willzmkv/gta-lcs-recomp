@@ -39,7 +39,7 @@ namespace dbus
     struct FileFilter
     {
         std::string name;
-        std::vector<std::string> globs; // "*.iso"
+        std::vector<std::string> globs; // "*.apk"
     };
     enum class ChooserKind
     {

@@ -1,6 +1,6 @@
 // The launcher's state and what it runs. Everything long is a Python tool from tools/ (the same scripts people run by
-// hand): doctor.py for the checks, build.py for the build, setup_vs.py, backup.py, report.py, update.py, rip_disc.py.
-// They print `@vcs {...}` events (tools/toolchain.py) that become a Task's stages, progress, error and result.
+// hand): doctor.py for the checks, build.py for the build, setup_vs.py, backup.py, report.py, update.py.
+// They print `@lcs {...}` events (tools/common.py) that become a Task's stages, progress, error and result.
 #pragma once
 
 #include "game_files_check.h"
@@ -11,6 +11,7 @@
 
 #include <deque>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -19,7 +20,7 @@ namespace launcher
 {
     struct Task
     {
-        std::string kind;  // build, tools, backup, restore, report, update_check, update, rip_list, rip
+        std::string kind;  // build, tools, backup, restore, report, update_check, update, extract
         std::string title;
         std::unique_ptr<Process> process;
         struct Stage
@@ -46,12 +47,12 @@ namespace launcher
         const char *title;
         const char *fix;
     };
-    const ErrorHelp &errorHelp(const std::string &code);
+    ErrorHelp errorHelp(const std::string &code, bool pt);
 
     struct Settings
     {
         std::string afterLaunch = "minimize"; // minimize, close, stay
-        std::string opt;                      // "" (keep the build's), lto, none, pgo
+        std::string opt;                      // "" (keep the build's), lto, quick
         bool checkUpdates = false;            // ask GitHub for a newer release when the launcher starts
         bool reduceMotion = false;            // the launcher's animations off; this alone decides (off until set)
         std::string theme = "system";         // system (Windows' app mode), light, dark
@@ -69,7 +70,7 @@ namespace launcher
         // the repository (where tools/build.py is) and its build folder
         std::filesystem::path root, build;
         // Linux AppImage (tools/release.py): the release's files inside the read-only image; root is then the install
-        // folder they are copied to ($XDG_DATA_HOME/VCSRecomp/install, VCS_INSTALL_DIR) - empty otherwise
+        // folder they are copied to ($XDG_DATA_HOME/LCSRecomp/install, LCS_INSTALL_DIR) - empty otherwise
         std::filesystem::path payload;
         bool installing() const { return task && task->kind == "install" && !task->finished; }
         // a release that updates itself: Windows (a release folder or not: update.py says), a Linux AppImage
@@ -95,7 +96,6 @@ namespace launcher
         std::filesystem::path ipaPath;
         GameFilesCheck gameFiles;
         bool androidChecked = false, ipadChecked = false;
-        bool androidFound = false, ipadFound = false;
         bool gameFilesReady() const { return gameFiles.ready(); }
         void chooseAndroid(const std::filesystem::path &path, bool byScan = false);
         void chooseIpad(const std::filesystem::path &path, bool byScan = false);
@@ -106,9 +106,10 @@ namespace launcher
 
         std::unique_ptr<Task> task; // the one long thing running (or finished, until dismissed)
         bool busy() const { return task && !task->finished; }
-        void startBuild();
+        void startBuild(bool copyFiles = true); // copyFiles: the game's files first, when they were only found
         void startBuildTo(const std::filesystem::path &targetDir);
-        void startAutoUpdateBuild();
+        bool extractMissing();      // starts copying what was found but isn't in the game's folder; false: nothing to copy
+        void startUpdateAndBuild(); // a newer release if there is one, else this one built if it needs it
         // fills the game's shader cache (shader_cache.h): lcs.exe unseen tours the benchmark's streets
         // (LCS_BENCHMARK + LCS_SHADER_WARMUP, which leaves perf_bench.ini as it is)
         void startShaderCacheBuild();
@@ -119,20 +120,18 @@ namespace launcher
         void startReport();
         void startUpdateCheck(bool quiet);
         void startUpdate();
-        void startRipList();
         // the build folder (tools/build_dir.py): check what a chosen folder means, then use it
         void startBuildDirCheck(const std::filesystem::path &path);
         void startBuildDirSet(const std::filesystem::path &path);
         Json buildDirCheck; // the last check's answer, for the confirmation
         bool buildCustom() const;
-        void startRip(const std::string &drive, const std::filesystem::path &out);
         void cancelTask();
         void dismissTask() { if (task && task->finished) task.reset(); }
-        Json backups, drives, updateInfo; // results kept from their tasks
-        bool updateQuiet = false;
+        Json backups, updateInfo; // results kept from their tasks
+        bool updateQuiet = false, updateThenBuild = false, offerUpdate = false;
         // an update put in place (update.py apply said restart): the version; this launcher is the old one until then
         std::string updatedTo;
-        std::filesystem::path restartTarget() const; // the new launcher: root's VCSLauncher.exe, or $APPIMAGE
+        std::filesystem::path restartTarget() const; // the new launcher: root's LCSLauncher.exe, or $APPIMAGE
         // the new launcher started (--after-update <our pid>: it waits for us to end); the caller closes this one
         bool restart(std::string &error);
 
@@ -180,6 +179,8 @@ namespace launcher
         void runTool(const std::string &kind, const std::string &title, const std::vector<std::string> &args);
         void handleLine(Task &t, const std::string &line);
         void finishTask(Task &t);
+        std::deque<std::function<void()>> m_next; // what follows the running task when it ends well
+        void runNext();
         void loadSettings();
         void loadFolder(); // root's scripts, version, settings, game files, the doctor - once root holds the files
         bool writeKeyToIni(const std::string &key, const std::string &value);

@@ -27,8 +27,7 @@ namespace screens
         App &app = *shell.app;
         const double since = shell.mode == Mode::Home ? shell.modeSince : ui::state.time;
         const bool c64Active = shell.c64TerminalOpen ||
-                               (app.task && (app.task->kind == "build" || app.task->kind == "auto_update" ||
-                                             app.task->kind == "shader_cache"));
+                               (app.task && (app.task->kind == "build" || app.task->kind == "shader_cache"));
 
         // 0. Toni, standing mid-screen behind everything else, from the player's copy
         if (const ImageEntry &toni = imageInfo(ImageId::Character); toni.valid)
@@ -94,23 +93,13 @@ namespace screens
             if ((clickedPlay || enterPressed) && !app.busy())
             {
                 std::error_code ec;
-                const bool hasExe = fs::is_regular_file(app.root / launcher::os::kGameExe, ec) ||
-                                    fs::is_regular_file(app.build / "bin" / "Release" / launcher::os::kGameExe, ec);
-                if (!app.gameFilesReady())
-                {
-                    toast(tr("Selecione a base Android (.apk/.obb) e o pacote iPad (GTALcs.ipa) primeiro.",
-                             "Select both Android (.apk/.obb) and iPad (GTALcs.ipa) game files first."),
-                          theme::kAmber);
-                    openSetup(kStepDisc);
-                }
-                else if (hasExe)
-                {
+                const bool hasExe = fs::is_regular_file(app.root / launcher::os::kGameExe, ec);
+                if (hasExe && app.gameFiles.android.extracted && app.gameFiles.ipad.extracted)
                     play(app);
-                }
+                else if (hasExe && app.gameFilesReady())
+                    app.extractMissing();
                 else
-                {
-                    chooseInstallDirForBuild();
-                }
+                    askToBuild(app);
             }
         }
         popReveal();
@@ -149,17 +138,7 @@ namespace screens
             if (ui::rockstarButton("#rockstar-build-game", b2, theme::icon::kCrossedTools,
                                    tr("COMPILAR", "BUILD"), tr("JOGO", "GAME"), !app.busy()))
             {
-                if (!app.gameFilesReady())
-                {
-                    toast(tr("Verifique os arquivos Android e iPad antes de compilar.",
-                             "Verify both Android and iPad files before building."),
-                          theme::kAmber);
-                    openSetup(kStepDisc);
-                }
-                else
-                {
-                    chooseInstallDirForBuild();
-                }
+                askToBuild(app);
             }
             ui::tooltip(ui::id("#rockstar-build-game"), b2,
                         tr("Compilar o executável nativo de GTA: Liberty City Stories (lcs.exe)",
@@ -175,12 +154,11 @@ namespace screens
                                    tr("ATUALIZAR", "UPDATE"), tr("BUILD", "BUILD"), !app.busy()))
             {
                 shell.buildConfirmOpen = false;
-                shell.c64TerminalOpen = true;
-                app.startAutoUpdateBuild();
+                app.startUpdateAndBuild();
             }
             ui::tooltip(ui::id("#rockstar-update-build"), b3,
-                        tr("Atualizar e recompilar a build nativa de GTA: Liberty City Stories",
-                           "Update and rebuild the native GTA: Liberty City Stories executable"));
+                        tr("Procurar uma versão nova do port e compilar o que mudou",
+                           "Look for a new version of the port and build what changed"));
         }
         popReveal();
 
@@ -250,7 +228,7 @@ namespace screens
             if (app.task)
             {
                 finished = app.task->finished;
-                if (app.task->total > 0)
+                if (!finished && app.task->total > 0)
                 {
                     prog = float(app.task->done) / float(app.task->total);
                     const int pct = std::clamp(int(std::round(prog * 100.0f)), 0, 100);
@@ -259,7 +237,7 @@ namespace screens
                 else if (finished)
                 {
                     prog = 1.0f;
-                    statusStr = app.task->ok() ? tr("[CONCLUÍDO]", "[COMPLETE]") : tr("[ERRO]", "[FAILED]");
+                    statusStr = app.task->cancelled ? tr("[PARADO]", "[STOPPED]") : tr("[CONCLUÍDO]", "[COMPLETE]");
                 }
             }
 
@@ -284,8 +262,8 @@ namespace screens
 
             const fs::path targetDir = shell.stagedBuildDir.empty() ? app.build : shell.stagedBuildDir;
             ui::label(kFontDisplay, px(15.0f), {barR.x + px(20), barR.y + px(10), barR.w * 0.55f, px(22)},
-                      theme::kText, tr("PASTA DE INSTALAÇÃO DO JOGO", "GAME INSTALL FOLDER"));
-            ui::label(kFontMono, px(12.5f), {barR.x + px(20), barR.y + px(36), barR.w * 0.54f, px(24)},
+                      theme::kText, tr("PASTA DE COMPILAÇÃO", "BUILD FOLDER"));
+            ui::label(kFontMono, px(12.5f), {barR.x + px(20), barR.y + px(36), barR.w - px(470), px(24)},
                       theme::kDim, launcher::pathText(targetDir));
 
             const float cancelW = px(96);
@@ -298,7 +276,7 @@ namespace screens
 
             if (ui::button(tr("Alterar pasta", "Change folder"), changeR, ButtonStyle::Secondary))
             {
-                chooseInstallDirForBuild();
+                chooseStagedBuildDir();
             }
             if (ui::button(tr("CONFIRMAR BUILD", "CONFIRM BUILD"), confirmR, ButtonStyle::Primary, theme::icon::kPlayFilled))
             {

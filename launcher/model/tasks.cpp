@@ -21,10 +21,9 @@ namespace launcher
 {
     namespace
     {
-        constexpr const char *kEventPrefix = "@vcs ";
-        constexpr const char *kEventPrefixLcs = "@lcs ";
-        // Required scripts in tools/
-        constexpr const char *kTools[] = {"doctor.py", "build.py", "extract_assets.py"};
+        constexpr std::string_view kEventPrefix = "@lcs ";
+        constexpr const char *kTools[] = {"common.py", "doctor.py", "build.py", "extract_assets.py", "ipad_shaders.py",
+                                          "backup.py", "report.py", "build_dir.py", "update.py"};
         constexpr size_t kLogLines = 4000;
 
         std::string findOnPath(const char *name)
@@ -73,106 +72,155 @@ namespace launcher
             return s.substr(i);
         }
 
-        const std::map<std::string, ErrorHelp> kErrors = {
-            {"no_vs", {"Visual Studio's C++ tools aren't installed",
-                       "The game is compiled on your PC. Use \"Install build tools\" on the Build tools step (a free "
-                       "download from Microsoft, about 6 GB)."}},
-            {"no_cpp_tools", {"Visual Studio has no C++ tools",
-                              "Use \"Install build tools\", or in the Visual Studio Installer choose Modify and tick "
-                              "\"Desktop development with C++\" and \"C++ Clang tools for Windows\"."}},
-            {"no_clang", {"The C++ Clang tools are missing",
-                          "Use \"Add the Clang tools\", or in the Visual Studio Installer choose Modify and tick "
-                          "\"C++ Clang tools for Windows\"."}},
-            {"old_clang", {"Visual Studio's clang is too old",
-                           "Update Visual Studio: open the Visual Studio Installer and choose Update."}},
-            {"no_cmake", {"CMake couldn't be found or downloaded",
-                          "The build downloads CMake when none is installed, and that failed: check the internet "
-                          "connection and build again, or install CMake (cmake.org) or Visual Studio's \"C++ CMake "
-                          "tools for Windows\" (Visual Studio Installer, Modify)."}},
-            {"vcvars_failed", {"Visual Studio's environment could not be set up",
-                               "Repair Visual Studio from the Visual Studio Installer (More > Repair)."}},
-            {"no_disc", {"Game files missing", "Choose your GTA: Liberty City Stories Android (.apk) and iPad (.ipa) copies on the Game files step."}},
-            {"disc_not_found", {"The disc image is gone", "It was moved or deleted: choose it again on the Disc step."}},
-            {"wrong_disc", {"This is not the supported disc",
-                            "Only GTA: Liberty City Stories for Android and iPad works. Choose other files."}},
-            {"download_failed", {"A download failed",
-                                 "The first build downloads libraries. Check the internet connection and try again "
-                                 "(a release with a deps folder needs none)."}},
-            {"configure_failed", {"Setting up the build failed", "Open the log for the details, or copy a report for help."}},
-            {"disk_full", {"The drive is full", "Free some space (a build needs about 3 GB) and build again."}},
-            {"path_too_long", {"A path is too long for Windows",
-                               "Move the whole folder somewhere short, like C:\\Games\\LCS, and build again."}},
-            {"file_locked", {"A file was locked",
-                             "Often an antivirus scanning the build, or a cloud-synced folder. Build again; if it keeps "
-                             "happening, add the folder to Windows Security's exclusions or move it out of OneDrive."}},
-            {"out_of_memory", {"The PC ran out of memory",
-                               "Close other programs and build again; it continues where it stopped."}},
-            {"file_dates", {"Files are dated in the future",
-                            "Some files in the folder are newer than the PC's clock, so the build keeps starting over. "
-                            "Check that Windows' clock and time zone are right, then build again."}},
-            {"build_failed", {"The build failed", "Open the log for the details, or copy a report for help."}},
-            {"recompiler_failed", {"Recompiling the game failed", "Open the log for the details, or copy a report for help."}},
-            {"cpu_unsupported", {"This processor is too old for the game",
-                                 "The game needs a processor with SSE4.2: an Intel Core i (2008) or AMD Bulldozer (2011) "
-                                 "or newer."}},
-            {"illegal_instruction", {"A program used an instruction this processor doesn't have",
-                                     "It was built for a newer processor. Build again: the build is set up for this "
-                                     "PC's processor. If it happens again, copy a report for help."}},
-            {"missing_dll", {"A program is missing a library",
-                             "Install the latest Microsoft Visual C++ Redistributable (x64) from Microsoft, then build "
-                             "again."}},
-            {"elevation_denied", {"The installer wasn't allowed to run",
-                                  "Installing the build tools needs administrator rights: accept the Windows prompt."}},
-            {"install_failed", {"The installer didn't finish",
-                                "Run it again, or install \"Build Tools for Visual Studio\" yourself from "
-                                "visualstudio.microsoft.com with \"Desktop development with C++\" and \"C++ Clang tools "
-                                "for Windows\"."}},
-            {"reboot_needed", {"Restart Windows to finish", "The installer needs a restart before the tools work."}},
-            {"python_failed", {"A tool could not run", "Python stopped with an error: open the log."}},
-            {"shader_cache_failed", {"The shader cache wasn't filled",
-                                     "The game stopped before the end of the tour: open the log. Shaders are still "
-                                     "added to the cache while playing."}},
-            {"git_checkout", {"This is a git checkout", "Update it with git pull, then build again."}},
-            {"build_dir_refused", {"That folder can't be used", "Choose another folder for the build."}},
-            {"network", {"No connection", "Check the internet connection and try again."}},
-            {"update_incomplete", {"The update couldn't replace every file",
-                                   "Something held some of them open (often an antivirus or a cloud-synced folder); "
-                                   "the folder is still the old release. Close the game and update again, or extract "
-                                   "the new release's zip into a new folder."}},
+        struct ErrorText
+        {
+            const char *titlePt, *fixPt, *title, *fix;
+        };
+        const std::map<std::string, ErrorText> kErrors = {
+            {"no_vs", {"O compilador C++ da Microsoft não está instalado",
+                "O jogo é compilado no seu PC. Use \"Instalar ferramentas de compilação\" na etapa Ferramentas: é um download gratuito da Microsoft, de cerca de 6 GB.",
+                "Microsoft's C++ compiler isn't installed",
+                "The game is compiled on your PC. Use \"Install build tools\" on the Build tools step: a free download from Microsoft, about 6 GB."}},
+            {"no_cpp_tools", {"O Visual Studio está sem as ferramentas de C++",
+                "Use \"Instalar ferramentas de compilação\" na etapa Ferramentas ou, no Visual Studio Installer, escolha Modificar e marque \"Desenvolvimento para desktop com C++\".",
+                "Visual Studio has no C++ tools",
+                "Use \"Install build tools\" on the Build tools step, or in the Visual Studio Installer choose Modify and tick \"Desktop development with C++\"."}},
+            {"no_sdk", {"Falta o SDK do Windows",
+                "Use \"Instalar ferramentas de compilação\" na etapa Ferramentas ou, no Visual Studio Installer, escolha Modificar e marque um SDK do Windows 11.",
+                "The Windows SDK is missing",
+                "Use \"Install build tools\" on the Build tools step, or in the Visual Studio Installer choose Modify and tick a Windows 11 SDK."}},
+            {"no_cmake", {"Falta o CMake",
+                "Use \"Instalar ferramentas de compilação\" na etapa Ferramentas: ele vem com o compilador.",
+                "CMake is missing",
+                "Use \"Install build tools\" on the Build tools step: it comes with the compiler."}},
+            {"no_files", {"Faltam os arquivos do jogo",
+                "Escolha a sua cópia para Android (.apk) e a do iPad (.ipa) na etapa Arquivos.",
+                "The game's files are missing",
+                "Choose your Android (.apk) and iPad (.ipa) copies on the Game files step."}},
+            {"wrong_android", {"Esta cópia para Android não serve",
+                "Escolha o APK da versão 2.4.379 com a parte de 64 bits (arm64-v8a).",
+                "This Android copy doesn't work",
+                "Choose the APK of version 2.4.379 with its 64-bit part (arm64-v8a)."}},
+            {"wrong_ipad", {"Este arquivo do iPad não serve",
+                "Escolha o .ipa de GTA: Liberty City Stories para iPad.",
+                "This iPad file doesn't work",
+                "Choose the .ipa of GTA: Liberty City Stories for iPad."}},
+            {"damaged_file", {"O arquivo está danificado",
+                "Copie ou baixe o arquivo de novo e tente outra vez.",
+                "The file is damaged",
+                "Copy or download the file again, then retry."}},
+            {"configure_failed", {"A preparação da compilação falhou",
+                "Abra o registro para ver os detalhes ou gere um relatório para pedir ajuda.",
+                "Setting up the build failed",
+                "Open the log for the details, or make a report to ask for help."}},
+            {"build_failed", {"A compilação falhou",
+                "Abra o registro para ver os detalhes ou gere um relatório para pedir ajuda.",
+                "The build failed",
+                "Open the log for the details, or make a report to ask for help."}},
+            {"disk_full", {"O disco está cheio",
+                "Libere espaço e tente de novo: continua de onde parou.",
+                "The drive is full",
+                "Free some space and try again: it continues where it stopped."}},
+            {"path_too_long", {"Um caminho é longo demais para o Windows",
+                "Mova a pasta inteira para um lugar curto, como C:\\Jogos\\LCS, e compile de novo.",
+                "A path is too long for Windows",
+                "Move the whole folder somewhere short, like C:\\Games\\LCS, and build again."}},
+            {"file_locked", {"Um arquivo estava em uso",
+                "Costuma ser um antivírus ou uma pasta sincronizada com a nuvem. Tente de novo; se continuar, tire a pasta do OneDrive ou adicione-a às exclusões do antivírus.",
+                "A file was in use",
+                "Often an antivirus or a cloud-synced folder. Try again; if it keeps happening, move the folder out of OneDrive or add it to the antivirus's exclusions."}},
+            {"out_of_memory", {"Faltou memória",
+                "Feche outros programas e compile de novo: continua de onde parou.",
+                "The PC ran out of memory",
+                "Close other programs and build again: it continues where it stopped."}},
+            {"game_running", {"O jogo está aberto",
+                "Feche o jogo e tente de novo.",
+                "The game is running",
+                "Quit the game and try again."}},
+            {"cpu_unsupported", {"Este processador é antigo demais para o jogo",
+                "O jogo precisa de um processador de 64 bits com SSE4.",
+                "This processor is too old for the game",
+                "The game needs a 64-bit processor with SSE4."}},
+            {"elevation_denied", {"O instalador não teve permissão",
+                "Instalar as ferramentas exige permissão de administrador: aceite o aviso do Windows.",
+                "The installer wasn't allowed to run",
+                "Installing the build tools needs administrator rights: accept the Windows prompt."}},
+            {"install_failed", {"O instalador não terminou",
+                "Tente de novo ou instale as \"Ferramentas de Build para Visual Studio\" pelo site visualstudio.microsoft.com, com \"Desenvolvimento para desktop com C++\".",
+                "The installer didn't finish",
+                "Run it again, or install \"Build Tools for Visual Studio\" from visualstudio.microsoft.com with \"Desktop development with C++\"."}},
+            {"reboot_needed", {"Reinicie o Windows para concluir",
+                "O instalador precisa de uma reinicialização antes que as ferramentas funcionem.",
+                "Restart Windows to finish",
+                "The installer needs a restart before the tools work."}},
+            {"python_failed", {"Uma ferramenta não rodou",
+                "O Python parou com um erro: abra os detalhes.",
+                "A tool could not run",
+                "Python stopped with an error: open the details."}},
+            {"shader_cache_failed", {"O cache de shaders não foi preenchido",
+                "O jogo parou antes do fim do percurso. Os shaders ainda entram no cache enquanto você joga.",
+                "The shader cache wasn't filled",
+                "The game stopped before the end of the tour. Shaders are still added to the cache while playing."}},
+            {"git_checkout", {"Esta pasta é um clone do git",
+                "Atualize com git pull e compile de novo.",
+                "This is a git checkout",
+                "Update it with git pull, then build again."}},
+            {"build_dir_refused", {"Esta pasta não pode ser usada",
+                "Escolha outra pasta para a compilação.",
+                "That folder can't be used",
+                "Choose another folder for the build."}},
+            {"no_saves", {"Ainda não há jogos salvos",
+                "Salve o jogo uma vez antes de fazer o backup.",
+                "There are no saved games yet",
+                "Save the game once before backing up."}},
+            {"no_backup", {"Este backup não pode ser usado",
+                "Escolha outro backup da lista.",
+                "That backup can't be used",
+                "Choose another backup from the list."}},
+            {"network", {"Sem conexão",
+                "Confira a internet e tente de novo.",
+                "No connection",
+                "Check the internet connection and try again."}},
+            {"update_incomplete", {"A atualização não trocou todos os arquivos",
+                "Algo os mantinha abertos, em geral um antivírus ou uma pasta sincronizada. Feche o jogo e atualize de novo.",
+                "The update couldn't replace every file",
+                "Something held some of them open, often an antivirus or a cloud-synced folder. Close the game and update again."}},
         };
 #ifndef _WIN32
-        // the same codes where Linux needs other words, and its own (tools/build.py --install-deps, doctor.py)
-        const std::map<std::string, ErrorHelp> kLinuxErrors = {
-            {"missing_packages", {"Packages the build needs are missing",
-                                  "Use \"Install packages\" on the Build tools step (it asks for your password), or "
-                                  "\"Install in a terminal\"."}},
-            {"no_polkit", {"No password prompt could be shown",
-                           "Use \"Install in a terminal\" on the Build tools step: the command runs there and asks "
-                           "for your password."}},
-            {"elevation_denied", {"The password prompt was cancelled",
-                                  "Installing packages needs your password: use \"Install packages\" again and enter it."}},
-            {"install_failed", {"The package manager didn't finish",
-                                "Open the log for its message. Another update running at the same time locks it: try "
-                                "again once that is done, or use \"Install in a terminal\"."}},
-            {"file_locked", {"A file was locked", "Something else held a file of the build. Build again."}},
-            {"file_dates", {"Files are dated in the future",
-                            "Some files in the folder are newer than the PC's clock, so the build keeps starting over. "
-                            "Check the clock and time zone, then build again."}},
-            {"out_of_memory", {"The PC ran out of memory",
-                               "Close other programs and build again; it continues where it stopped."}},
+        // the same codes where Linux needs other words, and its own (tools/linux_packages.py)
+        const std::map<std::string, ErrorText> kLinuxErrors = {
+            {"missing_packages", {"Faltam pacotes para compilar",
+                "Use \"Instalar pacotes\" na etapa Ferramentas (pede sua senha) ou \"Instalar num terminal\".",
+                "Packages the build needs are missing",
+                "Use \"Install packages\" on the Build tools step (it asks for your password), or \"Install in a terminal\"."}},
+            {"no_polkit", {"Não foi possível pedir a senha",
+                "Use \"Instalar num terminal\" na etapa Ferramentas: o comando roda lá e pede sua senha.",
+                "No password prompt could be shown",
+                "Use \"Install in a terminal\" on the Build tools step: the command runs there and asks for your password."}},
+            {"elevation_denied", {"O pedido de senha foi cancelado",
+                "Instalar pacotes exige sua senha: use \"Instalar pacotes\" de novo.",
+                "The password prompt was cancelled",
+                "Installing packages needs your password: use \"Install packages\" again and enter it."}},
+            {"install_failed", {"O gerenciador de pacotes não terminou",
+                "Veja a mensagem nos detalhes. Outra atualização ao mesmo tempo o bloqueia: tente depois ou use \"Instalar num terminal\".",
+                "The package manager didn't finish",
+                "Open the details for its message. Another update running at the same time locks it: try again later, or use \"Install in a terminal\"."}},
         };
 #endif
-        const ErrorHelp kUnknown = {"Something went wrong", "Open the log for the details, or copy a report for help."};
+        const ErrorText kUnknown = {"Algo deu errado", "Veja os detalhes ou gere um relatório para pedir ajuda.",
+                                    "Something went wrong", "Open the details, or make a report to ask for help."};
     }
 
-    const ErrorHelp &errorHelp(const std::string &code)
+    ErrorHelp errorHelp(const std::string &code, bool pt)
     {
+        const ErrorText *text = &kUnknown;
+        if (const auto it = kErrors.find(code); it != kErrors.end())
+            text = &it->second;
 #ifndef _WIN32
         if (const auto it = kLinuxErrors.find(code); it != kLinuxErrors.end())
-            return it->second;
+            text = &it->second;
 #endif
-        const auto it = kErrors.find(code);
-        return it == kErrors.end() ? kUnknown : it->second;
+        return pt ? ErrorHelp{text->titlePt, text->fixPt} : ErrorHelp{text->title, text->fix};
     }
 
     bool App::init(std::string &error)
@@ -188,12 +236,12 @@ namespace launcher
         // a Linux AppImage: the release's files are in the image next to the launcher (usr/bin -> usr/share), and the
         // game is built in a folder of its own they are copied to
         if (root.empty())
-        if (const fs::path files = exePath().parent_path().parent_path() / "share" / "vcs-recomp" / "release";
+        if (const fs::path files = exePath().parent_path().parent_path() / "share" / "lcs-recomp" / "release";
             fs::is_regular_file(files / "RELEASE.json"))
         {
             payload = files;
-            const char *dir = std::getenv("VCS_INSTALL_DIR");
-            root = dir && *dir ? pathFrom(dir) : knownFolder(Folder::LocalAppData) / "VCSRecomp" / "install";
+            const char *dir = std::getenv("LCS_INSTALL_DIR");
+            root = dir && *dir ? pathFrom(dir) : knownFolder(Folder::LocalAppData) / "LCSRecomp" / "install";
         }
 #endif
         // the repository: the exe's folder (a release, or a clone after build.py --launcher), or one above it
@@ -207,77 +255,17 @@ namespace launcher
             if (dir == dir.parent_path())
                 break;
         }
-#ifdef _WIN32
-        // Standalone single-EXE GitHub release: if tools/build.py isn't next to VCSLauncher.exe, check if this .exe
-        // carries an appended ZIP payload (trailer: 8-byte uint64 zip_size + 18-byte magic "VCSREC_ZIP_PAYLOAD") or
-        // if a previously extracted engine folder already exists in %LOCALAPPDATA%\VCSRecomp\engine.
-        if (root.empty())
-        {
-            const fs::path engineDir = knownFolder(Folder::LocalAppData) / "VCSRecomp" / "engine";
-            std::ifstream selfIn(exePath(), std::ios::binary | std::ios::ate);
-            if (selfIn)
-            {
-                const std::streamoff totalSize = selfIn.tellg();
-                constexpr const char kMagic[18] = {'V','C','S','R','E','C','_','Z','I','P','_','P','A','Y','L','O','A','D'};
-                if (totalSize > 32)
-                {
-                    selfIn.seekg(totalSize - 26);
-                    uint64_t zipSize = 0;
-                    char magic[18] = {};
-                    selfIn.read(reinterpret_cast<char *>(&zipSize), 8);
-                    selfIn.read(magic, 18);
-                    if (std::memcmp(magic, kMagic, 18) == 0 && zipSize > 0 &&
-                        static_cast<std::streamoff>(zipSize + 26) < totalSize)
-                    {
-                        std::error_code ec;
-                        const fs::path stampFile = engineDir / ".payload_size";
-                        const std::string expectedStamp = std::to_string(zipSize);
-                        const bool alreadyExtracted =
-                            fs::is_regular_file(engineDir / "tools" / "build.py", ec) &&
-                            trim(readFile(stampFile)) == expectedStamp;
-                        if (!alreadyExtracted)
-                        {
-                            fs::create_directories(engineDir, ec);
-                            const fs::path tempZip = engineDir / "_payload_extract.zip";
-                            selfIn.seekg(totalSize - 26 - static_cast<std::streamoff>(zipSize));
-                            std::ofstream zipOut(tempZip, std::ios::binary | std::ios::trunc);
-                            std::vector<char> buf(65536);
-                            uint64_t rem = zipSize;
-                            while (rem > 0 && selfIn && zipOut)
-                            {
-                                const size_t chunk = static_cast<size_t>(std::min<uint64_t>(rem, buf.size()));
-                                selfIn.read(buf.data(), static_cast<std::streamsize>(chunk));
-                                zipOut.write(buf.data(), static_cast<std::streamsize>(chunk));
-                                rem -= chunk;
-                            }
-                            zipOut.close();
-                            Process::Options tarOpts;
-                            tarOpts.cwd = engineDir;
-                            Process tarProc;
-                            std::string tarErr;
-                            if (tarProc.start({"tar.exe", "-xf", pathText(tempZip), "-C", pathText(engineDir)}, tarOpts, tarErr))
-                                tarProc.wait();
-                            fs::remove(tempZip, ec);
-                            std::ofstream(stampFile, std::ios::binary | std::ios::trunc) << expectedStamp;
-                        }
-                    }
-                }
-            }
-            if (fs::is_regular_file(engineDir / "tools" / "build.py"))
-                root = engineDir;
-        }
-#endif
         if (root.empty())
         {
             error = std::string(os::kLauncherExe) + " must stay in the game's folder, next to tools and src (it builds the "
-                    "game from there). It was started from " + pathText(exePath().parent_path());
+                    "game from there). Extract the whole download first. It was started from " + pathText(exePath().parent_path());
             return false;
         }
-        // the build folder as the tools see it (toolchain.BUILD): VCS_BUILD_DIR, else .vcs-build-dir, else build/
+        // the build folder as the tools see it (common.BUILD): LCS_BUILD_DIR, else .lcs-build-dir, else build/
         build = root / "build";
-        if (const char *env = std::getenv("VCS_BUILD_DIR"); env && *env)
+        if (const char *env = std::getenv("LCS_BUILD_DIR"); env && *env)
             build = pathFrom(env);
-        else if (const std::string chosen = trim(readFile(root / ".vcs-build-dir")); !chosen.empty())
+        else if (const std::string chosen = trim(readFile(root / ".lcs-build-dir")); !chosen.empty())
             build = pathFrom(chosen);
         {
             // an update replaces the running launcher by renaming it (tools/update.py set_aside): gone now
@@ -351,8 +339,7 @@ namespace launcher
 
     void App::loadFolder()
     {
-        // the scripts every button runs: all there, or the folder doesn't match this launcher - a release made from the
-        // last commit while the launcher was built from newer, uncommitted code, or files lost on the way
+        // the scripts every button runs: all there, or the folder isn't a whole release (files lost on the way)
         {
             std::string missing;
             int count = 0;
@@ -364,9 +351,7 @@ namespace launcher
                 }
             if (count)
                 toolsProblem = "The launcher's scripts are missing from " + std::string(os::kTools) + " (" + missing +
-                               "), so nothing can be checked. Download the release again. If you made this release "
-                               "yourself, its scripts are older than the launcher: tools/release.py packages the last "
-                               "commit - commit first, or make it with --worktree.";
+                               "), so nothing can be checked. Download the release again.";
         }
 
         // VERSION (the repository's, or the one a release wrote); a clone adds its commit, since the same number
@@ -445,7 +430,7 @@ namespace launcher
         argv.insert(argv.end(), {"-I", toolPath(root, "doctor.py"), "--json"});
         Process::Options options;
         options.cwd = root;
-        options.env = {{"PYTHONUTF8", "1"}, {"PYTHONIOENCODING", "utf-8"}};
+        options.env = {{"LCS_LANG", settings.language}, {"PYTHONUTF8", "1"}, {"PYTHONIOENCODING", "utf-8"}};
         m_doctor = std::make_unique<Process>();
         m_doctorOut.clear();
         std::string error;
@@ -534,9 +519,7 @@ namespace launcher
         if (bench || gameRunning || (busy() && task->kind == "shader_cache"))
             return false;
         std::error_code ec;
-        fs::path exe = root / os::kGameExe;
-        if (!fs::is_regular_file(exe, ec))
-            exe = build / "bin" / "Release" / os::kGameExe;
+        const fs::path exe = root / os::kGameExe;
         if (!fs::is_regular_file(exe, ec))
         {
             error = isPt() ? "Compile o jogo antes de medir." : "Build the game first.";
@@ -566,10 +549,10 @@ namespace launcher
 
     void App::handleLine(Task &t, const std::string &line)
     {
-        if (line.rfind(kEventPrefix, 0) == 0 || line.rfind(kEventPrefixLcs, 0) == 0)
+        if (line.rfind(kEventPrefix, 0) == 0)
         {
             bool ok = false;
-            const Json e = Json::parse(std::string_view(line).substr(5), &ok);
+            const Json e = Json::parse(std::string_view(line).substr(kEventPrefix.size()), &ok);
             if (!ok)
                 return;
             if (e.has("stage"))
@@ -580,6 +563,7 @@ namespace launcher
                 t.done = t.total = 0;
                 t.eta = -1;
                 t.note.clear();
+                t.log.push_back("== " + e["title"].str());
             }
             if (e.has("progress"))
             {
@@ -635,11 +619,9 @@ namespace launcher
             loadSettings();
             gameConfig.loadIni(iniPath());
             gameConfig.scanMods(root, build);
-            say(t.result["old_built"].boolean()
-                    ? "Build folder changed. The game is built again there; the old folder can be deleted afterwards: " +
-                          t.result["previous"].str()
-                    : "Build folder changed: " + t.result["path"].str());
+            say((isPt() ? "Pasta de compilação: " : "Build folder: ") + t.result["path"].str());
             task.reset();
+            runNext();
             refresh();
             return;
         }
@@ -649,45 +631,57 @@ namespace launcher
             say(isPt() ? "Cache de shaders pronto: " + std::to_string(st.shaders) + " shaders."
                        : "Shader cache ready: " + std::to_string(st.shaders) + " shaders.");
         }
-        if (t.kind == "build" && t.ok())
-        {
-            std::error_code ec;
-            if (!fs::equivalent(build, root / "build", ec) && fs::is_directory(root / "modloader", ec) &&
-                !fs::exists(build / "modloader", ec))
-            {
-                fs::copy(root / "modloader", build / "modloader", fs::copy_options::recursive | fs::copy_options::skip_existing, ec);
-            }
-        }
         if (t.kind == "backup_list" && t.ok())
             backups = t.result["backups"];
-        if (t.kind == "rip_list" && t.ok())
-            drives = t.result["drives"];
         if ((t.kind == "update_check") && t.ok())
+        {
             updateInfo = t.result;
+            offerUpdate = updateInfo["newer"].boolean();
+        }
         if (t.kind == "update" && t.ok() && t.result["restart"].boolean())
         {
             updatedTo = t.result["version"].str(); // in place: this launcher is the old one until it restarts
             updateInfo = Json();
         }
-        if (t.kind == "extract" && t.ok())
+        if (t.kind == "extract")
         {
-            chooseAndroid(androidPath, true);
-            chooseIpad(ipaPath, true);
-            say(isPt() ? "Assets extraídos e verificados com sucesso!" : "Assets extracted and verified!");
+            gameFiles.android = checkAndroidSource(root, {}, isPt());
+            gameFiles.ipad = checkIpadSource(root, {}, isPt());
+            if (t.ok())
+                say(isPt() ? "Arquivos do jogo copiados e conferidos." : "The game's files are copied and checked.");
         }
         if (t.kind == "backup" && t.ok())
-            say("Saves backed up: " + t.result["path"].str());
+            say((isPt() ? "Backup dos jogos salvos: " : "Saves backed up: ") + t.result["name"].str());
         if (t.kind == "restore" && t.ok())
-            say("Saves restored (the card before it was backed up too)");
+            say(isPt() ? "Jogos salvos restaurados. Os de antes também foram guardados num backup."
+                       : "Saves restored. The ones from before are in a backup too.");
         if (t.kind == "update_check" && t.ok() && !updateQuiet && !t.result["newer"].boolean())
-            say(t.result["message"].str().empty() ? "You have the latest release." : t.result["message"].str());
+        {
+            say(t.result["message"].str());
+            if (updateThenBuild && doctorDone && !doctor["build"]["current"].boolean())
+                m_next.push_back([this] { startBuild(); });
+        }
+        if (t.kind == "update_check")
+            updateThenBuild = false;
         // a quiet check that found nothing new, or failed, leaves no trace
         if (t.kind == "update_check" && updateQuiet && (!t.ok() || !t.result["newer"].boolean()))
             task.reset();
-        else if ((t.kind == "backup_list" || t.kind == "rip_list" || t.kind == "update_check" || t.kind == "backup" ||
-                  t.kind == "restore") && t.ok())
+        else if ((t.kind == "backup_list" || t.kind == "update_check" || t.kind == "backup" || t.kind == "restore" ||
+                  t.kind == "extract") && t.ok())
             task.reset(); // their results show elsewhere
+        if (task && !task->ok())
+            m_next.clear(); // what was to follow needed this one
+        runNext();
         refresh();
+    }
+
+    void App::runNext()
+    {
+        if (busy() || m_next.empty())
+            return;
+        const std::function<void()> next = std::move(m_next.front());
+        m_next.pop_front();
+        next();
     }
 
     void App::runTool(const std::string &kind, const std::string &title, const std::vector<std::string> &args)
@@ -703,8 +697,8 @@ namespace launcher
         argv.insert(argv.end(), args.begin(), args.end());
         Process::Options options;
         options.cwd = root;
-        options.env = {{"VCS_PROGRESS", "json"}, {"PYTHONUTF8", "1"}, {"PYTHONIOENCODING", "utf-8"},
-                       {"PYTHONUNBUFFERED", "1"}};
+        options.env = {{"LCS_PROGRESS", "json"}, {"LCS_LANG", settings.language}, {"PYTHONUTF8", "1"},
+                       {"PYTHONIOENCODING", "utf-8"}, {"PYTHONUNBUFFERED", "1"}};
         task->process = std::make_unique<Process>();
         std::string error;
         if (!task->process->start(argv, options, error))
@@ -716,76 +710,88 @@ namespace launcher
         }
     }
 
-    void App::startBuild()
+    void App::startBuild(bool copyFiles)
     {
+        if (busy())
+            return;
+        // files found but not copied yet: first those
+        if (copyFiles && extractMissing())
+        {
+            m_next.push_back([this] { startBuild(false); });
+            return;
+        }
         std::vector<std::string> args = {toolPath(root, "build.py")};
-        if (settings.opt == "none")
-            args.push_back("--quick");
-        else if (!settings.opt.empty())
+        if (!settings.opt.empty())
             args.insert(args.end(), {"--opt", settings.opt});
-        runTool("build", isPt() ? "Compilando GTA: Liberty City Stories (lcs.exe)" : "Building GTA: Liberty City Stories (lcs.exe)", args);
+        runTool("build", isPt() ? "Compilando o jogo" : "Building the game", args);
         if (busy())
             keepAwake(true);
     }
 
     void App::startBuildTo(const fs::path &targetDir)
     {
-        if (!targetDir.empty())
+        std::error_code ec;
+        if (targetDir.empty() || targetDir == build || fs::equivalent(targetDir, build, ec))
         {
-            std::error_code ec;
-            fs::path resolved = targetDir;
-            if (fs::equivalent(targetDir, root, ec) || fs::equivalent(targetDir, root / "build", ec))
-            {
-                resolved = root / "build";
-                fs::remove(root / ".lcs-build-dir", ec);
-            }
-            else
-            {
-                fs::create_directories(resolved, ec);
-                std::ofstream ptr(root / ".lcs-build-dir", std::ios::binary | std::ios::trunc);
-                ptr << pathText(resolved) << "\n";
-            }
-            build = resolved;
+            startBuild();
+            return;
         }
-        startBuild();
+        m_next.push_back([this] { startBuild(); });
+        startBuildDirSet(targetDir);
+    }
+
+    bool App::extractMissing()
+    {
+        std::vector<fs::path> files;
+        if (!gameFiles.android.extracted && !gameFiles.android.archivePath.empty())
+            files.push_back(gameFiles.android.archivePath);
+        if (!gameFiles.ipad.extracted && !gameFiles.ipad.ipaPath.empty())
+            files.push_back(gameFiles.ipad.ipaPath);
+        for (const fs::path &file : files)
+            startExtractAsset(file);
+        return !files.empty();
     }
 
     void App::startInstallTools()
     {
 #ifdef _WIN32
-        runTool("tools", "Installing the build tools", {toolPath(root, "setup_vs.py"), "install"});
+        runTool("tools", isPt() ? "Instalando as ferramentas de compilação" : "Installing the build tools", {toolPath(root, "setup_vs.py"), "install"});
 #else
         // the distribution's packages, through pkexec (the desktop's password prompt): build.py --install-deps
-        runTool("tools", "Installing the packages the build needs",
-                {toolPath(root, "build.py"), "--install-deps", "--progress", "json"});
+        runTool("tools", isPt() ? "Instalando os pacotes da compilação" : "Installing the packages the build needs",
+                {toolPath(root, "build.py"), "--install-deps"});
 #endif
     }
 
-    void App::startBackup() { runTool("backup", "Backing up your saves", {toolPath(root, "backup.py"), "create"}); }
+    void App::startBackup() { runTool("backup", isPt() ? "Fazendo backup dos jogos salvos" : "Backing up your saves", {toolPath(root, "backup.py"), "create"}); }
 
-    void App::startBackupList() { runTool("backup_list", "Listing backups", {toolPath(root, "backup.py"), "list"}); }
+    void App::startBackupList() { runTool("backup_list", isPt() ? "Listando os backups" : "Listing backups", {toolPath(root, "backup.py"), "list"}); }
 
     void App::startRestore(const std::string &name)
     {
-        runTool("restore", "Restoring saves", {toolPath(root, "backup.py"), "restore", name});
+        runTool("restore", isPt() ? "Restaurando os jogos salvos" : "Restoring saves", {toolPath(root, "backup.py"), "restore", name});
     }
 
-    void App::startReport() { runTool("report", "Making a report", {toolPath(root, "report.py")}); }
+    void App::startReport() { runTool("report", isPt() ? "Gerando um relatório" : "Making a report", {toolPath(root, "report.py")}); }
 
     void App::startUpdateCheck(bool quiet)
     {
         updateQuiet = quiet;
-        runTool("update_check", "Checking for updates", {toolPath(root, "update.py"), "check"});
+        runTool("update_check", isPt() ? "Procurando atualizações" : "Checking for updates", {toolPath(root, "update.py"), "check"});
     }
 
-    void App::startUpdate() { runTool("update", "Updating", {toolPath(root, "update.py"), "apply"}); }
+    void App::startUpdate() { runTool("update", isPt() ? "Atualizando" : "Updating", {toolPath(root, "update.py"), "apply"}); }
 
-    void App::startAutoUpdateBuild()
+    void App::startUpdateAndBuild()
     {
-        std::vector<std::string> args = {toolPath(root, "build.py"), "--quick"};
-        runTool("auto_update", isPt() ? "Atualizando e recompilando a build (lcs.exe)" : "Updating and rebuilding (lcs.exe)", args);
-        if (busy())
-            keepAwake(true);
+        // a release: the newest one is offered (Dialog::Update), or this one is built if it isn't; a clone: git's job
+        if (canUpdate() && fs::is_regular_file(root / "RELEASE.json"))
+        {
+            updateThenBuild = true;
+            startUpdateCheck(false);
+        }
+        else
+            startBuild();
     }
 
     void App::startShaderCacheBuild()
@@ -797,9 +803,7 @@ namespace launcher
         task->title = isPt() ? "Aquecendo o cache de shaders" : "Warming up the shader cache";
         task->startTime = m_now;
         std::error_code ec;
-        fs::path exe = root / os::kGameExe;
-        if (!fs::is_regular_file(exe, ec))
-            exe = build / "bin" / "Release" / os::kGameExe;
+        const fs::path exe = root / os::kGameExe;
         std::string error;
         if (!fs::is_regular_file(exe, ec))
             error = isPt() ? "Compile o jogo antes de aquecer o cache." : "Build the game first.";
@@ -824,12 +828,12 @@ namespace launcher
     void App::startBuildDirCheck(const fs::path &path)
     {
         buildDirCheck = Json();
-        runTool("build_dir_check", "Checking the folder", {toolPath(root, "build_dir.py"), "check", pathText(path)});
+        runTool("build_dir_check", isPt() ? "Conferindo a pasta" : "Checking the folder", {toolPath(root, "build_dir.py"), "check", pathText(path)});
     }
 
     void App::startBuildDirSet(const fs::path &path)
     {
-        runTool("build_dir_set", "Changing the build folder", {toolPath(root, "build_dir.py"), "set", pathText(path)});
+        runTool("build_dir_set", isPt() ? "Trocando a pasta de compilação" : "Changing the build folder", {toolPath(root, "build_dir.py"), "set", pathText(path)});
     }
 
     bool App::buildCustom() const
@@ -838,26 +842,18 @@ namespace launcher
         return !fs::equivalent(build, root / "build", ec);
     }
 
-    void App::startRipList() { runTool("rip_list", "Looking for discs", {toolPath(root, "rip_disc.py"), "list"}); }
-
-    void App::startRip(const std::string &drive, const fs::path &out)
-    {
-        runTool("rip", "Copying the disc", {toolPath(root, "rip_disc.py"), "rip", drive, pathText(out)});
-        if (busy())
-            keepAwake(true);
-    }
-
     void App::cancelTask()
     {
         if (!busy() || !task->process)
             return;
         task->cancelled = true;
+        m_next.clear();
         task->process->kill();
     }
 
     void App::chooseAndroid(const fs::path &path, bool byScan)
     {
-        AndroidSourceResult result = checkAndroidSource(root, path);
+        AndroidSourceResult result = checkAndroidSource(root, path, isPt());
         if (byScan && !result.ok && androidChecked && gameFiles.android.ok)
             return;
         if (!path.empty())
@@ -866,34 +862,30 @@ namespace launcher
             androidPath = result.libGamePath;
         gameFiles.android = result;
         androidChecked = true;
-        androidFound = byScan;
         if (result.ok && !path.empty())
             writeKeyToIni("android", pathText(path));
-        if (!byScan && result.needsExtract && !result.archivePath.empty())
+        if (!byScan && result.ok && !result.archivePath.empty()) // picked by hand: copied even over an older copy
             startExtractAsset(result.archivePath);
-        if (!byScan)
+        else if (!byScan)
             refresh();
     }
 
     void App::chooseIpad(const fs::path &path, bool byScan)
     {
-        IpadSourceResult result = checkIpadSource(root, path);
+        IpadSourceResult result = checkIpadSource(root, path, isPt());
         if (byScan && !result.ok && ipadChecked && gameFiles.ipad.ok)
             return;
         if (!path.empty())
             ipaPath = path;
         else if (!result.ipaPath.empty())
             ipaPath = result.ipaPath;
-        else if (!result.extractedDir.empty())
-            ipaPath = result.extractedDir;
         gameFiles.ipad = result;
         ipadChecked = true;
-        ipadFound = byScan;
-        if (result.ok && !result.ipaPath.empty())
-            writeKeyToIni("ipa", pathText(result.ipaPath));
-        if (!byScan && result.needsExtract && !result.ipaPath.empty())
+        if (result.ok && !path.empty())
+            writeKeyToIni("ipa", pathText(path));
+        if (!byScan && result.ok && !result.ipaPath.empty())
             startExtractAsset(result.ipaPath);
-        if (!byScan)
+        else if (!byScan)
             refresh();
     }
 
@@ -941,7 +933,12 @@ namespace launcher
     {
         if (path.empty())
             return;
-        runTool("extract", isPt() ? "Extraindo assets do jogo" : "Extracting game assets",
+        if (busy()) // the other file, dropped together with it
+        {
+            m_next.push_back([this, path] { startExtractAsset(path); });
+            return;
+        }
+        runTool("extract", isPt() ? "Copiando os arquivos do jogo" : "Copying the game's files",
                 {toolPath(root, "extract_assets.py"), "--file", pathText(path)});
     }
 
@@ -985,12 +982,10 @@ namespace launcher
             return false;
         }
         std::error_code ec;
-        fs::path exe = root / os::kGameExe;
-        if (!fs::is_regular_file(exe, ec))
-            exe = build / "bin" / "Release" / os::kGameExe;
+        const fs::path exe = root / os::kGameExe;
         if (!fs::is_regular_file(exe, ec))
         {
-            error = std::string(os::kBuildGame) + " not found: build the game first";
+            error = isPt() ? "Compile o jogo primeiro." : "Build the game first.";
             return false;
         }
         gameLog = build / "run" / "launcher_game.log";
@@ -1016,7 +1011,7 @@ namespace launcher
         // Linux: the AppImage file (update.py renamed the new one over it; the old image stays mounted until we end)
         if (const char *appimage = std::getenv("APPIMAGE"); appimage && *appimage && !payload.empty())
             return pathFrom(appimage);
-        // Windows: the release's launcher, written fresh by update.py (this one runs as VCSLauncher.exe.old)
+        // Windows: the release's launcher, written fresh by update.py (this one runs as LCSLauncher.exe.old)
         return root / os::kLauncherExe;
     }
 
@@ -1044,40 +1039,31 @@ namespace launcher
 
     std::string App::gameExitText() const
     {
+        if (gameExit == 0)
+            return "";
         const unsigned code = static_cast<unsigned>(gameExit);
-        switch (gameExit)
-        {
-        case 0: return "";
-        case 2: return "The game found no disc image. Choose your disc again.";
-        case 3: return "The game could not read the disc image (moved, or on a drive that's gone?).";
-        case 4: return "The game says these are not the supported files (GTA: Liberty City Stories, Android and iPad).";
-        case 5: return "The game could not start its window, graphics or sound. Update the graphics driver; "
-                       "the log has the details.";
-        default: break;
-        }
-#ifndef _WIN32
-        // a death by signal N is 128 + N (model/process_posix.cpp)
-        if (gameExit > 128 && gameExit < 128 + 32)
-        {
-            const int sig = gameExit - 128;
-            const char *what = sig == 11 ? "segmentation fault" : sig == 4 ? "illegal instruction - built for a newer processor?"
-                             : sig == 6  ? "aborted" : sig == 7 ? "bus error" : sig == 8 ? "arithmetic error"
-                             : sig == 9  ? "killed - out of memory?" : nullptr;
-            if (sig == 15 || sig == 2 || sig == 1)
-                return "The game was stopped from outside (signal " + std::to_string(sig) + ").";
-            const std::string name = what ? std::string(what) : "signal " + std::to_string(sig);
-            return "The game crashed (" + name + "). The log has the details: please copy a report.";
-        }
-#endif
-        if (code == 0xC0000005u)
-            return "The game crashed (access violation). The log has the details: please copy a report.";
+        std::string what = std::to_string(gameExit);
+#ifdef _WIN32
         if (code >= 0xC0000000u)
         {
             char hex[16];
             std::snprintf(hex, sizeof(hex), "0x%08X", code);
-            return std::string("The game crashed (") + hex + "). The log has the details: please copy a report.";
+            what = hex;
         }
-        return "The game stopped with an error (code " + std::to_string(gameExit) + "). The log has the details.";
+#else
+        if (gameExit > 128 && gameExit < 128 + 32) // a death by signal N is 128 + N (model/process_posix.cpp)
+        {
+            const int sig = gameExit - 128;
+            if (sig == 15 || sig == 2 || sig == 1)
+                return ""; // stopped from outside
+            what = "signal " + std::to_string(sig);
+        }
+        (void)code;
+#endif
+        return isPt() ? "O jogo parou com um erro (código " + what + "). Gere um relatório: ele junta os registros e não "
+                        "leva arquivos do jogo nem jogos salvos."
+                      : "The game stopped with an error (code " + what + "). Make a report: it collects the logs, with no "
+                        "game files and no saved games.";
     }
 
     bool App::shortcut(std::string &error)
@@ -1100,7 +1086,7 @@ namespace launcher
     {
         if (const char *dir = std::getenv("LCS_DATA_DIR"); dir && *dir)
             return pathFrom(dir);
-        return root / "gtalcs" / "saves";
+        return root / "gtalcs" / "userdata";
     }
 
     std::string App::next() const
@@ -1110,8 +1096,8 @@ namespace launcher
         if (doctorFailed())
             return "recheck";
         const std::string n = doctor["next"].str();
-        if (n == "disc")
-            return doctorDone ? "build" : "";
+        if (n == "disc" && !(gameFiles.android.extracted && gameFiles.ipad.extracted))
+            return doctor["compiler"]["ok"].boolean() ? "build" : "tools"; // found; copied when the build starts
         return n;
     }
 
@@ -1129,7 +1115,7 @@ namespace launcher
                 const std::string key = trim(line.substr(0, eq)), value = trim(line.substr(eq + 1));
                 if (key == "after_launch" && (value == "minimize" || value == "close" || value == "stay"))
                     settings.afterLaunch = value;
-                else if (key == "opt" && (value.empty() || value == "lto" || value == "none" || value == "pgo"))
+                else if (key == "opt" && (value.empty() || value == "lto" || value == "quick"))
                     settings.opt = value;
                 else if (key == "check_updates")
                     settings.checkUpdates = value == "1";
@@ -1161,7 +1147,7 @@ namespace launcher
             std::error_code ec;
             fs::create_directories(iniPath.parent_path(), ec);
             std::ofstream out(iniPath, std::ios::trunc | std::ios::binary);
-            out << "# the launcher's own settings (the game's are in vcs.ini)\n"
+            out << "# the launcher's own settings (the game's are in lcs.ini)\n"
                 << "after_launch=" << settings.afterLaunch << "\n"
                 << "opt=" << settings.opt << "\n"
                 << "check_updates=" << (settings.checkUpdates ? 1 : 0) << "\n"

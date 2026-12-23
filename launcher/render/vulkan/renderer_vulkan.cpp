@@ -8,9 +8,9 @@
 //   until the last frame is on screen before reading input (DXGI's latency waitable at one frame); without it, on the
 //   frame's fence. Two frames in flight, each with its own persistently mapped instance buffer: an upload is a memcpy.
 // - The GPU it picks: integrated before discrete (a launcher shouldn't wake a laptop's dGPU), then virtual, then
-//   llvmpipe / lavapipe (CI, VMs: rendererStats.warp). VCS_LAUNCHER_VK_DEVICE=<part of the name> overrides it.
+//   llvmpipe / lavapipe (CI, VMs: rendererStats.warp). LCS_LAUNCHER_VK_DEVICE=<part of the name> overrides it.
 // - A lost device (or Ctrl+Shift+F10) is rebuilt from CPU-side state, the atlas included.
-// - VCS_LAUNCHER_VK_DEBUG=1: the Khronos validation layer, its messages on stderr as [vulkan].
+// - LCS_LAUNCHER_VK_DEBUG=1: the Khronos validation layer, its messages on stderr as [vulkan].
 #include "render/renderer.h"
 
 #include "platform/platform.h"
@@ -341,7 +341,7 @@ namespace render
                     extensions.push_back(name);
                 }
             }
-            const char *debugEnv = std::getenv("VCS_LAUNCHER_VK_DEBUG");
+            const char *debugEnv = std::getenv("LCS_LAUNCHER_VK_DEBUG");
             const bool debug = debugEnv && *debugEnv && *debugEnv != '0';
             if (debug)
             {
@@ -352,13 +352,13 @@ namespace render
                     if (std::strcmp(l.layerName, "VK_LAYER_KHRONOS_validation") == 0)
                         layers.push_back("VK_LAYER_KHRONOS_validation");
                 if (layers.empty())
-                    std::fprintf(stderr, "[vulkan] VCS_LAUNCHER_VK_DEBUG: the validation layer isn't installed\n");
+                    std::fprintf(stderr, "[vulkan] LCS_LAUNCHER_VK_DEBUG: the validation layer isn't installed\n");
                 if (hasExtension(available, VK_EXT_DEBUG_UTILS_EXTENSION_NAME))
                     extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
             }
 
             VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
-            app.pApplicationName = "VCS Launcher";
+            app.pApplicationName = "LCS Launcher";
             app.apiVersion = VK_API_VERSION_1_1;
             VkInstanceCreateInfo info{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
             info.pApplicationInfo = &app;
@@ -425,7 +425,7 @@ namespace render
             vk.vkEnumeratePhysicalDevices(d.instance, &count, nullptr);
             std::vector<VkPhysicalDevice> gpus(count);
             vk.vkEnumeratePhysicalDevices(d.instance, &count, gpus.data());
-            const char *wanted = std::getenv("VCS_LAUNCHER_VK_DEVICE");
+            const char *wanted = std::getenv("LCS_LAUNCHER_VK_DEVICE");
             int bestRank = -1;
             for (VkPhysicalDevice gpu : gpus)
             {

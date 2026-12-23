@@ -58,10 +58,8 @@ saves/
 /perf_last.ini.tmp
 /launcher.ini
 /testwrite
-/perf_bench.ini
 /backups/
 /reports/
-/thumbs/
 /update/
 /.lcs-build-dir
 

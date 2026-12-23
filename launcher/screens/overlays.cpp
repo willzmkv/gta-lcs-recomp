@@ -2,7 +2,6 @@
 // (short messages that rise at the bottom and leave on their own).
 #include "shell.h"
 
-#include "model/os.h"
 #include "model/system.h"
 #include "platform/platform.h"
 
@@ -74,30 +73,34 @@ namespace screens
             const fs::path target = launcher::pathFrom(c["path"].str());
             std::vector<std::pair<std::string, Color>> text = {{c["path"].str(), theme::kText}};
             if (!ok)
-                text.push_back({"Because " + c["problem"].str() + ".", theme::kRed});
+                text.push_back({tr("Motivo: ", "Because ") + c["problem"].str() + ".", theme::kRed});
             else
             {
-                text.push_back({std::string(c["default"].boolean() ? "The default, next to the source. " : "") +
-                                    (c["reused"].boolean() ? "A build folder already there is used again. " : "") +
-                                    gigabytes(c["free_bytes"].num()) + " free on that drive.",
+                text.push_back({std::string(c["default"].boolean() ? tr("A pasta padrão. ", "The default folder. ") : "") +
+                                    (c["reused"].boolean() ? tr("O que já foi compilado nela é aproveitado. ",
+                                                                "What was already built there is used again. ")
+                                                           : "") +
+                                    gigabytes(c["free_bytes"].num()) + tr(" livres nesse disco.", " free on that drive."),
                                 0});
                 for (size_t i = 0; i < c["warnings"].size(); ++i)
                     text.push_back({c["warnings"][i].str(), theme::kAmber});
                 if (!current)
-                {
-                    std::error_code ec;
-                    const bool built = fs::is_regular_file(app.build / launcher::os::kGameExe, ec);
-                    text.push_back({std::string("The game is built again there (10 to 60 minutes, once); your game settings and disc choice come along.") +
-                                        (built ? " The current build stays in " + launcher::pathText(app.build) + " until you delete it." : ""),
+                    text.push_back({tr("Só os arquivos do compilador vão para lá; o jogo continua nesta pasta. A próxima compilação "
+                                       "começa do zero.",
+                                       "Only the compiler's files go there; the game stays in this folder. The next build starts "
+                                       "from scratch."),
                                     0});
-                }
             }
             std::vector<DialogButton> buttons;
             if (ok && !current)
-                buttons.push_back({"Build here", ButtonStyle::Primary, 1});
-            buttons.push_back({"Choose another", ButtonStyle::Secondary, 2});
-            buttons.push_back({ok && current ? "OK" : "Cancel", ButtonStyle::Ghost, 0});
-            const int r = dialogBox(window, t, !ok ? "Can't build there" : current ? "Already building there" : "Build here?", text, buttons);
+                buttons.push_back({tr("Usar esta pasta", "Use this folder"), ButtonStyle::Primary, 1});
+            buttons.push_back({tr("Escolher outra", "Choose another"), ButtonStyle::Secondary, 2});
+            buttons.push_back({ok && current ? "OK" : tr("Cancelar", "Cancel"), ButtonStyle::Ghost, 0});
+            const int r = dialogBox(window, t,
+                                    !ok       ? tr("Não dá para compilar aí", "Can't build there")
+                                    : current ? tr("Já é a pasta de compilação", "Already building there")
+                                              : tr("Compilar aqui?", "Build here?"),
+                                    text, buttons);
             if (r == 1)
                 app.startBuildDirSet(target);
             if (r == 2)
@@ -132,9 +135,12 @@ namespace screens
         {
         case Dialog::Restore:
         {
-            const int r = dialogBox(window, t, "Restore this backup?",
-                                    {{shell.restoreName + " replaces your memory card. The card as it is now is backed up first.", 0}},
-                                    {{"Restore", ButtonStyle::Primary, 1}, {"Cancel", ButtonStyle::Ghost, 0}});
+            const int r = dialogBox(window, t, tr("Restaurar este backup?", "Restore this backup?"),
+                                    {{shell.restoreName, theme::kText},
+                                     {tr("Ele substitui os seus jogos salvos. Os atuais são guardados num backup antes.",
+                                         "It replaces your saved games. The current ones are backed up first."),
+                                      0}},
+                                    {{tr("Restaurar", "Restore"), ButtonStyle::Primary, 1}, {tr("Cancelar", "Cancel"), ButtonStyle::Ghost, 0}});
             if (r == 1)
             {
                 app.startRestore(shell.restoreName);
@@ -147,10 +153,13 @@ namespace screens
         }
         case Dialog::Quit:
         {
-            const std::string what = app.task ? app.task->title : std::string("A task");
-            const int r = dialogBox(window, t, "Stop and close?",
-                                    {{what + " is still running. Closing stops it; starting it again later continues where it stopped.", 0}},
-                                    {{"Stop and close", ButtonStyle::Danger, 1}, {"Keep it running", ButtonStyle::Ghost, 0}});
+            const int r = dialogBox(window, t, tr("Parar e fechar?", "Stop and close?"),
+                                    {{app.task ? app.task->title : std::string(), theme::kText},
+                                     {tr("Ainda não terminou. Fechar para o trabalho; começar de novo depois continua de onde parou.",
+                                         "It is still running. Closing stops it; starting it again later continues where it stopped."),
+                                      0}},
+                                    {{tr("Parar e fechar", "Stop and close"), ButtonStyle::Danger, 1},
+                                     {tr("Deixar rodando", "Keep it running"), ButtonStyle::Ghost, 0}});
             if (r == 1)
             {
                 app.cancelTask();
@@ -162,10 +171,10 @@ namespace screens
         }
         case Dialog::CancelTask:
         {
-            const std::string what = app.task ? app.task->title : std::string("The task");
-            const int r = dialogBox(window, t, "Stop now?",
-                                    {{what + " stops now. Starting it again continues where it stopped.", 0}},
-                                    {{"Stop", ButtonStyle::Danger, 1}, {"Keep going", ButtonStyle::Ghost, 0}});
+            const int r = dialogBox(window, t, tr("Parar agora?", "Stop now?"),
+                                    {{app.task ? app.task->title : std::string(), theme::kText},
+                                     {tr("Começar de novo continua de onde parou.", "Starting it again continues where it stopped."), 0}},
+                                    {{tr("Parar", "Stop"), ButtonStyle::Danger, 1}, {tr("Continuar", "Keep going"), ButtonStyle::Ghost, 0}});
             if (r == 1)
                 app.cancelTask();
             if (r >= 0)
@@ -175,6 +184,40 @@ namespace screens
         case Dialog::BuildDir:
             buildDirDialog(app, window, t);
             break;
+        case Dialog::GameError:
+        {
+            const int r = dialogBox(window, t, tr("O jogo fechou com um erro", "The game stopped with an error"), {{app.gameExitText(), 0}},
+                                    {{tr("Gerar relatório", "Make a report"), ButtonStyle::Primary, 1},
+                                     {tr("Abrir o registro", "Open the log"), ButtonStyle::Secondary, 2},
+                                     {tr("Fechar", "Close"), ButtonStyle::Ghost, 0}});
+            if (r == 1)
+                app.startReport();
+            if (r == 2)
+                launcher::openFile(app.gameLog);
+            if (r >= 0)
+                shell.dialog = Dialog::None;
+            break;
+        }
+        case Dialog::Update:
+        {
+            const int r = dialogBox(window, t, tr("Versão nova do port", "A new version of the port"),
+                                    {{app.updateInfo["current"].str() + "  \xE2\x86\x92  " + app.updateInfo["latest"].str(), theme::kText},
+                                     {tr("Seus arquivos do jogo, jogos salvos, configurações e mods ficam como estão. Depois de "
+                                         "atualizar, o launcher reinicia e o jogo é compilado de novo.",
+                                         "Your game files, saves, settings and mods stay as they are. After updating, the launcher "
+                                         "restarts and the game is built again."),
+                                      0}},
+                                    {{tr("Atualizar", "Update"), ButtonStyle::Primary, 1},
+                                     {tr("Ver o que mudou", "See what changed"), ButtonStyle::Secondary, 2},
+                                     {tr("Depois", "Later"), ButtonStyle::Ghost, 0}});
+            if (r == 1)
+                app.startUpdate();
+            if (r == 2)
+                launcher::openUrl(app.updateInfo["url"].str());
+            if (r == 0 || r == 1)
+                shell.dialog = Dialog::None;
+            break;
+        }
         default:
             break;
         }

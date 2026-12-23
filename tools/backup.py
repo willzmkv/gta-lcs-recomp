@@ -49,7 +49,7 @@ def slots(names):
 def create(name=None, quiet=False):
     files = save_files()
     if not slots(files):
-        c.fail(tr("Ainda não há jogos salvos.", "There are no saved games yet."), "no_card")
+        c.fail(tr("Ainda não há jogos salvos.", "There are no saved games yet."), "no_saves")
     name = name or "saves-" + datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
     if not re.fullmatch(r"[\w .-]+", name):
         c.fail("not a usable name: " + name)

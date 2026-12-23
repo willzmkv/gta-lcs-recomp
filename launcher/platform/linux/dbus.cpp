@@ -270,7 +270,7 @@ namespace dbus
         // the Response signal comes on a request object whose path we know in advance: listen before asking, so it
         // can't be missed (the portal's documented pattern)
         char token[32];
-        std::snprintf(token, sizeof(token), "vcs%u", unsigned(std::random_device{}()));
+        std::snprintf(token, sizeof(token), "lcs%u", unsigned(std::random_device{}()));
         std::string sender = dbus_bus_get_unique_name(c) ? dbus_bus_get_unique_name(c) + 1 : "";
         for (char &ch : sender)
             if (ch == '.')

@@ -798,7 +798,7 @@ namespace platform
 
     void errorBox(const std::string &text)
     {
-        MessageBoxW(nullptr, wide(text.c_str()).c_str(), L"VCS Launcher", MB_ICONERROR);
+        MessageBoxW(nullptr, wide(text.c_str()).c_str(), L"LCS Launcher", MB_ICONERROR);
     }
 }
 

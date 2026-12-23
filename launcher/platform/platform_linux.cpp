@@ -534,7 +534,7 @@ namespace platform
         ensureWakeFd();
         window.darkMode = true; // until the desktop says otherwise
         linux_::readPortalSettings();
-        const char *forced = std::getenv("VCS_LAUNCHER_VIDEO");
+        const char *forced = std::getenv("LCS_LAUNCHER_VIDEO");
         const std::string choice = forced ? forced : "";
         const bool waylandSession = std::getenv("WAYLAND_DISPLAY") && *std::getenv("WAYLAND_DISPLAY");
         std::vector<std::unique_ptr<linux_::Backend> (*)()> order;
@@ -720,13 +720,13 @@ namespace platform
 
     void errorBox(const std::string &text)
     {
-        std::fprintf(stderr, "VCS Launcher: %s\n", text.c_str());
+        std::fprintf(stderr, "LCS Launcher: %s\n", text.c_str());
         if (isatty(2))
             return;
         // started from the desktop: nobody sees stderr
         std::string ignored;
-        if (runCapture({"zenity", "--error", "--title=VCS Launcher", "--no-markup", "--text=" + text}, ignored, nullptr) < 0)
-            runCapture({"kdialog", "--title", "VCS Launcher", "--error", text}, ignored, nullptr);
+        if (runCapture({"zenity", "--error", "--title=LCS Launcher", "--no-markup", "--text=" + text}, ignored, nullptr) < 0)
+            runCapture({"kdialog", "--title", "LCS Launcher", "--error", text}, ignored, nullptr);
     }
 }
 

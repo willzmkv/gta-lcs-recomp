@@ -1,4 +1,4 @@
-// The launcher's icon (launcher/make_icon.py draws it) and version information (VCS_VERSION_*: VERSION in the
+// The launcher's icon (launcher/make_icon.py draws it) and version information (LCS_VERSION_*: VERSION in the
 // repository root, through launcher/CMakeLists.txt; the text in launcher_version.h, which it writes).
 #include <winver.h>
 #include "launcher_version.h"
@@ -6,8 +6,8 @@
 1 ICON "launcher.ico"
 
 VS_VERSION_INFO VERSIONINFO
-FILEVERSION VCS_VERSION_MAJOR, VCS_VERSION_MINOR, VCS_VERSION_PATCH, 0
-PRODUCTVERSION VCS_VERSION_MAJOR, VCS_VERSION_MINOR, VCS_VERSION_PATCH, 0
+FILEVERSION LCS_VERSION_MAJOR, LCS_VERSION_MINOR, LCS_VERSION_PATCH, 0
+PRODUCTVERSION LCS_VERSION_MAJOR, LCS_VERSION_MINOR, LCS_VERSION_PATCH, 0
 FILEOS VOS_NT_WINDOWS32
 FILETYPE VFT_APP
 BEGIN
@@ -15,11 +15,11 @@ BEGIN
     BEGIN
         BLOCK "040904b0"
         BEGIN
-            VALUE "FileDescription", "GTA: Vice City Stories PC port - launcher"
-            VALUE "ProductName", "VCS Recomp"
-            VALUE "OriginalFilename", "VCSLauncher.exe"
-            VALUE "FileVersion", VCS_VERSION_TEXT
-            VALUE "ProductVersion", VCS_VERSION_TEXT
+            VALUE "FileDescription", "GTA: Liberty City Stories PC port - launcher"
+            VALUE "ProductName", "LCS Recomp"
+            VALUE "OriginalFilename", "LCSLauncher.exe"
+            VALUE "FileVersion", LCS_VERSION_TEXT
+            VALUE "ProductVersion", LCS_VERSION_TEXT
             VALUE "LegalCopyright", "GPL-3.0. Unofficial; Grand Theft Auto is property of Rockstar Games / Take-Two Interactive"
         END
     END

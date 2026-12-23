@@ -112,7 +112,7 @@ const std::set<std::string>& obsolete() {
         "world.fps_target", "world.distant_traffic", "world.distant_crowds", "audio.output", "game.background",
         "enhance.prompt_style", "enhance.driveby_rate", "pad.preset", "pad.trigger_drive", "pad.trigger_shoot",
         "pad.free_aim", "pad.aim_assist", "pad.deadzone_left", "pad.deadzone_right", "pad.camera_speed",
-        "pad.invert_y", "pad.ds_triggers", "pad.ds_lightbar", "pad.ds_police", "pad.ds_speaker", "mouse.camera",
+        "pad.invert_y", "pad.ds_police", "pad.ds_speaker", "mouse.camera",
         "mouse.wheel",
     };
     return k;

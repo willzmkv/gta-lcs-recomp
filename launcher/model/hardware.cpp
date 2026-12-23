@@ -36,7 +36,7 @@ namespace launcher
             return s;
         }
 
-        // the card the game takes (vcs.exe asks for the high-performance one first, as here)
+        // the card the game takes (lcs.exe asks for the high-performance one first, as here)
         void probeGpu(HardwareInfo &hw)
         {
             using Microsoft::WRL::ComPtr;

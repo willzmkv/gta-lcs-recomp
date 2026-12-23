@@ -1,8 +1,7 @@
 // Dual-source "Frankenstein" validator for GTA: Liberty City Stories (PC):
-//   1. Android Source: .apk / .obb / .zip OR extracted gtalcs/gamefiles/android-libs/libGame.so (ARM64 ELF64)
-//      + gtalcs/gamefiles/assets/data_main.wad (+ optional data_music.wad).
-//   2. iPad Source: GTALcs.ipa (ZIP with Payload/GTALcs.app/WorldPs.glsl & Data/TIMECYC.DAT)
-//      OR extracted assets/ipad/.
+//   1. Android Source: .apk (.apks / .apkm / .xapk / .obb / .zip) OR the files tools/extract_assets.py copied from it.
+//   2. iPad Source: GTALcs.ipa (ZIP with Payload/GTALcs.app/WorldPs.glsl) OR the extracted assets/ipad/.
+// Only a quick look: extract_assets.py checks the contents and the version when it copies them.
 #pragma once
 
 #include <filesystem>
@@ -21,8 +20,8 @@ namespace launcher
     struct AndroidSourceResult
     {
         bool ok = false;
-        bool needsExtract = false; // true if user picked a valid .apk/.obb that hasn't been extracted yet
-        std::string code;          // ok, not_found, invalid_elf, wrong_arch, missing_wad, not_android, archive_ready
+        bool extracted = false;    // everything is in gtalcs/gamefiles (which version it is: tools/doctor.py says)
+        std::string code;          // ok, not_found, missing_wad, not_android
         std::string message;
         std::filesystem::path libGamePath;
         std::filesystem::path dataMainPath;
@@ -33,13 +32,10 @@ namespace launcher
     struct IpadSourceResult
     {
         bool ok = false;
-        bool needsExtract = false;
+        bool extracted = false; // assets/ipad is complete
         std::string code; // ok, not_found, not_ipa, missing_assets
         std::string message;
         std::filesystem::path ipaPath;
-        std::filesystem::path extractedDir;
-        int shaderCount = 0;
-        bool hasTimecyc = false;
     };
 
     struct GameFilesCheck
@@ -51,10 +47,10 @@ namespace launcher
     };
 
     // Validates a single file (either .apk, .obb, .zip, .so, .wad) or checks the extracted gtalcs/ folder.
-    AndroidSourceResult checkAndroidSource(const std::filesystem::path &root, const std::filesystem::path &picked = {});
+    AndroidSourceResult checkAndroidSource(const std::filesystem::path &root, const std::filesystem::path &picked = {}, bool pt = true);
 
     // Validates an iPad .ipa file or the extracted assets/ipad/ folder.
-    IpadSourceResult checkIpadSource(const std::filesystem::path &root, const std::filesystem::path &picked = {});
+    IpadSourceResult checkIpadSource(const std::filesystem::path &root, const std::filesystem::path &picked = {}, bool pt = true);
 
     // Inspects a file dropped onto the launcher window to route it to the Android or iPad slot automatically.
     SourceKind classifyDroppedFile(const std::filesystem::path &path);

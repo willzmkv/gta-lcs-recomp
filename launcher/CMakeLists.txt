@@ -13,6 +13,7 @@ set(LCS_UI_HLSL "${CMAKE_CURRENT_SOURCE_DIR}/render/d3d11/ui.hlsl")
 
 set(LCS_LAUNCHER_COMMON
     main.cpp
+    self_extract.cpp
     core/png.cpp
     render/draw.cpp
     render/font.cpp
@@ -163,7 +164,7 @@ else()
     )
     target_include_directories(LCSLauncher PRIVATE "${LCS_VULKAN_INCLUDE}" "${LCS_WAYLAND_GEN}")
     if(_lcs_have_toplevel_icon)
-        target_compile_definitions(LCSLauncher PRIVATE VCS_HAVE_TOPLEVEL_ICON=1)
+        target_compile_definitions(LCSLauncher PRIVATE LCS_HAVE_TOPLEVEL_ICON=1)
     endif()
     target_link_libraries(LCSLauncher PRIVATE PkgConfig::LCS_LAUNCHER_LIBS ${CMAKE_DL_LIBS})
     target_compile_options(LCSLauncher PRIVATE -Wall -Wextra -Wno-missing-field-initializers -fvisibility=hidden)
@@ -179,10 +180,10 @@ if(NOT _lcs_version_numbers)
     set(CMAKE_MATCH_3 0)
 endif()
 target_compile_definitions(LCSLauncher PRIVATE
-    VCS_VERSION_MAJOR=${CMAKE_MATCH_1}
-    VCS_VERSION_MINOR=${CMAKE_MATCH_2}
-    VCS_VERSION_PATCH=${CMAKE_MATCH_3})
-file(CONFIGURE OUTPUT "${LCS_LAUNCHER_SHADERS}/launcher_version.h" CONTENT "#define VCS_VERSION_TEXT \"${LCS_VERSION}\"\n")
+    LCS_VERSION_MAJOR=${CMAKE_MATCH_1}
+    LCS_VERSION_MINOR=${CMAKE_MATCH_2}
+    LCS_VERSION_PATCH=${CMAKE_MATCH_3})
+file(CONFIGURE OUTPUT "${LCS_LAUNCHER_SHADERS}/launcher_version.h" CONTENT "#define LCS_VERSION_TEXT \"${LCS_VERSION}\"\n")
 
 target_include_directories(LCSLauncher PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${LCS_ROOT}/src" "${LCS_LAUNCHER_SHADERS}")
 set_target_properties(LCSLauncher PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${LCS_ROOT}")

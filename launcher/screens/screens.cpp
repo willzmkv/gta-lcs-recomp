@@ -37,7 +37,7 @@ namespace screens
             }
             if (demo == "update")
             {
-                app.updateInfo = launcher::Json::parse(R"({"newer": true, "latest": "0.0.4", "url": "https://github.com"})");
+                app.updateInfo = launcher::Json::parse(R"({"newer": true, "current": "0.0.3", "latest": "0.0.4", "url": "https://github.com"})");
                 return;
             }
             if (demo == "updated") // an update put in place: Restart / Later
@@ -98,8 +98,7 @@ namespace screens
             t.eta = 1420;
             t.note = "compiling";
             for (int i = 0; i < 60; ++i)
-                t.log.push_back("[build] [" + std::to_string(400 + i * 13) + "/3400] Building CXX object CMakeFiles/ps2EntryRunner.dir/generated/ps2_recomp_" +
-                                std::to_string(i) + ".cpp.obj");
+                t.log.push_back("[build] [" + std::to_string(400 + i * 13) + "/3400] source_" + std::to_string(i) + ".cpp");
             if (demo == "link" || demo == "firstlink") // the ThinLTO link: timed against the last one, or not at all
             {
                 t.stages.back().end = now - 62;
@@ -116,9 +115,9 @@ namespace screens
                 t.endTime = now;
                 t.stages.back().end = now;
                 t.errorCode = "disk_full";
-                t.errorMessage = "building ps2EntryRunner failed";
+                t.errorMessage = "lcs.exe: error LNK1140";
                 t.errorLog = "build/build.log";
-                t.log.push_back("LLVM ERROR: IO failure on output stream: no space on device");
+                t.log.push_back("fatal error LNK1140");
             }
             if (demo == "done")
             {
@@ -173,7 +172,7 @@ namespace screens
                     shell.setupOpen = false;
             }
             if (in.key(platform::kKeyF1))
-                openSheet(shell.sheet == Sheet::Help ? Sheet::None : Sheet::Help);
+                shell.tab = Tab::About;
             if (in.ctrl && in.key('L') && app.task)
                 shell.showLog = !shell.showLog;
             if (in.key(platform::kKeyF12) && in.ctrl && in.shift)
@@ -278,7 +277,7 @@ namespace screens
         if (app.gameFiles.android.ok && !app.gameFiles.ipad.ok)
             return tr("Falta GTALcs.ipa (iPad)", "Missing GTALcs.ipa (iPad)");
         if (!app.gameFiles.android.ok && app.gameFiles.ipad.ok)
-            return tr("Falta base Android (.apk/.obb)", "Missing Android base (.apk/.obb)");
+            return tr("Falta base Android (.apk)", "Missing Android base (.apk)");
         return tr("Selecione Android + iPad", "Select Android + iPad");
     }
 
@@ -295,7 +294,7 @@ namespace screens
         if (!app.doctor["compiler"]["ok"].boolean())
             return tr("Falta instalar", "Needs installing");
         if (!app.doctor["downloads"]["ok"].boolean())
-            return tr("Falta o Git", "Git missing");
+            return tr("Falta uma biblioteca", "A library is missing");
         return tr("Pronto", "Ready");
     }
 
@@ -337,11 +336,12 @@ namespace screens
 
     bool takesOver(const launcher::Task &t)
     {
-        // Build, Auto-Update and the shader cache warm-up run inside the Commodore 64 Terminal on Home
-        if (t.kind == "build" || t.kind == "auto_update" || t.kind == "shader_cache")
-            return false;
-        return t.kind == "tools" || t.kind == "update" || t.kind == "rip" || t.kind == "report" ||
-               t.kind == "restore" || t.kind == "install" || (t.finished && !t.ok() && !t.cancelled);
+        // a failure is explained by the Task page, whatever it was
+        if (t.finished && !t.ok() && !t.cancelled)
+            return true;
+        // the build and the shader cache warm-up run inside the Commodore 64 Terminal on Home
+        return t.kind == "tools" || t.kind == "update" || t.kind == "report" || t.kind == "restore" || t.kind == "install" ||
+               t.kind == "extract";
     }
 
     std::string duration(double seconds)
@@ -369,10 +369,7 @@ namespace screens
     {
         const launcher::Json &info = app.doctor["build"]["info"];
         std::string opt = info["opt"].str();
-        opt = opt.substr(0, opt.find(" - "));
-        const std::string kind = opt == "lto" || opt == "Standard" || opt.rfind("ThinLTO", 0) == 0 ? tr("Padrão", "Standard")
-                                 : opt == "none" || opt == "Quick build"                         ? tr("Compila rápido", "Quick build")
-                                 : opt == "pgo" || opt.find("PGO") != std::string::npos ? tr("Jogo mais rápido", "Fastest") : opt;
+        const std::string kind = opt == "lto" ? tr("Padrão", "Standard") : opt == "quick" ? tr("Compila rápido", "Quick build") : opt;
         std::string out;
         if (const double t = info["time"].num(); t > 0)
         {
@@ -413,15 +410,13 @@ namespace screens
         shell.pending = [] {
             fs::path picked;
             if (platform::openFileDialog(picked,
-                                         tr("Selecionar Base Android (GTA: LCS .apk / .obb / .so / .wad)",
-                                            "Select Android Base (GTA: LCS .apk / .obb / .so / .wad)"),
-                                         {{"Android Package (*.apk;*.obb;*.zip;*.so;*.wad)", "*.apk;*.obb;*.zip;*.so;*.wad"},
-                                          {"All files", "*"}}))
+                                         tr("Escolha a sua cópia do jogo para Android (.apk)", "Choose your Android copy of the game (.apk)"),
+                                         {{"Android (*.apk;*.apks;*.apkm;*.xapk;*.obb;*.zip;*.so;*.wad)",
+                                           "*.apk;*.apks;*.apkm;*.xapk;*.obb;*.zip;*.so;*.wad"},
+                                          {tr("Todos os arquivos", "All files"), "*"}}))
             {
                 shell.app->chooseAndroid(picked);
-                if (shell.app->gameFiles.android.ok)
-                    toast(tr("Base Android verificada!", "Android base verified!"), theme::kTeal);
-                else
+                if (!shell.app->gameFiles.android.ok)
                     toast(shell.app->gameFiles.android.message, theme::kRed);
             }
         };
@@ -432,14 +427,11 @@ namespace screens
         shell.pending = [] {
             fs::path picked;
             if (platform::openFileDialog(picked,
-                                         tr("Selecionar Assets HD iPad (GTALcs.ipa)",
-                                            "Select iPad HD Assets (GTALcs.ipa)"),
-                                         {{"iPad App Package (*.ipa)", "*.ipa"}, {"All files", "*"}}))
+                                         tr("Escolha a sua cópia do jogo para iPad (.ipa)", "Choose your iPad copy of the game (.ipa)"),
+                                         {{"iPad (*.ipa)", "*.ipa"}, {tr("Todos os arquivos", "All files"), "*"}}))
             {
                 shell.app->chooseIpad(picked);
-                if (shell.app->gameFiles.ipad.ok)
-                    toast(tr("Assets HD iPad verificados!", "iPad HD assets verified!"), theme::kTeal);
-                else
+                if (!shell.app->gameFiles.ipad.ok)
                     toast(shell.app->gameFiles.ipad.message, theme::kRed);
             }
         };
@@ -457,37 +449,45 @@ namespace screens
         };
     }
 
-    void chooseInstallDirForBuild()
+    void askToBuild(App &app)
+    {
+        shell.c64TerminalOpen = false;
+        app.dismissTask();
+        if (!app.gameFilesReady() || app.next() == "disc")
+        {
+            toast(tr("Escolha primeiro as suas cópias do jogo: Android (.apk) e iPad (.ipa).",
+                     "Choose your copies of the game first: Android (.apk) and iPad (.ipa)."),
+                  theme::kAmber);
+            openSetup(kStepDisc);
+        }
+        else if (app.next() == "tools" || cpuUnsupported(app))
+            openSetup(kStepTools);
+        else
+        {
+            shell.stagedBuildDir = app.build;
+            shell.buildConfirmOpen = true;
+        }
+    }
+
+    void chooseStagedBuildDir()
     {
         const fs::path start = shell.stagedBuildDir.empty() ? shell.app->build : shell.stagedBuildDir;
         shell.pending = [start] {
             fs::path picked;
-            if (platform::openFolderDialog(picked,
-                                           tr("Escolha a pasta de instalação final do jogo",
-                                              "Choose the final installation folder for the game"),
-                                           start))
-            {
+            if (platform::openFolderDialog(picked, tr("Escolha a pasta de compilação do jogo", "Choose where the game is built"), start))
                 shell.stagedBuildDir = picked;
-                shell.buildConfirmOpen = true;
-                shell.c64TerminalOpen = false;
-            }
-            else if (shell.stagedBuildDir.empty())
-            {
-                shell.stagedBuildDir = shell.app->build;
-                shell.buildConfirmOpen = true;
-                shell.c64TerminalOpen = false;
-            }
         };
     }
 
-    void chooseRipTarget()
+    void startBuildHere(App &app)
     {
-        shell.pending = [] {
-            fs::path picked;
-            const fs::path suggested = launcher::knownFolder(launcher::Folder::Documents) / "Grand Theft Auto - Liberty City Stories.iso";
-            if (platform::saveFileDialog(picked, "Save the disc image as", suggested, {{"Disc image (*.iso)", "*.iso"}}, "iso"))
-                shell.app->startRip(shell.ripDrive, picked);
-        };
+        shell.setupOpen = false;
+        shell.pinnedStep = -1;
+        shell.tab = Tab::Game;
+        shell.buildConfirmOpen = false;
+        shell.c64TerminalOpen = true;
+        app.startBuildTo(shell.stagedBuildDir);
+        shell.stagedBuildDir.clear();
     }
 
     void play(App &app)
@@ -499,7 +499,6 @@ namespace screens
             toast(error, theme::kRed);
             return;
         }
-        shell.gameErrorDismissed = false;
         if (shell.options.screenshot)
             return;
         if (app.settings.afterLaunch == "close")
@@ -518,7 +517,7 @@ namespace screens
         std::string error;
         if (!app.restart(error))
         {
-            toast("Could not start the new launcher: " + error + ". Close this one and start it again.", theme::kRed);
+            toast(tr("Não foi possível abrir o launcher novo: ", "Could not start the new launcher: ") + error, theme::kRed);
             return;
         }
         app.dismissTask();
@@ -694,7 +693,15 @@ namespace screens
                 shell.restoreName = "2026-10-31_21-04-12";
             if (which == "cancel" && !app.task)
                 demoTask(app, "running");
-            openDialog(which == "restore" ? Dialog::Restore : which == "quit" ? Dialog::Quit : Dialog::CancelTask);
+            if (which == "gameerror")
+                demoTask(app, "gameerror");
+            if (which == "update")
+                demoTask(app, "update");
+            openDialog(which == "restore"     ? Dialog::Restore
+                       : which == "quit"      ? Dialog::Quit
+                       : which == "gameerror" ? Dialog::GameError
+                       : which == "update"    ? Dialog::Update
+                                              : Dialog::CancelTask);
         }
         else if (kind == "gallery")
             g_forcedMode = 100;
@@ -702,7 +709,8 @@ namespace screens
 
     void requestQuit(App &app)
     {
-        if (app.busy() && takesOver(*app.task))
+        const std::string kind = app.busy() ? app.task->kind : "";
+        if (!kind.empty() && kind != "backup_list" && kind != "update_check" && kind != "build_dir_check")
             openDialog(Dialog::Quit);
         else
             shell.quitNow = true;
@@ -738,15 +746,13 @@ namespace screens
         theme::apply(g_dark);
         platform::setDarkFrame(dark);
 
-        // files dropped on the window: auto-detect Android (.apk/.obb/.so/.wad) vs iPad (.ipa)
+        // files dropped on the window: Android (.apk and the like) or iPad (.ipa)
         for (const fs::path &file : in.dropped)
         {
             const launcher::SourceKind kind = app.chooseDroppedFile(file);
             if (kind == launcher::SourceKind::Android)
             {
-                if (app.gameFiles.android.ok)
-                    toast(std::string(tr("Base Android verificada: ", "Android base verified: ")) + launcher::pathText(file.filename()), theme::kTeal);
-                else
+                if (!app.gameFiles.android.ok)
                 {
                     toast(app.gameFiles.android.message, theme::kRed);
                     openSetup(kStepDisc);
@@ -754,9 +760,7 @@ namespace screens
             }
             else if (kind == launcher::SourceKind::Ipad)
             {
-                if (app.gameFiles.ipad.ok)
-                    toast(std::string(tr("Assets HD iPad verificados: ", "iPad HD verified: ")) + launcher::pathText(file.filename()), theme::kTeal);
-                else
+                if (!app.gameFiles.ipad.ok)
                 {
                     toast(app.gameFiles.ipad.message, theme::kRed);
                     openSetup(kStepDisc);
@@ -764,8 +768,8 @@ namespace screens
             }
             else
             {
-                toast(tr("Arquivo não reconhecido. Arraste um .apk/.obb/.so/.wad (Android) ou .ipa (iPad).",
-                         "Unrecognized file. Drop an .apk/.obb/.so/.wad (Android) or .ipa (iPad)."),
+                toast(tr("Arquivo não reconhecido. Arraste o .apk (Android) ou o .ipa (iPad).",
+                         "Unrecognized file. Drop the .apk (Android) or the .ipa (iPad)."),
                       theme::kAmber);
                 openSetup(kStepDisc);
             }
@@ -783,7 +787,15 @@ namespace screens
             platform::restoreAndRaise();
             shell.minimizedForGame = false;
         }
+        if (g_wasPlaying && !app.gameRunning && !app.gameExitText().empty())
+            openDialog(Dialog::GameError);
         g_wasPlaying = app.gameRunning;
+        // a newer release found: offered once
+        if (app.offerUpdate && !app.busy() && !app.gameRunning && shell.dialog == Dialog::None)
+        {
+            app.offerUpdate = false;
+            openDialog(Dialog::Update);
+        }
         if (app.canUpdate() && !g_checkedUpdates && app.settings.checkUpdates && app.doctorDone && !app.doctorCached &&
             !app.busy())
         {
@@ -826,9 +838,15 @@ namespace screens
             shell.showLog = false;
             if (mode == Mode::Task)
             {
-                // Setup opened from Home is done with once something runs: after it, Home (or Setup, if still needed)
+                // after it: Setup again when it was open and something is still missing, else Home
+                shell.backToSetup = shell.setupOpen;
                 shell.setupOpen = false;
                 shell.pinnedStep = -1;
+            }
+            else if (shell.backToSetup)
+            {
+                shell.backToSetup = false;
+                shell.setupOpen = mode == Mode::Home && setupNeeded(app);
             }
         }
         ui::animate(g_hero, (shell.mode == Mode::Home && shell.tab == Tab::Game) ? 1.0f : 0.15f, 5.0f);

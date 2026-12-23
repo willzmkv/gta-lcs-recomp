@@ -6,6 +6,8 @@
 #include <cctype>
 #include <cstdint>
 #include <fstream>
+#include <iterator>
+#include <string_view>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -87,263 +89,116 @@ namespace launcher
             return !outNames.empty();
         }
 
-        bool validateElfArm64(const fs::path &elfPath, std::string &codeOut, std::string &msgOut)
+        bool endsWith(const std::string &s, std::string_view end)
         {
-            std::error_code ec;
-            if (!fs::is_regular_file(elfPath, ec))
-            {
-                codeOut = "not_found";
-                msgOut = "libGame.so not found.";
-                return false;
-            }
-            std::ifstream f(elfPath, std::ios::binary);
-            uint8_t hdr[20] = {};
-            if (!f.read(reinterpret_cast<char *>(hdr), sizeof(hdr)))
-            {
-                codeOut = "invalid_elf";
-                msgOut = "Could not read ELF header from libGame.so.";
-                return false;
-            }
-            if (hdr[0] != 0x7F || hdr[1] != 'E' || hdr[2] != 'L' || hdr[3] != 'F')
-            {
-                codeOut = "invalid_elf";
-                msgOut = "File is not a valid ELF binary.";
-                return false;
-            }
-            if (hdr[4] != 2)
-            {
-                codeOut = "wrong_arch";
-                msgOut = "libGame.so is 32-bit (ARMv7); 64-bit ARM64 (arm64-v8a) is required.";
-                return false;
-            }
-            const uint16_t eMachine = readU16(&hdr[18]);
-            if (eMachine != 183) // EM_AARCH64
-            {
-                codeOut = "wrong_arch";
-                msgOut = "libGame.so architecture is not ARM64 (EM_AARCH64=183).";
-                return false;
-            }
-            codeOut = "ok";
-            msgOut = "Android ARM64 (libGame.so + data_main.wad) verified";
-            return true;
+            return s.size() >= end.size() && s.compare(s.size() - end.size(), end.size(), end) == 0;
+        }
+
+        // what tools/ipad_shaders.py adds to WorldPs.glsl, which tools/extract_assets.py writes last
+        bool ipadComplete(const fs::path &shader)
+        {
+            std::ifstream in(shader, std::ios::binary);
+            const std::string text(std::istreambuf_iterator<char>(in), {});
+            return text.find("pc_color_grade") != std::string::npos;
         }
     } // namespace
 
-    AndroidSourceResult checkAndroidSource(const fs::path &root, const fs::path &picked)
+    AndroidSourceResult checkAndroidSource(const fs::path &root, const fs::path &picked, bool pt)
     {
         AndroidSourceResult r;
         std::error_code ec;
+        const fs::path libs = root / "gtalcs" / "gamefiles" / "android-libs";
+        const fs::path assets = root / "gtalcs" / "gamefiles" / "assets";
+        if (fs::is_regular_file(libs / "libGame.so", ec) && fs::is_regular_file(libs / "libopenal.so", ec) &&
+            fs::is_regular_file(libs / "libVendor_mpg123.so", ec))
+            r.libGamePath = libs / "libGame.so";
+        if (fs::is_regular_file(assets / "data_main.wad", ec))
+            r.dataMainPath = assets / "data_main.wad";
+        if (fs::is_regular_file(assets / "data_music.wad", ec))
+            r.dataMusicPath = assets / "data_music.wad";
+        r.extracted = !r.libGamePath.empty() && !r.dataMainPath.empty();
 
-        const fs::path defaultLib = root / "gtalcs" / "gamefiles" / "android-libs" / "libGame.so";
-        const fs::path defaultMain = root / "gtalcs" / "gamefiles" / "assets" / "data_main.wad";
-        const fs::path defaultMusic = root / "gtalcs" / "gamefiles" / "assets" / "data_music.wad";
-
-        if (fs::is_regular_file(defaultLib, ec))
-            r.libGamePath = defaultLib;
-        if (fs::is_regular_file(defaultMain, ec))
-            r.dataMainPath = defaultMain;
-        if (fs::is_regular_file(defaultMusic, ec))
-            r.dataMusicPath = defaultMusic;
-
-        if (!picked.empty())
+        auto refuse = [&](const char *code, const char *messagePt, const char *message) {
+            r.ok = false;
+            r.code = code;
+            r.message = pt ? messagePt : message;
+            return r;
+        };
+        if (!picked.empty() && picked != r.libGamePath)
         {
-            if (!fs::exists(picked, ec))
-            {
-                r.code = "not_found";
-                r.message = "Selected Android file does not exist.";
-                return r;
-            }
+            if (!fs::is_regular_file(picked, ec))
+                return refuse("not_found", "O arquivo escolhido não existe mais.", "The chosen file isn't there any more.");
             const std::string ext = toLower(pathText(picked.extension()));
-            if (ext == ".so")
-            {
-                std::string c, m;
-                if (!validateElfArm64(picked, c, m))
-                {
-                    r.code = c;
-                    r.message = m;
-                    return r;
-                }
-                r.libGamePath = picked;
-            }
-            else if (ext == ".wad")
-            {
-                const std::string name = toLower(pathText(picked.filename()));
-                if (name.find("music") != std::string::npos)
-                    r.dataMusicPath = picked;
-                else
-                    r.dataMainPath = picked;
-            }
-            else if (ext == ".apk" || ext == ".obb" || ext == ".zip")
+            if (ext != ".so" && ext != ".wad") // both are copied as they are: extract_assets.py knows them by name
             {
                 std::vector<std::string> entries;
                 if (!listZipEntries(picked, entries))
-                {
-                    r.code = "not_android";
-                    r.message = "Selected file is not a valid APK/OBB/ZIP archive.";
-                    return r;
-                }
-                bool hasLib = false, hasMain = false, hasMusic = false;
+                    return refuse("not_android", "Este arquivo não é um APK ou OBB, ou está incompleto.",
+                                  "This file isn't an APK or OBB, or it is incomplete.");
+                bool found = false, lib = false, other = false;
                 for (const std::string &e : entries)
                 {
                     const std::string low = toLower(e);
-                    if (low.find("arm64-v8a/libgame.so") != std::string::npos || low == "libgame.so")
-                        hasLib = true;
-                    if (low.find("data_main.wad") != std::string::npos)
-                        hasMain = true;
-                    if (low.find("data_music.wad") != std::string::npos)
-                        hasMusic = true;
+                    lib = lib || endsWith(low, "arm64-v8a/libgame.so");
+                    other = other || endsWith(low, "/libgame.so");
+                    // a bundle (.apks, .apkm, .xapk) holds .apk files: extract_assets.py looks inside
+                    found = found || lib || endsWith(low, "data_main.wad") || endsWith(low, "data_music.wad") ||
+                            endsWith(low, ".apk") || endsWith(low, ".obb");
                 }
-                if (!hasLib && !hasMain && !hasMusic)
-                {
-                    r.code = "not_android";
-                    r.message = "Archive does not contain libGame.so (arm64-v8a) or data_main.wad.";
-                    return r;
-                }
-                r.archivePath = picked;
-                if (hasLib && r.libGamePath.empty())
-                    r.needsExtract = true;
-                if (hasMain && r.dataMainPath.empty())
-                    r.needsExtract = true;
-                if (hasMusic && r.dataMusicPath.empty())
-                    r.needsExtract = true;
-                if ((hasLib || !r.libGamePath.empty()) && (hasMain || !r.dataMainPath.empty()))
-                {
-                    r.ok = true;
-                    r.code = r.needsExtract ? "archive_ready" : "ok";
-                    r.message = r.needsExtract
-                                    ? "Android APK/OBB verified (ready to extract)"
-                                    : "Android ARM64 (libGame.so + data_main.wad) verified";
-                    return r;
-                }
+                if (other && !lib)
+                    return refuse("not_android", "Este APK só tem a versão de 32 bits. É preciso o de 64 bits (arm64-v8a).",
+                                  "This APK only has the 32-bit version. The 64-bit one (arm64-v8a) is needed.");
+                if (!found)
+                    return refuse("not_android", "Este arquivo não é o GTA: Liberty City Stories para Android.",
+                                  "This file isn't GTA: Liberty City Stories for Android.");
             }
-            else
-            {
-                r.code = "not_android";
-                r.message = "Expected an Android .apk, .obb, .zip, libGame.so, or .wad file.";
-                return r;
-            }
+            r.archivePath = picked;
         }
-
-        // Validate extracted state
-        if (r.libGamePath.empty())
-        {
-            r.code = "not_found";
-            r.message = "Missing Android ARM64 binary (libGame.so). Select your GTA: LCS Android .apk or libGame.so.";
-            return r;
-        }
-        std::string elfCode, elfMsg;
-        if (!validateElfArm64(r.libGamePath, elfCode, elfMsg))
-        {
-            r.code = elfCode;
-            r.message = elfMsg;
-            return r;
-        }
-        if (r.dataMainPath.empty())
-        {
-            r.code = "missing_wad";
-            r.message = "libGame.so verified, but data_main.wad is missing. Select the Android .obb or data_main.wad.";
-            return r;
-        }
-
+        if (!r.extracted && r.archivePath.empty())
+            return refuse("not_found", "Escolha o APK de GTA: Liberty City Stories para Android, versão 2.4.379 (arm64-v8a).",
+                          "Choose the APK of GTA: Liberty City Stories for Android, version 2.4.379 (arm64-v8a).");
         r.ok = true;
         r.code = "ok";
-        r.message = r.dataMusicPath.empty()
-                        ? "Android ARM64 verified (libGame.so + data_main.wad)"
-                        : "Android ARM64 verified (libGame.so + data_main.wad + data_music.wad)";
+        r.message = !r.extracted ? (pt ? "Encontrado. Os arquivos são copiados e conferidos antes de compilar."
+                                       : "Found. Its files are copied and checked before the build.")
+                    : r.dataMusicPath.empty() ? (pt ? "Copiados e conferidos, mas sem a música (data_music.wad)."
+                                                    : "Copied and checked, but without the music (data_music.wad).")
+                                              : (pt ? "Copiados e conferidos." : "Copied and checked.");
         return r;
     }
 
-    IpadSourceResult checkIpadSource(const fs::path &root, const fs::path &picked)
+    IpadSourceResult checkIpadSource(const fs::path &root, const fs::path &picked, bool pt)
     {
         IpadSourceResult r;
         std::error_code ec;
-
-        const fs::path ipadDir = root / "assets" / "ipad";
-        if (fs::is_directory(ipadDir, ec))
+        r.extracted = ipadComplete(root / "assets" / "ipad" / "WorldPs.glsl");
+        auto refuse = [&](const char *code, const char *messagePt, const char *message) {
+            r.ok = false;
+            r.code = code;
+            r.message = pt ? messagePt : message;
+            return r;
+        };
+        if (!picked.empty())
         {
-            int glslCount = 0;
-            for (const auto &entry : fs::directory_iterator(ipadDir, ec))
-            {
-                if (entry.is_regular_file(ec) && toLower(pathText(entry.path().extension())) == ".glsl")
-                    ++glslCount;
-            }
-            if (fs::is_regular_file(ipadDir / "WorldPs.glsl", ec) && glslCount >= 10)
-            {
-                r.extractedDir = ipadDir;
-                r.shaderCount = glslCount;
-                r.hasTimecyc = fs::is_regular_file(ipadDir / "Data" / "TIMECYC.DAT", ec) ||
-                               fs::is_regular_file(ipadDir / "TIMECYC.DAT", ec);
-            }
-        }
-
-        fs::path ipaToCheck = picked;
-        if (ipaToCheck.empty() && fs::is_directory(root, ec))
-        {
-            for (const auto &entry : fs::directory_iterator(root, ec))
-            {
-                if (entry.is_regular_file(ec) && toLower(pathText(entry.path().extension())) == ".ipa")
-                {
-                    ipaToCheck = entry.path();
-                    break;
-                }
-            }
-        }
-
-        if (!ipaToCheck.empty())
-        {
-            if (!fs::is_regular_file(ipaToCheck, ec))
-            {
-                r.code = "not_found";
-                r.message = "Selected iPad .ipa file was not found.";
-                return r;
-            }
+            if (!fs::is_regular_file(picked, ec))
+                return refuse("not_found", "O arquivo escolhido não existe mais.", "The chosen file isn't there any more.");
             std::vector<std::string> entries;
-            if (!listZipEntries(ipaToCheck, entries))
-            {
-                r.code = "not_ipa";
-                r.message = "File is not a valid iPad .ipa (ZIP) archive.";
-                return r;
-            }
-            bool hasWorldPs = false;
-            bool hasTimecyc = false;
-            int glslInZip = 0;
-            for (const std::string &e : entries)
-            {
-                const std::string low = toLower(e);
-                if (low.find("worldps.glsl") != std::string::npos)
-                    hasWorldPs = true;
-                if (low.find("timecyc.dat") != std::string::npos)
-                    hasTimecyc = true;
-                if (low.size() > 5 && low.compare(low.size() - 5, 5, ".glsl") == 0)
-                    ++glslInZip;
-            }
-            if (!hasWorldPs)
-            {
-                r.code = "missing_assets";
-                r.message = "IPA is missing Payload/GTALcs.app/WorldPs.glsl (not GTA: Liberty City Stories iPad).";
-                return r;
-            }
-            r.ipaPath = ipaToCheck;
-            r.shaderCount = std::max(r.shaderCount, glslInZip);
-            r.hasTimecyc = r.hasTimecyc || hasTimecyc;
-            r.needsExtract = r.extractedDir.empty();
-            r.ok = true;
-            r.code = "ok";
-            r.message = "iPad HD IPA verified (" + std::to_string(r.shaderCount) + " shaders" +
-                        (r.hasTimecyc ? " + TIMECYC.DAT)" : ")");
-            return r;
+            if (!listZipEntries(picked, entries))
+                return refuse("not_ipa", "Este arquivo não é um .ipa, ou está incompleto.", "This file isn't an .ipa, or it is incomplete.");
+            if (std::none_of(entries.begin(), entries.end(),
+                             [](const std::string &e) { return endsWith(toLower(e), ".app/worldps.glsl"); }))
+                return refuse("missing_assets", "Este arquivo não é o GTA: Liberty City Stories para iPad.",
+                              "This file isn't GTA: Liberty City Stories for iPad.");
+            r.ipaPath = picked;
         }
-
-        if (!r.extractedDir.empty())
-        {
-            r.ok = true;
-            r.code = "ok";
-            r.message = "iPad HD assets verified (" + std::to_string(r.shaderCount) + " shaders in assets/ipad)";
-            return r;
-        }
-
-        r.code = "not_found";
-        r.message = "Missing iPad HD assets (GTALcs.ipa). Select or drop GTALcs.ipa.";
+        if (!r.extracted && r.ipaPath.empty())
+            return refuse("not_found", "Escolha o .ipa de GTA: Liberty City Stories para iPad.",
+                          "Choose the .ipa of GTA: Liberty City Stories for iPad.");
+        r.ok = true;
+        r.code = "ok";
+        r.message = r.extracted ? (pt ? "Copiados e conferidos." : "Copied and checked.")
+                                : (pt ? "Encontrado. Os arquivos são copiados e conferidos antes de compilar."
+                                      : "Found. Its files are copied and checked before the build.");
         return r;
     }
 
@@ -352,7 +207,7 @@ namespace launcher
         const std::string ext = toLower(pathText(path.extension()));
         if (ext == ".ipa")
             return SourceKind::Ipad;
-        if (ext == ".apk" || ext == ".obb" || ext == ".so" || ext == ".wad")
+        if (ext == ".apk" || ext == ".apks" || ext == ".apkm" || ext == ".xapk" || ext == ".obb" || ext == ".so" || ext == ".wad")
             return SourceKind::Android;
         if (ext == ".zip")
         {
@@ -404,7 +259,7 @@ namespace launcher
 
     std::vector<fs::path> androidCandidates(const fs::path &root)
     {
-        return scanCandidates(root, {".apk", ".obb", ".so", ".wad"});
+        return scanCandidates(root, {".apk", ".apks", ".apkm", ".xapk"});
     }
 
     std::vector<fs::path> ipadCandidates(const fs::path &root)

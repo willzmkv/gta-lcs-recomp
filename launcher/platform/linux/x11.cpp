@@ -269,7 +269,7 @@ namespace platform::linux_
                                        "_NET_WM_STATE_MAXIMIZED_HORZ", "_NET_WM_STATE_HIDDEN", "_NET_WM_MOVERESIZE",
                                        "_NET_ACTIVE_WINDOW", "XdndAware", "XdndEnter", "XdndPosition", "XdndStatus",
                                        "XdndLeave", "XdndDrop", "XdndFinished", "XdndSelection", "XdndActionCopy",
-                                       "text/uri-list", "VCS_DROP", selection, "_XSETTINGS_SETTINGS"};
+                                       "text/uri-list", "LCS_DROP", selection, "_XSETTINGS_SETTINGS"};
                 static_assert(sizeof(Atoms) / sizeof(Atom) == sizeof(names) / sizeof(names[0]));
                 XInternAtoms(m_display, const_cast<char **>(names), int(std::size(names)), False,
                              reinterpret_cast<Atom *>(&m_atoms));
@@ -291,7 +291,7 @@ namespace platform::linux_
                         XrmDestroyDatabase(db);
                     }
                 }
-                if (const char *env = std::getenv("VCS_LAUNCHER_SCALE"); env && std::atof(env) > 0)
+                if (const char *env = std::getenv("LCS_LAUNCHER_SCALE"); env && std::atof(env) > 0)
                     return float(std::atof(env));
                 return dpi > 0 ? std::clamp(dpi / 96.0f, 0.5f, 4.0f) : 1.0f;
             }

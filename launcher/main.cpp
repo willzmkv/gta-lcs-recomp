@@ -1,23 +1,23 @@
-// LCSLauncher: from "downloaded the release" to playing, without a terminal (docs/LAUNCHER.md).
+// LCSLauncher: from "downloaded the release" to playing, without a terminal (README.md).
 //
 //   LCSLauncher.exe                     the window
 //   LCSLauncher.exe --check             tools/doctor.py's report in the terminal
-//   LCSLauncher.exe --build [--iso X]   tools/build.py --recompile-if-needed, output in the terminal
-//   LCSLauncher.exe --play [--iso X]    start the game and wait for it; its exit code
-//   LCSLauncher.exe --self-test [--iso X]   the launcher's own checks (CI): repository, Python, doctor, disc check
+//   LCSLauncher.exe --build             tools/build.py, output in the terminal
+//   LCSLauncher.exe --play              start the game and wait for it; its exit code
+//   LCSLauncher.exe --self-test         the launcher's own checks (tools/release.py): scripts, Python, doctor, pictures
 //   LCSLauncher.exe --hardware          what the PC has and the graphics preset a first install gets (hardware.h)
 //   ... --out FILE                      the output to a file instead (scripts, CI)
 //   LCSLauncher.exe --screenshot F.png  the window rendered offscreen and saved (tests, docs; never a window):
 //       [--screen S] [--demo D]         what is shown (screens/screens.h: setup:disc, home, task, sheet:saves,
 //                                       dialog:quit, gallery...; demo: running, count (1% every 0.8 s), link, firstlink, error, done,
-//                                       playing, update, updated (Restart after an update), stale (the build out of date))
+//                                       gameerror, playing, update, updated (Restart after an update), stale (the build out of date))
 //       [--then S --at T]               switch to S after T seconds (transitions)
 //       [--frames N]                    N consecutive frames from the start (or from --then): F-000.png...
 //       [--size WxH] [--scale K]        logical size (1100x700) and pixels per unit (1)
 //       [--theme light|dark]            the palette (dark when not given, whatever launcher.ini or Windows say)
 //       [--clock S]                     Home's moving scene S seconds in (its jets, clouds, windows...), plus the run's time
 //       [--step N]                      the old page numbers: 0-3 the setup steps, 4 Saves, 5 Settings, 6 Help
-//       [--action build --every S] [--iso X] [--wait S] [--pick-build-dir PATH]
+//       [--action build --every S] [--file APK_OR_IPA] [--wait S] [--pick-build-dir PATH]
 //   LCSLauncher.exe --stats             the window with a frame-time overlay (also Ctrl+Shift+F11)
 //   LCSLauncher.exe --after-update PID  (the Restart button after an update) wait for the old launcher to end, then
 //                                       the window
@@ -42,6 +42,7 @@
 #include "render/font.h"
 #include "render/renderer.h"
 #include "screens/screens.h"
+#include "self_extract.h"
 #include "ui/theme.h"
 #include "ui/ui.h"
 
@@ -97,7 +98,7 @@ namespace
             attachParentConsole();
         App app;
         std::string error;
-        // init() runs the doctor in the background and scans for a disc; the command-line forms do their own
+        // init() runs the doctor in the background and looks for the game's files; the command-line forms do their own
         if (!app.init(error))
         {
             std::fprintf(stderr, "error: %s\n", error.c_str());
@@ -209,8 +210,8 @@ namespace
             }
             check(app.doctor.isObject(), "doctor.py --json" + (app.doctorError.empty() ? "" : ": " + app.doctorError));
             check(!app.doctor["next"].str().empty(), "doctor's next step: " + app.doctor["next"].str());
-            check(app.gameFiles.android.ok, "Frankenstein Android source: " + app.gameFiles.android.message);
-            check(app.gameFiles.ipad.ok, "Frankenstein iPad source: " + app.gameFiles.ipad.message);
+            std::printf("[--] Android copy: %s\n[--] iPad copy: %s\n", app.gameFiles.android.message.c_str(),
+                        app.gameFiles.ipad.message.c_str()); // a release has neither
             const AndroidSourceResult missingAndroid = checkAndroidSource(app.root / "no-such-dir", app.root / "no-such.apk");
             check(!missingAndroid.ok && missingAndroid.code == "not_found", "Android check refuses a missing file");
             const IpadSourceResult missingIpad = checkIpadSource(app.root / "no-such-dir", app.root / "no-such.ipa");
@@ -263,7 +264,7 @@ namespace
                 // the old spellings come in as the game's keys; the Vice City Stories launcher's keys go
                 {
                     std::ofstream out(tmpIni, std::ios::binary | std::ios::trunc);
-                    out << "world.vehicle_density=70\naudio.movie_volume=40\nmemory.streaming=30\npad.ds_lightbar=2\n"
+                    out << "world.vehicle_density=70\naudio.movie_volume=40\nmemory.streaming=30\npad.ds_police=1\n"
                         << "display.timing=1\nmods.some_mod=0\n";
                 }
                 GameConfig old;
@@ -273,7 +274,7 @@ namespace
                 const std::string migrated((std::istreambuf_iterator<char>(migratedIn)), {});
                 auto has = [&](const char *line) { return migrated.find(line) != std::string::npos; };
                 check(has("world.traffic_density=70") && has("audio.music_volume=40") && has("mods.some_mod=0") &&
-                          !has("world.vehicle_density") && !has("memory.streaming") && !has("pad.ds_lightbar") &&
+                          !has("world.vehicle_density") && !has("memory.streaming") && !has("pad.ds_police") &&
                           !has("display.timing") && has("world.streaming_memory=128"),
                       "GameConfig: old spellings under the game's keys, the Vice City Stories launcher's keys dropped");
 
@@ -312,7 +313,7 @@ namespace
 
     struct Shots
     {
-        std::string path, screen, demo, then, action, iso, pickBuildDir, theme;
+        std::string path, screen, demo, then, action, file, pickBuildDir, theme;
         double wait = 3.0, every = 0, at = 1.0, clock = 0;
         int frames = 0;
         int width = 1100, height = 700;
@@ -462,7 +463,7 @@ namespace
             return 1;
         }
         if (!shots && !hidden)
-            app.applyFirstInstallPreset(); // a player's window only: tests and screenshots leave vcs.ini alone
+            app.applyFirstInstallPreset(); // a player's window only: tests and screenshots leave lcs.ini alone
         g_loop.app = &app;
         g_loop.shots = shots;
         g_loop.stats = stats;
@@ -475,8 +476,8 @@ namespace
             platform::window.refreshHz = 60;
             platform::window.reducedMotion = false;
             app.settings.theme = shots->theme == "light" ? "light" : "dark";
-            if (!shots->iso.empty())
-                app.chooseDroppedFile(pathFrom(shots->iso));
+            if (!shots->file.empty())
+                app.chooseDroppedFile(pathFrom(shots->file));
         }
         else if (!platform::init("LCS Launcher - Grand Theft Auto: Liberty City Stories", kWidth, kHeight, kMinWidth, kMinHeight, error))
         {
@@ -664,8 +665,10 @@ namespace
 int launcherMain(const std::vector<std::string> &argsIn)
 {
     std::vector<std::string> args = argsIn;
+    if (int code = 0; selfExtract(args, code))
+        return code;
     // started by the Restart button after an update (App::restart): the old launcher first ends, so its renamed exe
-    // (VCSLauncher.exe.old) can go and an AppImage's old mount is gone; then the window as usual
+    // (LCSLauncher.exe.old) can go and an AppImage's old mount is gone; then the window as usual
     for (size_t i = 0; i + 1 < args.size(); ++i)
         if (args[i] == "--after-update")
         {
@@ -695,7 +698,7 @@ int launcherMain(const std::vector<std::string> &argsIn)
         shots.theme = argValue(args, "--theme");
         shots.then = argValue(args, "--then");
         shots.action = argValue(args, "--action");
-        shots.iso = argValue(args, "--iso");
+        shots.file = argValue(args, "--file");
         shots.pickBuildDir = argValue(args, "--pick-build-dir");
         if (const std::string v = argValue(args, "--wait"); !v.empty())
             shots.wait = std::atof(v.c_str());

@@ -21,18 +21,18 @@ namespace screens
     using core::rgb;
     using ui::ButtonStyle;
 
+    bool setupNeeded(const App &app)
+    {
+        if (!app.gameFilesReady())
+            return true;
+        if (!app.doctorDone || app.doctorFailed())
+            return false;
+        const std::string next = app.next();
+        return next == "tools" || cpuUnsupported(app) || (next == "build" && !app.doctor["build"]["built"].boolean());
+    }
+
     namespace
     {
-        bool setupNeeded(const App &app)
-        {
-            if (!app.gameFilesReady())
-                return true;
-            if (!app.doctorDone || app.doctorFailed())
-                return false;
-            const std::string next = app.next();
-            return next == "tools" || cpuUnsupported(app) || (next == "build" && !app.doctor["build"]["built"].boolean());
-        }
-
         int autoStep(const App &app)
         {
             const bool built = app.doctor["build"]["built"].boolean();
@@ -138,43 +138,49 @@ namespace screens
 
         void filesPage(App &app, Page &p)
         {
-            p.title = tr("ARQUIVOS DO JOGO (ANDROID + IPAD)", "GAME FILES (ANDROID + IPAD)");
-            p.desc = tr("Este port junta o binário ARM64 e o áudio da versão Android (.apk/.obb) com os gráficos HD da versão "
-                        "iPad (GTALcs.ipa). Arraste os arquivos para a janela ou escolha abaixo.",
-                        "This port combines the Android ARM64 binary and audio (.apk/.obb) with the iPad HD art "
-                        "(GTALcs.ipa). Drop the files on the window or choose them below.");
+            p.title = tr("SUAS CÓPIAS DO JOGO", "YOUR COPIES OF THE GAME");
+            p.desc = tr("O port junta o programa e o som da versão Android com os gráficos da versão iPad. Ele não traz nada do "
+                        "jogo: são precisas as suas duas cópias. Arraste os arquivos para a janela ou escolha abaixo.",
+                        "The port joins the Android version's program and sound with the iPad version's graphics. It brings "
+                        "nothing of the game: both of your copies are needed. Drop the files on the window or choose them below.");
             if (platform::input.dragOver)
             {
                 p.title = tr("SOLTE OS ARQUIVOS", "DROP THE FILES");
-                p.desc = tr(".apk e .obb vão para Android, .ipa para iPad.", ".apk and .obb go to Android, .ipa to iPad.");
+                p.desc = tr("O .apk e o .ipa podem vir juntos.", "The .apk and the .ipa can come together.");
             }
-            const std::string androidFile = !app.androidPath.empty() ? launcher::pathText(app.androidPath.filename())
-                                            : !app.gameFiles.android.libGamePath.empty()
-                                                ? launcher::pathText(app.gameFiles.android.libGamePath.filename())
-                                                : std::string(tr("nenhum arquivo", "no file"));
-            const std::string ipadFile = !app.ipaPath.empty() ? launcher::pathText(app.ipaPath.filename())
-                                         : !app.gameFiles.ipad.ipaPath.empty()
-                                             ? launcher::pathText(app.gameFiles.ipad.ipaPath.filename())
-                                             : std::string(tr("nenhum arquivo", "no file"));
-            const bool aOk = app.gameFiles.android.ok, iOk = app.gameFiles.ipad.ok;
+            auto fileName = [](const fs::path &file, bool extracted) {
+                return extracted      ? std::string(tr("na pasta do jogo", "in the game's folder"))
+                       : file.empty() ? std::string(tr("nenhum arquivo", "no file"))
+                                      : launcher::pathText(file.filename());
+            };
+            const std::string androidFile = fileName(app.gameFiles.android.archivePath, app.gameFiles.android.extracted);
+            const std::string ipadFile = fileName(app.gameFiles.ipad.ipaPath, app.gameFiles.ipad.extracted);
+            // the version is known once the files are copied: tools/doctor.py looks at it
+            const std::string wrong = app.doctorDone && !app.doctorCached && app.gameFiles.android.extracted
+                                          ? app.doctor["game_files"]["problem"].str()
+                                          : std::string();
+            const bool aOk = app.gameFiles.android.ok && wrong.empty(), iOk = app.gameFiles.ipad.ok;
+            auto state = [&](bool ok, bool extracted) {
+                return std::string(!ok ? tr("FALTANDO", "MISSING") : extracted ? tr("PRONTO", "READY") : tr("ENCONTRADO", "FOUND"));
+            };
 
-            p.section(tr("ANDROID (.APK / .OBB)", "ANDROID (.APK / .OBB)"));
+            p.section("ANDROID (.APK)");
             p.info("#and-file", tr("Arquivo", "File"), androidFile, 0, tr("ARQUIVO ANDROID", "ANDROID FILE"),
-                   tr("O .apk (com o .obb ao lado) ou a pasta com libGame.so e os .wad.",
-                      "The .apk (with its .obb beside it) or the folder with libGame.so and the .wad files."));
+                   tr("O APK da versão 2.4.379 com a parte de 64 bits (arm64-v8a). Pacotes .apks, .apkm e .xapk também servem.",
+                      "The APK of version 2.4.379 with its 64-bit part (arm64-v8a). .apks, .apkm and .xapk bundles work too."));
             p.info("#and-state", tr("Situação", "State"),
-                   aOk ? std::string(tr("VERIFICADO", "VERIFIED")) : std::string(tr("FALTANDO", "MISSING")),
+                   state(aOk, app.gameFiles.android.extracted),
                    aOk ? theme::kTeal : theme::kRed, tr("O QUE FOI ENCONTRADO", "WHAT WAS FOUND"),
-                   app.gameFiles.android.message);
+                   wrong.empty() ? app.gameFiles.android.message : wrong);
             if (p.action("#and-pick", tr("Escolher o arquivo Android", "Choose the Android file"), tr("Escolher", "Choose")))
                 chooseAndroidFile();
 
-            p.section(tr("IPAD HD (GTALCS.IPA)", "IPAD HD (GTALCS.IPA)"));
+            p.section("IPAD (.IPA)");
             p.info("#ipa-file", tr("Arquivo", "File"), ipadFile, 0, tr("ARQUIVO IPAD", "IPAD FILE"),
-                   tr("O GTALcs.ipa da versão iPad: os gráficos HD e os shaders.",
-                      "The iPad release's GTALcs.ipa: the HD art and the shaders."));
+                   tr("O .ipa da versão iPad: modelos, texturas, shaders e filmes.",
+                      "The iPad version's .ipa: models, textures, shaders and movies."));
             p.info("#ipa-state", tr("Situação", "State"),
-                   iOk ? std::string(tr("VERIFICADO", "VERIFIED")) : std::string(tr("FALTANDO", "MISSING")),
+                   state(iOk, app.gameFiles.ipad.extracted),
                    iOk ? theme::kTeal : theme::kRed, tr("O QUE FOI ENCONTRADO", "WHAT WAS FOUND"), app.gameFiles.ipad.message);
             if (p.action("#ipa-pick", tr("Escolher o arquivo iPad", "Choose the iPad file"), tr("Escolher", "Choose")))
                 chooseIpadFile();
@@ -182,16 +188,15 @@ namespace screens
             p.section(tr("PROCURAR", "SEARCH"));
             if (p.action("#files-scan", tr("Procurar os arquivos neste PC", "Look for the files on this PC"),
                          tr("Buscar", "Search"), true, tr("BUSCAR AUTOMATICAMENTE", "AUTO-DETECT"),
-                         tr("Procura o .apk/.obb e o .ipa nas pastas de sempre (Downloads, Documentos, a pasta do port).",
-                            "Looks for the .apk/.obb and the .ipa in the usual folders (Downloads, Documents, the port's folder).")))
+                         tr("Procura o .apk e o .ipa em Downloads, na Área de Trabalho, em Documentos e na pasta do port.",
+                            "Looks for the .apk and the .ipa in Downloads, Desktop, Documents and the port's folder.")))
             {
                 app.scanForGameFiles();
                 if (!app.gameFilesReady())
-                    toast(tr("Arquivos Android (.apk/.obb) ou iPad (.ipa) não encontrados automaticamente.",
-                             "Android (.apk/.obb) or iPad (.ipa) files not found automatically."),
+                    toast(tr("Não achei os dois arquivos: escolha o que falta.", "Didn't find both files: choose the missing one."),
                           theme::kAmber);
                 else
-                    toast(tr("Arquivos Android + iPad verificados!", "Android + iPad files verified!"), theme::kTeal);
+                    app.extractMissing();
             }
         }
 
@@ -203,20 +208,13 @@ namespace screens
             const std::string code = c["code"].str();
             const bool needCompiler = app.doctorDone && !app.doctorFailed() && !c["ok"].boolean() && !cached;
             p.title = tr("FERRAMENTAS DE COMPILAÇÃO", "BUILD TOOLS");
-            p.desc = launcher::os::kWindows && c["toolchain"].str() == "msvc"
-                         ? tr("O jogo é compilado no seu PC com as ferramentas C++ gratuitas da Microsoft e o clang. Nada do jogo "
-                              "é baixado, só o compilador.",
-                              "The game is compiled on your PC with Microsoft's free C++ tools and clang. Nothing of the game is "
-                              "downloaded - only the compiler.")
-                     : launcher::os::kWindows
-                         ? tr("O jogo é compilado no seu PC com o clang (llvm-mingw), que a primeira compilação baixa sozinha. "
-                              "Nada do jogo é baixado, só o compilador.",
-                              "The game is compiled on your PC with clang (llvm-mingw), which the first build downloads by "
-                              "itself. Nothing of the game is downloaded - only the compiler.")
-                         : tr("O jogo é compilado no seu PC com o clang e os pacotes da sua distribuição. Nada do jogo é "
-                              "baixado, só o compilador e as bibliotecas.",
-                              "The game is compiled on your PC with clang and your distribution's packages. Nothing of the "
-                              "game is downloaded - only the compiler and libraries.");
+            p.desc = launcher::os::kWindows
+                         ? tr("O jogo é compilado no seu PC com o compilador C++ gratuito da Microsoft (cerca de 6 GB). Ele não vem no "
+                              "launcher porque a licença não deixa redistribuí-lo.",
+                              "The game is compiled on your PC with Microsoft's free C++ compiler (about 6 GB). It isn't in the "
+                              "launcher because its licence doesn't allow passing it on.")
+                         : tr("O jogo é compilado no seu PC com os pacotes da sua distribuição.",
+                              "The game is compiled on your PC with your distribution's packages.");
             p.section(tr("ESTE PC", "THIS PC"));
             if (!app.doctorDone)
             {
@@ -237,7 +235,7 @@ namespace screens
             p.info("#compiler", tr("Compilador", "Compiler"),
                    c["ok"].boolean() ? c["message"].str() : std::string(tr("Faltando", "Missing")), color(c["ok"].boolean(), true),
                    tr("COMPILADOR", "COMPILER"),
-                   needCompiler ? std::string(launcher::errorHelp(code).title) + ". " + c["message"].str() : c["message"].str());
+                   needCompiler ? std::string(launcher::errorHelp(code, app.isPt()).title) + ". " + c["message"].str() : c["message"].str());
             p.info("#libraries", tr("Bibliotecas", "Libraries"),
                    dl["bundled"].boolean() ? std::string(tr("Incluídas nesta versão", "Bundled with this release"))
                                            : dl["message"].str(),
@@ -250,38 +248,30 @@ namespace screens
 
             if (cpuUnsupported(app) && !cached)
             {
-                p.title = launcher::errorHelp("cpu_unsupported").title;
-                p.desc = cpu["message"].str() + ". " + launcher::errorHelp("cpu_unsupported").fix;
+                p.title = launcher::errorHelp("cpu_unsupported", app.isPt()).title;
+                p.desc = cpu["message"].str() + ". " + launcher::errorHelp("cpu_unsupported", app.isPt()).fix;
             }
             else if (needCompiler)
             {
-                p.title = launcher::errorHelp(code).title;
+                p.title = launcher::errorHelp(code, app.isPt()).title;
                 p.desc = c["message"].str() +
                          (launcher::os::kWindows
-                              ? tr(". O launcher pode abrir o instalador da Microsoft com as opções certas marcadas; o Windows pede "
-                                   "permissão antes, e o instalador mostra o próprio progresso.",
-                                   ". The launcher can run Microsoft's installer with the right options ticked; Windows asks for "
-                                   "permission first, and the installer shows its own progress.")
+                              ? tr(". O launcher baixa o instalador da Microsoft e o abre com as opções certas marcadas; o Windows "
+                                   "pede permissão antes, e o instalador mostra o próprio progresso.",
+                                   ". The launcher downloads Microsoft's installer and opens it with the right options ticked; Windows "
+                                   "asks for permission first, and the installer shows its own progress.")
                               : tr(". O launcher instala com o gerenciador de pacotes da sua distribuição e pede sua senha antes.",
                                    ". The launcher installs them with your distribution's package manager and asks for your "
                                    "password first."));
-            }
-            if (!dl["ok"].boolean() && !cached && launcher::os::kWindows)
-            {
-                p.section(tr("O QUE FALTA", "WHAT'S MISSING"));
-                if (p.action("#get-git", tr("Baixar o Git", "Get Git"), tr("Abrir o site", "Open the site")))
-                    launcher::openUrl("https://git-scm.com/download/win");
             }
         }
 
         const char *optNote(const std::string &opt)
         {
-            if (opt == "none")
+            if (opt == "quick")
                 return tr("Compila mais rápido; o jogo roda um pouco mais lento.", "Builds faster; the game runs a little slower.");
-            if (opt == "pgo")
-                return tr("Leva uns 30 minutos a mais: o jogo roda uma vez, escondido, para afinar a compilação.",
-                          "Adds about 30 minutes: the game is played once, hidden, to tune the build.");
-            return tr("Otimizado (ThinLTO). O que a maioria dos jogadores quer.", "Optimised (ThinLTO). What most players want.");
+            return tr("Otimiza o jogo inteiro de uma vez no fim (LTO). O que a maioria dos jogadores quer.",
+                      "Optimises the whole game at once at the end (LTO). What most players want.");
         }
 
         void buildPage(App &app, Page &p)
@@ -291,10 +281,10 @@ namespace screens
             p.title = tr("COMPILAR O JOGO", "BUILD THE GAME");
             p.desc = std::string(tr("O port é compilado no seu PC como ", "The port is compiled on this PC into ")) +
                      launcher::os::kGameExe +
-                     tr("; o jogo em si vem dos seus arquivos Android e iPad. A primeira vez leva de 10 a 60 minutos; dá para "
-                        "usar o PC enquanto isso e, se parar, continua de onde parou.",
-                        "; the game itself comes from your Android and iPad files. The first time takes 10 to 60 minutes; the "
-                        "PC stays usable meanwhile, and if it stops it continues where it stopped.");
+                     tr("; o jogo em si vem dos seus arquivos Android e iPad. A primeira vez leva alguns minutos num PC "
+                        "rápido e bem mais num antigo. Se parar, continua de onde parou.",
+                        "; the game itself comes from your Android and iPad files. The first time takes a few minutes on a fast "
+                        "PC and much longer on an old one. If it stops, it continues where it stopped.");
             p.section(tr("SITUAÇÃO", "STATE"));
             if (!app.doctorDone)
             {
@@ -320,17 +310,12 @@ namespace screens
                           "Updating takes minutes: only what changed is compiled again."));
 
             p.section(tr("TIPO DE COMPILAÇÃO", "BUILD TYPE"));
-            static const char *opts[] = {"lto", "none", "pgo"};
-            std::string opt = app.settings.opt;
-            if (opt.empty())
-            {
-                const std::string had = b["info"]["opt"].str();
-                opt = had.rfind("none", 0) == 0 ? "none" : had.rfind("pgo", 0) == 0 ? "pgo" : "lto";
-            }
-            int selected = opt == "none" ? 1 : opt == "pgo" ? 2 : 0;
+            static const char *opts[] = {"lto", "quick"};
+            const std::string opt = app.settings.opt.empty() ? b["info"]["opt"].str() : app.settings.opt;
+            int selected = opt == "quick" ? 1 : 0;
             bool hov = false;
             if (ui::vcCycleRow("#opt", {p.table.x, p.y, p.table.w, p.rowH}, p.row++, tr("Tipo de compilação", "Build type"),
-                               {tr("Padrão", "Standard"), tr("Compila rápido", "Quick to build"), tr("Jogo mais rápido", "Fastest game")},
+                               {tr("Padrão", "Standard"), tr("Compila rápido", "Quick to build")},
                                selected, &hov, !app.busy()))
             {
                 app.settings.opt = opts[selected];
@@ -361,7 +346,7 @@ namespace screens
                     footerButton(row, tr("Continuar", "Continue"), ButtonStyle::Primary, theme::icon::kChevronRight))
                 {
                     shell.pinnedStep = -1;
-                    shell.setupOpen = false;
+                    shell.setupOpen = setupNeeded(app);
                 }
                 break;
             case kStepTools:
@@ -372,8 +357,6 @@ namespace screens
                 if (ready && !c["ok"].boolean() && !app.doctorCached)
                 {
                     const char *label = !launcher::os::kWindows ? tr("Instalar pacotes", "Install packages")
-                                        : code == "no_clang"   ? tr("Adicionar as ferramentas Clang", "Add the Clang tools")
-                                        : code == "old_clang"  ? tr("Atualizar o Visual Studio", "Update Visual Studio")
                                                                : tr("Instalar ferramentas de compilação", "Install build tools");
                     if (footerButton(row, label, ButtonStyle::Primary, theme::icon::kDownload, !app.busy()))
                         app.startInstallTools();
@@ -399,7 +382,7 @@ namespace screens
                                             : tr("Compilar o jogo", "Build the game");
                 if (footerButton(row, label, ButtonStyle::Primary, theme::icon::kRepair,
                                  !app.busy() && app.gameFilesReady() && app.doctorDone && !app.doctorCached && !app.doctorFailed()))
-                    app.startBuild();
+                    startBuildHere(app);
                 if (footerButton(row, app.doctorRunning ? tr("Verificando...", "Checking...") : tr("Verificar de novo", "Check again"),
                                  ButtonStyle::Ghost, theme::icon::kRefresh, !app.doctorRunning, false))
                     app.refresh();
@@ -424,11 +407,11 @@ namespace screens
         p.y = y;
         const bool custom = app.buildCustom();
 
-        p.section(tr("PASTA DO JOGO COMPILADO", "BUILD FOLDER"));
+        p.section(tr("PASTA DE COMPILAÇÃO", "BUILD FOLDER"));
         if (p.info("#build-dir", tr("Local", "Location"), launcher::pathText(app.build), 0,
-                   tr("PASTA DO JOGO COMPILADO", "BUILD FOLDER"),
-                   std::string(tr("O jogo compilado, as configurações e os registros: de 1 a 3 GB. ",
-                                  "The built game, its settings and logs: about 1 to 3 GB. ")) +
+                   tr("PASTA DE COMPILAÇÃO", "BUILD FOLDER"),
+                   std::string(tr("Os arquivos do compilador e os registros: cerca de 1 GB. ",
+                                  "The compiler's files and the logs: about 1 GB. ")) +
                        (custom ? tr("Escolhida por você. Clique para abrir.", "Chosen by you. Click to open it.")
                                : tr("A padrão. Clique para abrir.", "The default. Click to open it."))))
             launcher::openFolder(app.build);
@@ -443,8 +426,8 @@ namespace screens
         if (p.action("#build-choose", tr("Escolher outra pasta", "Choose another folder"), tr("Escolher", "Choose"), !locked,
                      tr("OUTRA PASTA", "ANOTHER FOLDER"),
                      app.gameRunning ? tr("Feche o jogo para trocar.", "Quit the game to change it.")
-                                     : tr("Compila o jogo em outro disco ou pasta. O que já está compilado não se perde.",
-                                          "Builds the game on another drive or folder. What is already built is kept.")))
+                                     : tr("Compila em outro disco ou pasta. O jogo continua nesta pasta.",
+                                          "Builds on another drive or folder. The game stays in this one.")))
             chooseBuildDir(app.build.parent_path());
         if (custom && p.action("#build-default", tr("Voltar para a pasta padrão", "Back to the default folder"),
                                tr("Usar a padrão", "Use the default"), !locked))

@@ -20,7 +20,7 @@
 #include "xdg-activation-v1-client-protocol.h"
 #include "xdg-decoration-unstable-v1-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
-#ifdef VCS_HAVE_TOPLEVEL_ICON
+#ifdef LCS_HAVE_TOPLEVEL_ICON
 #include "launcher_icon.h" // make_icon.py --header: 32, 64, 128 px
 #include "xdg-toplevel-icon-v1-client-protocol.h"
 #endif
@@ -49,7 +49,7 @@ namespace platform::linux_
     namespace
     {
         constexpr uint32_t kBtnLeft = 0x110, kBtnRight = 0x111, kBtnMiddle = 0x112; // linux/input-event-codes.h
-        constexpr const char *kAppId = "gta-vcs-launcher";                          // the .desktop file's name
+        constexpr const char *kAppId = "gta-lcs-launcher";                          // the .desktop file's name
 
         class Wayland final : public Backend
         {
@@ -150,7 +150,7 @@ namespace platform::linux_
                     wl_cursor_theme_destroy(m_cursorTheme);
                 if (m_decoration)
                     zxdg_toplevel_decoration_v1_destroy(m_decoration);
-#ifdef VCS_HAVE_TOPLEVEL_ICON
+#ifdef LCS_HAVE_TOPLEVEL_ICON
                 for (wl_buffer *b : m_iconBuffers)
                     wl_buffer_destroy(b);
                 if (m_iconManager)
@@ -282,7 +282,7 @@ namespace platform::linux_
 
             void setIcon()
             {
-#ifdef VCS_HAVE_TOPLEVEL_ICON
+#ifdef LCS_HAVE_TOPLEVEL_ICON
                 if (!m_iconManager || !m_shm)
                     return;
                 xdg_toplevel_icon_v1 *icon = xdg_toplevel_icon_manager_v1_create_icon(m_iconManager);
@@ -291,7 +291,7 @@ namespace platform::linux_
                 {
                     const int w = int(g_launcher_icon[at]), h = int(g_launcher_icon[at + 1]);
                     const size_t bytes = size_t(w) * size_t(h) * 4;
-                    const int fd = memfd_create("vcs-icon", MFD_CLOEXEC);
+                    const int fd = memfd_create("lcs-icon", MFD_CLOEXEC);
                     if (fd < 0 || ftruncate(fd, off_t(bytes)) != 0)
                     {
                         if (fd >= 0)
@@ -529,7 +529,7 @@ namespace platform::linux_
                     w->m_shapeManager = static_cast<wp_cursor_shape_manager_v1 *>(bind(&wp_cursor_shape_manager_v1_interface, 1));
                 else if (std::strcmp(interface, xdg_activation_v1_interface.name) == 0)
                     w->m_activation = static_cast<xdg_activation_v1 *>(bind(&xdg_activation_v1_interface, 1));
-#ifdef VCS_HAVE_TOPLEVEL_ICON
+#ifdef LCS_HAVE_TOPLEVEL_ICON
                 else if (std::strcmp(interface, xdg_toplevel_icon_manager_v1_interface.name) == 0)
                 {
                     w->m_iconManager = static_cast<xdg_toplevel_icon_manager_v1 *>(
@@ -541,7 +541,7 @@ namespace platform::linux_
             static void globalRemove(void *, wl_registry *, uint32_t) {}
             static constexpr wl_registry_listener kRegistry = {global, globalRemove};
 
-#ifdef VCS_HAVE_TOPLEVEL_ICON
+#ifdef LCS_HAVE_TOPLEVEL_ICON
             static void iconSize(void *, xdg_toplevel_icon_manager_v1 *, int32_t) {}
             static void iconDone(void *, xdg_toplevel_icon_manager_v1 *) {}
             static constexpr xdg_toplevel_icon_manager_v1_listener kIconManager = {iconSize, iconDone};
@@ -929,7 +929,7 @@ namespace platform::linux_
             wp_fractional_scale_manager_v1 *m_fractionalManager = nullptr;
             wp_cursor_shape_manager_v1 *m_shapeManager = nullptr;
             xdg_activation_v1 *m_activation = nullptr;
-#ifdef VCS_HAVE_TOPLEVEL_ICON
+#ifdef LCS_HAVE_TOPLEVEL_ICON
             xdg_toplevel_icon_manager_v1 *m_iconManager = nullptr;
             std::vector<wl_buffer *> m_iconBuffers;
 #endif

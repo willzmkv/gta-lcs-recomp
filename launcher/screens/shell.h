@@ -52,6 +52,8 @@ namespace screens
         Quit,
         CancelTask,
         BuildDir,
+        GameError, // the game ended with an error
+        Update,    // a newer release
     };
 
     // input layers (ui::beginLayer)
@@ -100,20 +102,19 @@ namespace screens
         int modsSubTab = 0;   // 0=All, 1=Compatible, 2=Incompatible, 3=ModLoader
         int controlsSubTab = 0; // the game menu's schemes: 0 Xbox, 1 PS5, 2 PS2, 3 Switch, 4 keyboard & mouse; 5 Controls
         int controlsPreview = 0; // the scheme's preview: 0 on foot, 1 aiming, 2 melee, 3 vehicles
-        int aboutSubTab = 0;  // 0=Project, 1=Disc & Install, 2=Memory Card
+        int aboutSubTab = 0;  // 0=Project, 1=Files & Install, 2=Saved games
         bool buildConfirmOpen = false;
         bool c64TerminalOpen = false;
         bool forceLanguagePrompt = false;
         std::filesystem::path stagedBuildDir;
 
-        std::string restoreName, ripDrive;
-        bool showDrives = false;
+        std::string restoreName;
         bool showLog = false;
         bool backupsAsked = false;
         bool awaitingBuildDir = false;
         bool minimizedForGame = false;
         bool quitNow = false;
-        bool gameErrorDismissed = false;
+        bool backToSetup = false; // Setup was open when a task took the window: it comes back after it
 
         std::vector<Toast> toasts;
         std::string lastToast;
@@ -153,8 +154,9 @@ namespace screens
     void chooseAndroidFile();                // Android .apk/.obb/.so/.wad file dialog
     void chooseIpadFile();                   // iPad .ipa file dialog
     void chooseBuildDir(const std::filesystem::path &start);
-    void chooseInstallDirForBuild();         // prompts for final installation folder and opens Build Confirmation
-    void chooseRipTarget();
+    void askToBuild(App &app);               // what a build still needs (Setup's step), or its confirmation bar
+    void chooseStagedBuildDir();             // the confirmation bar's "Change folder"
+    void startBuildHere(App &app);           // the build, with its log on Home
     void play(App &app);
     void restartLauncher(App &app); // after an update: the new launcher starts, this one closes
     void openSheet(Sheet sheet);
@@ -180,6 +182,7 @@ namespace screens
     void drawSidebar(Rect r);
     float drawTitleBar(Rect r);              // returns its height
     void drawSetup(Rect r);
+    bool setupNeeded(const App &app); // something is missing before the game can be played
     void drawHome(Rect r);
     void drawMods(Rect r);
     void drawControls(Rect r);
@@ -192,7 +195,7 @@ namespace screens
     void drawGallery(Rect r);
     void drawFolderBody(Rect r, float &y);   // the folder step's content, also the Folder sheet's
     // the pages' frame (sheets.cpp), shared with Setup: the sub-tab chips, and the panel under each page (what the
-    // hovered row does, and this PC's real numbers)
+    // step or the hovered row means)
     void pageTabs(Rect bar, const char *const *labels, int count, int &active);
     void pagePanel(Rect r, std::string_view title, std::string_view desc, std::string_view badge);
 }
