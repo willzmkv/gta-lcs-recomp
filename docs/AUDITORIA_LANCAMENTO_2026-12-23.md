@@ -259,7 +259,8 @@ no fim de `CRenderer::RenderVehicles`, um carro ou pedestre real é desenhado ou
 ossos de quem está na tela, então o passo de cada modelo é gravado de um pedestre real (`walk_cycle.h`) e repetido.
 
 **Limites:** só usam modelos que estão nas ruas naquele momento, com até 15 cópias de cada; não têm sombra, colisão nem
-semáforo; o pedestre que vira real leva cerca de um segundo para pegar o ritmo. Com o alcance de visão baixo, a
+semáforo; o pedestre que vira real sai parado: em 180 quadros andou
+2,5 m, contra 3,2 a 3,3 m de um pedestre comum. A troca não reduz quantos pedestres o jogo simula: ele repõe os que saem. Com o alcance de visão baixo, a
 faixa encolhe.
 
 **Verificado:** Windows em D3D12 e Vulkan, com as camadas de validação, e Linux em Vulkan (RADV); custo na thread do jogo de

@@ -96,6 +96,7 @@ constexpr float kGap = 14.0f;      // metres kept behind the car in front
 constexpr size_t kMostCars = 60;
 constexpr size_t kMostPeople = 100;
 constexpr size_t kMostAlike = 15;  // copies of one model: few models on the streets, few copies
+constexpr float kPedTurning = 0.7f; // metres
 constexpr float kPedHeight = 1.0f; // a pedestrian's origin above the pavement
 constexpr int kMostLights = 20;    // of the game's 56 coronas, and never the last free ones
 
@@ -298,9 +299,13 @@ struct Light {
 };
 static_assert(offsetof(Light, position) == 0x20 && offsetof(Light, size) == 0x30 && sizeof(Light) == 0x40);
 
-int free_lights() {
+constexpr uint64_t kLightId = 0x4c43530000ull;
+int free_lights() { // or ours already: otherwise the ones lit now would take the place of the next frame's
     int free = 0;
-    for (int i = 0; i < 56; ++i) free += rd<uint64_t>(g_sym.coronas + i * 0x78u + 0x10) == 0;
+    for (int i = 0; i < 56; ++i) {
+        const uint64_t id = rd<uint64_t>(g_sym.coronas + i * 0x78u + 0x10);
+        free += id == 0 || id - kLightId < kMostCars;
+    }
     return free;
 }
 
@@ -311,7 +316,7 @@ bool light(size_t index, const PathWalker& w, float height, const View& v, int a
     const bool front = facing > 0.0f;
     const float k = std::min(1.0f, (std::fabs(facing) - 0.25f) * 2.0f) * static_cast<float>(alpha) / 255.0f;
     static Light l; // the game reads it
-    l.id = 0x4c43530000ull + index;
+    l.id = kLightId + index;
     l.r = static_cast<uint32_t>((front ? 255.0f : 220.0f) * k);
     l.g = static_cast<uint32_t>((front ? 240.0f : 12.0f) * k);
     l.b = static_cast<uint32_t>((front ? 200.0f : 6.0f) * k);
@@ -397,7 +402,21 @@ void tick_cars(const PathNetwork& net, const View& v, float seconds) {
     }
 
     const int hour = g_sym.hours ? rd<uint8_t>(g_sym.hours) : 12;
-    const int lights = hour >= 20 || hour < 7 ? std::min(kMostLights, free_lights() - 6) : 0;
+    int lights = 0;
+    if (hour >= 20 || hour < 7) {
+        // The game's own lights blink: what they leave free goes down at once and up slowly, or the last ones here
+        // would blink with them.
+        static int s_room = 0, s_wait = 0;
+        const int room = std::clamp(free_lights() - 6, 0, kMostLights);
+        if (room <= s_room) {
+            s_room = room;
+            s_wait = 0;
+        } else if (++s_wait >= 45) {
+            ++s_room;
+            s_wait = 30;
+        }
+        lights = s_room;
+    }
     int lit = 0;
     if (lights > 0) { // the nearest ones
         static std::vector<size_t> s_seen;
@@ -410,6 +429,18 @@ void tick_cars(const PathNetwork& net, const View& v, float seconds) {
         for (const size_t i : s_seen) {
             if (lit == lights) break;
             lit += light(i, g_cars[i], 0.6f, v, ring_alpha(distance(i), band.near_edge, band.far_edge), band.far_edge);
+        }
+    }
+    if (static const bool s_lights = std::getenv("LCS_DIAG_DISTANT") != nullptr; s_lights && lights > 0) {
+        static int s_n = 0, s_least = 99, s_most = 0, s_before = 0, s_swings = 0;
+        s_least = std::min(s_least, lit);
+        s_most = std::max(s_most, lit);
+        s_swings += std::abs(lit - s_before) > 1;
+        s_before = lit;
+        if (++s_n % 60 == 0) {
+            std::printf("[Distant] lights over 60 frames: %d to %d, %d jumps of more than one\n", s_least, s_most, s_swings);
+            s_least = 99;
+            s_most = s_swings = 0;
         }
     }
     static std::vector<Place> s_places;
@@ -618,10 +649,12 @@ void dress(Person& p, const Body& b) {
     p.speed = std::clamp(g_cycles[b.id].cycle.speed(), 0.6f, 2.2f);
 }
 
-void turn_back(Person& p) {
+void turn_back(const PathNetwork& net, Person& p) {
     std::swap(p.from, p.to);
     p.t = 1.0f - p.t;
-    p.side = -p.side; // the same side of the street
+    p.side = -p.side; // the same place on the pavement
+    face_link(net, p);
+    place_on_link(net, p, 1.0f);
     p.turned = 4.0f;
 }
 
@@ -642,7 +675,7 @@ void tick_people(const PathNetwork& net, const View& v, float seconds) {
             p.turned -= seconds;
             if (c.handed && p.alive && p.turned <= 0.0f && p.age > 1.0f) {
                 const float dx = p.x - v.x, dy = p.y - v.y;
-                if (std::hypot(dx, dy) < c.band.near_edge - 6.0f && dx * p.fx + dy * p.fy < 0.0f) turn_back(p); // no room for it
+                if (std::hypot(dx, dy) < c.band.near_edge - 6.0f && dx * p.fx + dy * p.fy < 0.0f) turn_back(net, p); // no room for it
             }
             continue;
         }
@@ -650,6 +683,7 @@ void tick_people(const PathNetwork& net, const View& v, float seconds) {
         ++born;
         spawn_walker(net, c.band, p, g_rng);
         p.side = static_cast<float>(g_rng() % 260u) / 100.0f - 1.3f;
+        p.turning = kPedTurning;
         p.phase = static_cast<float>(g_rng() % 1000u) / 500.0f;
         p.turned = 0.0f;
         dress(p, g_bodies[g_rng() % g_bodies.size()]);
@@ -745,6 +779,22 @@ void on_population() {
         if (s_last.frames == 180) s_last.entity = 0;
     }
 
+    static struct { uint64_t entity = 0; float x = 0.0f, y = 0.0f; int frames = 0; } s_other;
+    if (s_log && !s_other.entity) {
+        for (int32_t i = 0; i < p.size && !s_other.entity; ++i) {
+            if (rd<uint8_t>(p.used + static_cast<uint64_t>(i)) & 0x80u) continue;
+            const uint64_t e = p.objects + static_cast<uint64_t>(i) * kPedSize;
+            if (e == s_last.entity || !civilian(e) || !strolling(e)) continue;
+            const auto q = rd<std::array<float, 3>>(e + kEntMatrix + 0x30);
+            if (const float d = std::hypot(q[0] - v.x, q[1] - v.y); d > 45.0f && d < 85.0f) s_other = {e, q[0], q[1], 0};
+        }
+    } else if (s_log && ++s_other.frames == 180) {
+        const auto q = rd<std::array<float, 3>>(s_other.entity + kEntMatrix + 0x30);
+        std::printf("[Distant] one of the game's, 180 frames later: %.1f m further on, model %d, state %u\n", std::hypot(q[0] - s_other.x, q[1] - s_other.y),
+                    rd<int16_t>(s_other.entity + kEntModel), rd<uint32_t>(s_other.entity + kPedState));
+        s_other.entity = 0;
+    }
+
     int32_t free = 0;
     uint64_t leaving = 0;
     for (int32_t i = 0; i < p.size; ++i) {
@@ -772,6 +822,7 @@ void on_population() {
             const int id = rd<int16_t>(leaving + kEntModel);
             now.alive = true;
             now.age = 1.0f;
+            now.turning = kPedTurning;
             now.look = id;
             now.speed = std::clamp(g_cycles[id].cycle.speed(), 0.6f, 2.2f);
             *place = now;

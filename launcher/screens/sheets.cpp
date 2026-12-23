@@ -1309,9 +1309,9 @@ namespace screens
             toggle("#cbd", "Troca com pedestres reais", "Swap with Real Pedestrians", s.crowd_bands, "TROCA COM PEDESTRES REAIS",
                    "SWAP WITH REAL PEDESTRIANS",
                    "O pedestre distante que chega perto vira um real no mesmo lugar, e o real que se afasta vira distante. "
-                   "Ninguém some, e o jogo simula menos gente. Precisa das multidões distantes.",
+                   "Ninguém some no meio da rua. Precisa das multidões distantes.",
                    "A distant pedestrian that comes near becomes a real one in the same place, and a real one that walks away "
-                   "becomes distant. Nobody vanishes, and the game simulates fewer people. Needs distant crowds.");
+                   "becomes distant. Nobody vanishes in the street. Needs distant crowds.");
             cycle("#ftgt", "Meta de quadros por segundo", "Frame-Rate Target", s.fps_target,
                   {{0, "Desligado", "Off"}, {30, "30 FPS", "30 FPS"}, {45, "45 FPS", "45 FPS"}, {60, "60 FPS", "60 FPS"},
                    {75, "75 FPS", "75 FPS"}, {90, "90 FPS", "90 FPS"}, {120, "120 FPS", "120 FPS"}, {144, "144 FPS", "144 FPS"}},

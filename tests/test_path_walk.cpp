@@ -79,11 +79,17 @@ LCS_TEST(walkers_stay_on_the_road_and_in_the_ring) {
         w.speed = 12.0f;
         w.side = 2.6f;
         spawn_walker(net, band, w, rng);
+        float backwards = 0.0f;
         for (int step = 0; step < 6000 && w.alive; ++step) {
             const float px = w.x, py = w.y;
+            const int link = w.to;
             move_walker(net, band, w, 1.0f / 60.0f, rng);
             if (!w.alive) break;
             ++lived;
+            // Never backwards for long: only the inside of a sharp corner, less than a metre of it.
+            const float ahead = (w.x - px) * w.fx + (w.y - py) * w.fy;
+            backwards = ahead < 0.0f && w.to == link ? backwards - ahead : 0.0f;
+            EXPECT_TRUE(backwards < 1.0f);
             // Beside the square's sides, never across it.
             const float to_x = std::min(std::fabs(w.x), std::fabs(w.x - 400.0f)), to_y = std::min(std::fabs(w.y), std::fabs(w.y - 400.0f));
             EXPECT_TRUE(std::min(to_x, to_y) <= 2.7f);

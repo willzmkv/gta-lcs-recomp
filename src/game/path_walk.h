@@ -66,6 +66,8 @@ struct PathWalker {
     float length = 1.0f;  // of the link, metres
     float speed = 10.0f;  // metres a second
     float side = 0.0f;    // metres to the right of the link's middle
+    float turning = 6.0f; // metres it takes to turn into another link
+    float lane = 0.0f;    // the angle `side` is measured from: turns too, but never in less than three metres
     float x = 0.0f, y = 0.0f, z = 0.0f;
     float fx = 0.0f, fy = 1.0f, fz = 0.0f; // where it is heading, one metre long
     float age = 0.0f;     // seconds since it appeared
@@ -105,16 +107,24 @@ inline void place_on_link(const PathNetwork& net, PathWalker& w, float turn) {
     const auto a = net.node(w.from), b = net.node(w.to);
     const float dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z;
     const float len = std::max(0.5f, std::sqrt(dx * dx + dy * dy + dz * dz));
-    // The heading turns into the link's instead of jumping at the corner.
-    w.fx += (dx / len - w.fx) * turn;
-    w.fy += (dy / len - w.fy) * turn;
+    // The heading turns into the link's instead of jumping at the corner. By its angle: the way back is a half circle,
+    // towards the side it changes to.
+    constexpr float kPi = 3.14159265f;
+    const float link = std::atan2(dy, dx);
+    const auto towards = [&](float angle, float part) {
+        float left = std::remainder(link - angle, 2.0f * kPi);
+        if (std::fabs(left) > 3.0f) left = std::copysign(left, w.side);
+        return angle + left * part;
+    };
+    const float angle = towards(std::atan2(w.fy, w.fx), turn);
+    w.lane = towards(w.lane, turn * std::min(1.0f, w.turning / 3.0f));
+    if (turn >= 1.0f) w.lane = link;
     w.fz += (dz / len - w.fz) * turn;
-    const float f = std::sqrt(w.fx * w.fx + w.fy * w.fy + w.fz * w.fz);
-    if (f > 0.05f) { w.fx /= f; w.fy /= f; w.fz /= f; }
-    else { w.fx = dx / len; w.fy = dy / len; w.fz = dz / len; }
-    const float flat = std::max(0.001f, std::hypot(w.fx, w.fy));
-    w.x = a.x + dx * w.t + w.fy / flat * w.side;
-    w.y = a.y + dy * w.t - w.fx / flat * w.side;
+    const float level = std::sqrt(std::max(0.0f, 1.0f - w.fz * w.fz));
+    w.fx = std::cos(angle) * level;
+    w.fy = std::sin(angle) * level;
+    w.x = a.x + dx * w.t + std::sin(w.lane) * w.side;
+    w.y = a.y + dy * w.t - std::cos(w.lane) * w.side;
     w.z = a.z + dz * w.t;
 }
 
@@ -156,7 +166,7 @@ void move_walker(const PathNetwork& net, const WalkBand& b, PathWalker& w, float
         w.length = std::max(0.5f, std::sqrt((q.x - p.x) * (q.x - p.x) + (q.y - p.y) * (q.y - p.y) + (q.z - p.z) * (q.z - p.z)));
         w.t = over / w.length;
     }
-    place_on_link(net, w, std::min(1.0f, seconds * w.speed / 6.0f)); // turns over about six metres
+    place_on_link(net, w, std::min(1.0f, seconds * w.speed / w.turning));
     const float dx = w.x - b.cx, dy = w.y - b.cy, d = std::hypot(dx, dy);
     if (d < b.near_edge - 2.0f || d > b.far_edge * 1.05f || dx * b.vx + dy * b.vy < -30.0f) w.alive = false;
 }
