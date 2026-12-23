@@ -8,6 +8,9 @@
 
 namespace lcs::vfs {
 
+// The Portuguese text of the game: the player's own copy, else the one that comes with the port. Null: neither is there.
+const char* portuguese_text_path();
+
 // Routes bundle file requests across priority layers: modloader/ -> assets/ipad/ -> base WADs.
 class LogicalFS {
 public:

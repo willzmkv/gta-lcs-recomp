@@ -60,4 +60,11 @@ game's files and without your saves. Read it before you send it, and attach it a
 https://github.com/willzmkv/gta-lcs-recomp/issues
 
 
+CREDITS
+
+- Portuguese game text: "Tradução Definitiva GTA LCS Android", made by the community.
+- Button icons: Kenney (www.kenney.nl), CC0.
+- Libraries used: THIRD_PARTY_LICENSES.txt.
+
+
 This project is not connected to Rockstar Games or Take-Two. Buy the game.

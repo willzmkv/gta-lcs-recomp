@@ -117,18 +117,24 @@ void LogicalFS::initialize(const std::string& modloader_dir, const std::string& 
               << " iPad Retina asset(s) (Models + Textures + Data + Shaders) from " << ipad_dir << ".\n";
 }
 
+const char* portuguese_text_path() {
+    std::error_code ec;
+    for (const char* path : {"assets/lang/portuguese.gxt", "launcher/assets/lang/portuguese.gxt"}) {
+        if (std::filesystem::exists(path, ec)) return path;
+    }
+    return nullptr;
+}
+
 const char* LogicalFS::resolve_bundle_path(const char* guest_path, char* scratch_buf, size_t scratch_cap) const {
     if (!guest_path || !scratch_buf || scratch_cap == 0) return guest_path;
     const std::string key = normalize_rel_path(guest_path);
     if (key.empty()) return guest_path;
 
-    // Route ENGLISH.GXT -> assets/lang/portuguese.gxt when extra PT-BR language (7) is selected.
+    // With the extra PT-BR language (7), ENGLISH.GXT is the Portuguese text.
     if (lcs::settings::get().game_language == 7 &&
         (key == "text/english.gxt" || key == "english.gxt")) {
-        static constexpr const char kPtGxt[] = "assets/lang/portuguese.gxt";
-        std::error_code pt_ec;
-        if (std::filesystem::exists(kPtGxt, pt_ec) && sizeof(kPtGxt) <= scratch_cap) {
-            std::memcpy(scratch_buf, kPtGxt, sizeof(kPtGxt));
+        if (const char* text = portuguese_text_path(); text && std::strlen(text) < scratch_cap) {
+            std::memcpy(scratch_buf, text, std::strlen(text) + 1);
             return scratch_buf;
         }
     }

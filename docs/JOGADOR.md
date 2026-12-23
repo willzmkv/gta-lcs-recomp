@@ -51,8 +51,6 @@ O QUE JÁ SABEMOS
 - Esta é uma versão alfa: guarde cópias dos seus saves.
 - Outras versões do jogo não funcionam: o port foi feito para a 2.4.379.
 - Na primeira partida o jogo pode engasgar um pouco enquanto prepara os efeitos da sua placa de vídeo.
-- Legendas em português dependem de um arquivo de textos que não vem no port; sem ele, só os menus ficam em
-  português.
 
 
 SE ALGO DER ERRADO
@@ -60,6 +58,13 @@ SE ALGO DER ERRADO
 O launcher tem um relatório de problema: ele junta os registros e o estado do computador num arquivo, sem os
 arquivos do jogo e sem os seus saves. Leia-o antes de mandar e anexe-o em
 https://github.com/willzmkv/gta-lcs-recomp/issues
+
+
+CRÉDITOS
+
+- Textos do jogo em português: "Tradução Definitiva GTA LCS Android", da comunidade.
+- Ícones de botões: Kenney (www.kenney.nl), CC0.
+- Bibliotecas usadas: THIRD_PARTY_LICENSES.txt.
 
 
 Este projeto não tem ligação com a Rockstar Games nem com a Take-Two. Compre o jogo.
