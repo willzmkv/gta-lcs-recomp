@@ -1,5 +1,7 @@
 #include "openal_bridge.h"
 #include "dualsense_haptics.h"
+#include "dualsense_haptics_dsp.h"
+#include "settings/settings.h"
 #include "polyphase_sinc.h"
 #include <cstdlib>
 #include "cpu/callbacks.h"
@@ -12,6 +14,33 @@
 #include <unordered_set>
 
 namespace lcs::audio {
+
+namespace {
+// LCS_DIAG_HAPTICS=1: second by second, how hard the DualSense's actuators would shake (1 = the most they can).
+void log_haptic_level(const int16_t* effects, size_t frames, uint32_t rate) {
+    static DualSenseHapticsDsp dsp;
+    static uint32_t dsp_rate = 0;
+    static std::vector<float> quad;
+    static double sum = 0.0;
+    static float peak = 0.0f;
+    static size_t count = 0;
+    if (dsp_rate != rate) dsp.reset(dsp_rate = rate, 180.0f);
+    quad.resize(frames * 4);
+    const auto& cfg = lcs::settings::get();
+    dsp.process_stereo_s16_to_4ch_f32(effects, quad.data(), frames, cfg.ds_haptics_strength,
+                                      static_cast<float>(cfg.pad_vibration) / 100.0f);
+    for (size_t i = 0; i < frames; ++i) {
+        const float v = std::max(std::fabs(quad[i * 4 + 2]), std::fabs(quad[i * 4 + 3]));
+        peak = std::max(peak, v);
+        sum += static_cast<double>(v) * v;
+    }
+    if ((count += frames) < rate) return;
+    std::cout << "[Haptics] rms=" << std::sqrt(sum / static_cast<double>(count)) << " peak=" << peak << "\n";
+    sum = 0.0;
+    peak = 0.0f;
+    count = 0;
+}
+} // namespace
 
 OpenALBridge& OpenALBridge::instance() {
     static OpenALBridge s_instance;
@@ -530,6 +559,10 @@ void OpenALBridge::mix_samples(int16_t* out_interleaved, size_t frame_count, uin
     static thread_local std::vector<float> acc_r;
     acc_l.assign(frame_count, 0.0f);
     acc_r.assign(frame_count, 0.0f);
+    // The DualSense's vibration follows the effects only: the music and the radio (stereo) stay out of it.
+    static thread_local std::vector<float> fx_l, fx_r;
+    fx_l.assign(frame_count, 0.0f);
+    fx_r.assign(frame_count, 0.0f);
 
     // Compute listener coordinate system
     float at_x = m_listener.orientation[0];
@@ -796,8 +829,14 @@ void OpenALBridge::mix_samples(int16_t* out_interleaved, size_t frame_count, uin
             }
             src.total_frames_played++;
 
-            acc_l[f] += sl * static_cast<float>(src.smoothed_gain_l) * env;
-            acc_r[f] += sr * static_cast<float>(src.smoothed_gain_r) * env;
+            const float out_l = sl * static_cast<float>(src.smoothed_gain_l) * env;
+            const float out_r = sr * static_cast<float>(src.smoothed_gain_r) * env;
+            acc_l[f] += out_l;
+            acc_r[f] += out_r;
+            if (spatialize) {
+                fx_l[f] += out_l;
+                fx_r[f] += out_r;
+            }
 
             if (!src.looping && src.queue_idx >= src.queue.size()) {
                 src.state = AL_STOPPED;
@@ -841,8 +880,14 @@ void OpenALBridge::mix_samples(int16_t* out_interleaved, size_t frame_count, uin
             constexpr float kHalfPi = 1.5707963267948966f;
             const float frac_left = static_cast<float>(tail.frames_left) / static_cast<float>(tail.frames_total);
             const float env = std::sin(kHalfPi * frac_left);
-            acc_l[f] += sl * static_cast<float>(tail.gain_l) * env;
-            acc_r[f] += sr * static_cast<float>(tail.gain_r) * env;
+            const float out_l = sl * static_cast<float>(tail.gain_l) * env;
+            const float out_r = sr * static_cast<float>(tail.gain_r) * env;
+            acc_l[f] += out_l;
+            acc_r[f] += out_r;
+            if (buf.channels == 1) {
+                fx_l[f] += out_l;
+                fx_r[f] += out_r;
+            }
             tail.frames_left--;
 
             const double advance = (tail.pitch * buf.freq) / static_cast<double>(out_rate);
@@ -895,7 +940,17 @@ void OpenALBridge::mix_samples(int16_t* out_interleaved, size_t frame_count, uin
         out_interleaved[i * 2]     = soft_limit(fl);
         out_interleaved[i * 2 + 1] = soft_limit(fr);
     }
-    DualSenseHaptics::instance().push_stereo_s16(out_interleaved, frame_count, out_rate);
+    static const bool s_haptics_log = std::getenv("LCS_DIAG_HAPTICS") != nullptr;
+    if (DualSenseHaptics::instance().is_playing() || s_haptics_log) {
+        static thread_local std::vector<int16_t> fx;
+        fx.resize(frame_count * 2);
+        for (size_t i = 0; i < frame_count; i++) {
+            fx[i * 2]     = soft_limit(fx_l[i] * master_gain);
+            fx[i * 2 + 1] = soft_limit(fx_r[i] * master_gain);
+        }
+        DualSenseHaptics::instance().push_stereo_s16(fx.data(), frame_count, out_rate);
+        if (s_haptics_log) log_haptic_level(fx.data(), frame_count, out_rate);
+    }
 
     static size_t s_mix_diag = 0;
     if (max_pre_limit > 1.0f && s_mix_diag < 8) {

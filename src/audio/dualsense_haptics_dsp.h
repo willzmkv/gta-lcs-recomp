@@ -10,13 +10,16 @@ namespace lcs::audio {
 // Pure DSP for DualSense 4-channel PadHaptics (matches GTA VI / Clancy behavior):
 //   - Channels 0 & 1 (built-in speaker): silent, unless process() is given sound for it (pad.ds_speaker)
 //   - Channels 2 & 3 (Left & Right voice-coil actuators): 2nd-order low-pass (~180 Hz)
-//     scaled by live dB gain (0..+14 dB, default +8 dB) and soft-limited via tanh.
+//     scaled by the strength (pad.ds_haptics_strength, 0..100 %) and soft-limited via tanh.
+//     What lasts (engines, sirens, rain) keeps a fifth of it: an idling car next to the player used to shake the
+//     controller as hard as a crash. A blow, a shot or an explosion starts at full strength.
 class DualSenseHapticsDsp {
 public:
-    static float gain_db_to_linear(int gain_db) {
-        const int clamped = std::clamp(gain_db, 0, 14);
-        return std::pow(10.0f, static_cast<float>(clamped) / 20.0f);
+    // 100 % plays an impact at twice the level it has in the game's sound; 50 %, 9 dB below that.
+    static float strength_to_gain(int percent) {
+        return 2.0f * std::pow(static_cast<float>(std::clamp(percent, 0, 100)) / 100.0f, 1.5f);
     }
+    static constexpr float kSteadyShare = 0.2f;
 
     void reset(uint32_t sample_rate = 48000, float cutoff_hz = 180.0f) {
         m_sample_rate = std::max<uint32_t>(8000, sample_rate);
@@ -35,6 +38,11 @@ public:
         m_a2 = static_cast<float>((1.0 - alpha) / a0);
         m_z1_l = m_z2_l = 0.0f;
         m_z1_r = m_z2_r = 0.0f;
+        const auto pole = [sr](double seconds) { return static_cast<float>(1.0 - std::exp(-1.0 / (seconds * sr))); };
+        m_attack = pole(0.004);
+        m_release = pole(0.120);
+        m_settle = pole(0.350);
+        m_now = m_usual = 0.0f;
     }
 
     // Processes stereo int16 PCM into 4-channel float32 output (4 floats per frame):
@@ -42,10 +50,10 @@ public:
     void process_stereo_s16_to_4ch_f32(const int16_t* stereo_in,
                                        float* quad_out,
                                        size_t frame_count,
-                                       int gain_db,
+                                       int strength_percent,
                                        float master_scale = 1.0f,
                                        const int16_t* speaker = nullptr) {
-        const float gain = gain_db_to_linear(gain_db) * std::clamp(master_scale, 0.0f, 2.0f);
+        const float gain = strength_to_gain(strength_percent) * std::clamp(master_scale, 0.0f, 2.0f);
         constexpr float kInvS16 = 1.0f / 32768.0f;
         for (size_t i = 0; i < frame_count; ++i) {
             const float xl = static_cast<float>(stereo_in[i * 2 + 0]) * kInvS16;
@@ -62,8 +70,14 @@ public:
 
             quad_out[i * 4 + 0] = speaker ? static_cast<float>(speaker[i * 2 + 0]) * kInvS16 : 0.0f;
             quad_out[i * 4 + 1] = speaker ? static_cast<float>(speaker[i * 2 + 1]) * kInvS16 : 0.0f;
-            quad_out[i * 4 + 2] = std::tanh(yl * gain);
-            quad_out[i * 4 + 3] = std::tanh(yr * gain);
+            // Level now against the level of the last moments: 1 = it has just begun, 0 = it goes on as before.
+            const float level = std::max(std::fabs(yl), std::fabs(yr));
+            m_now += (level - m_now) * (level > m_now ? m_attack : m_release);
+            m_usual += (m_now - m_usual) * m_settle;
+            const float fresh = std::clamp((m_now - 1.5f * m_usual) / (m_now + 1e-5f) * 2.0f, 0.0f, 1.0f);
+            const float g = gain * (kSteadyShare + (1.0f - kSteadyShare) * fresh);
+            quad_out[i * 4 + 2] = std::tanh(yl * g);
+            quad_out[i * 4 + 3] = std::tanh(yr * g);
         }
     }
 
@@ -72,6 +86,8 @@ private:
     float m_b0 = 1.0f, m_b1 = 0.0f, m_b2 = 0.0f, m_a1 = 0.0f, m_a2 = 0.0f;
     float m_z1_l = 0.0f, m_z2_l = 0.0f;
     float m_z1_r = 0.0f, m_z2_r = 0.0f;
+    float m_attack = 1.0f, m_release = 1.0f, m_settle = 1.0f;
+    float m_now = 0.0f, m_usual = 0.0f;
 };
 
 } // namespace lcs::audio

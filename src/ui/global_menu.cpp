@@ -2705,10 +2705,10 @@ namespace ui
                 }
                 toggleRow("##pol", "Luzes da polícia na barra de luz", cfg.ds_police,
                           "LUZES DA POLÍCIA", "Com a barra de luz dinâmica: ela pisca em vermelho e azul enquanto você é procurado.");
-                toggleRow("##dshap", "Háptica PadHaptics", cfg.ds_haptics,
-                          "HÁPTICA DUALSENSE", "Envia a submixagem de graves do jogo para os atuadores de bobina de voz do DualSense, por USB ou Bluetooth.");
-                sliderRow("##dshapg", "Ganho háptico", cfg.ds_haptics_gain_db, 0, 14, 2, " dB",
-                          "GANHO HÁPTICO DUALSENSE", "Ganho da háptica PadHaptics do DualSense (padrão +8 dB).");
+                toggleRow("##dshap", "Vibração detalhada", cfg.ds_haptics,
+                          "VIBRAÇÃO DETALHADA", "O corpo do DualSense vibra junto com os sons do jogo, como batidas, tiros e explosões. Motores ficam bem leves; música e rádio não vibram.");
+                sliderRow("##dshapg", "Força da vibração detalhada", cfg.ds_haptics_strength, 0, 100, 5, "%",
+                          "FORÇA DA VIBRAÇÃO DETALHADA", "Quanto o corpo do DualSense vibra com os sons do jogo. 0% desliga, 50% é o padrão.");
                 {
                     static const char *kSpkO[] = {"Desligado", "Todo o som", "Só a rádio da polícia"};
                     static const int kSpkV[] = {0, 1, 2};

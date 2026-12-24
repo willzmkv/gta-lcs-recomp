@@ -66,7 +66,7 @@ e gravadas no perfil de controles `gtalcs/controls.ini` a cada troca.
 |---|---|---|
 | `audio.volume`, `audio.music_volume` (alias `movie_volume`), `audio.sfx_volume` | 0..100 | Volumes. Música e efeitos usam o mixer do jogo (100% = 102 de 127, o padrão dele); o geral vale sobre a mixagem pronta |
 | `audio.output` | 0..2 | 0 = estéreo, 1 = mono, 2 = lados trocados |
-| `mouse.free_aim` | 0..1 | Mira livre 1:1 |
+| `mouse.free_aim` | 0..1 | Mira livre com o mouse. No menu, "Mira livre" muda esta e `pad.free_aim` juntas |
 | `mouse.sensitivity` | 10..400 | % |
 | `mouse.invert_y` | 0..1 | Só o mouse; o controle tem `pad.invert_y` |
 | `mouse.camera` | 0..1 | 0 = o mouse só mira e a câmera segue o personagem como no jogo original; 1 = o mouse gira a câmera (padrão) |
@@ -79,7 +79,10 @@ e gravadas no perfil de controles `gtalcs/controls.ini` a cada troca.
 | `pad.deadzone_left`, `pad.deadzone_right` | 0..40 | Zona morta dos analógicos, % (padrão 14) |
 | `pad.camera_speed` | 10..400 | Velocidade da câmera e da mira no analógico direito, % |
 | `pad.invert_y` | 0..1 | Inverte o analógico direito. Sem a chave no arquivo, vale `mouse.invert_y` |
-| `pad.vibration` | 0..200 | % |
+| `pad.vibration` | 0..200 | Toda a vibração do controle, %; 0 = nenhuma |
+| `pad.ds_triggers`, `pad.ds_trigger_strength` | 0..1, 0..3 | Gatilhos adaptativos do DualSense: desligada, fraca, média, forte |
+| `pad.ds_haptics` | 0..1 | O corpo do DualSense vibra com os efeitos do jogo, sem música nem rádio; sons contínuos (motores) entram com 1/5 da força |
+| `pad.ds_haptics_strength` | 0..100 | Força dessa vibração, % (padrão 50). Substitui `pad.ds_haptics_gain_db`, que é ignorada |
 | `pad.ds_police` | 0..1 | Barra de luz dinâmica do DualSense pisca em vermelho e azul com nível de procurado |
 | `pad.ds_speaker` | 0..2 | Alto-falante do DualSense, por USB ou Bluetooth: 0 = mudo (padrão), 1 = todo o som; 2 = só a central da polícia. O que toca nele sai da saída normal |
 | `enhance.prompts` | 1..4 | Ícones: auto, PlayStation, Xbox, teclado |

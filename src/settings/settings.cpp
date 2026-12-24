@@ -9,6 +9,7 @@
 #include "graphics/render_bridge.h"
 #include "graphics/scene_target.h"
 #include "graphics/window.h"
+#include "input/gamepad.h"
 #include "input/input_system.h"
 #include "input/mouse_aim.h"
 #include "input/pc_controls.h"
@@ -119,7 +120,8 @@ void apply_live() {
     sticks.camera_speed.store(static_cast<float>(g_settings.pad_camera_speed) / 100.0f, std::memory_order_relaxed);
     auto& dsHap = lcs::audio::DualSenseHaptics::instance();
     dsHap.set_enabled(g_settings.ds_haptics != 0);
-    dsHap.set_gain_db(g_settings.ds_haptics_gain_db);
+    dsHap.set_strength(g_settings.ds_haptics_strength);
+    lcs::input::GamepadDriver::instance().set_vibration(static_cast<float>(g_settings.pad_vibration) / 100.0f);
     dsHap.set_speaker_mode(g_settings.ds_speaker);
 
     // Apply World HD Streaming & Distance / Density Multipliers

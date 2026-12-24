@@ -60,6 +60,8 @@ Todas são lidas por `lcs.exe` (`src/core/main.cpp`, salvo indicação).
 | `LCS_DIAG_FPS_TARGET=1` | Loga cada mudança do orçamento de `world.fps_target` (`[FpsTarget]`) |
 | `LCS_DIAG_DRIVEBY=1` | Loga a hora de cada tiro dado de um veículo (`[DriveBy]`; `enhance.driveby_rate`) |
 | `LCS_DIAG_SPEAKER=1` | Finge que há um DualSense tocando e loga o pico, por segundo, do som que iria ao alto-falante dele (`pad.ds_speaker`) |
+| `LCS_DIAG_HAPTICS=1` | Loga por segundo quanto o corpo do DualSense vibraria com os efeitos do jogo (`[Haptics]`, 1 = máximo), com ou sem controle |
+| `LCS_DIAG_PAD=1` | Loga os bytes de cada efeito mandado aos gatilhos do DualSense (`[PadTriggers]` L2 \| R2) |
 | `LCS_DIAG_POLICE_RADIO=n` | O jogador comete o crime `n` a cada 8 s; loga as frases da central da polícia e as grava em `scratch/police_radio.raw` (mono, 16 bits, 44100 Hz). Só há relatório com nível de procurado: usar com `LCS_DIAG_PADMAP=1 LCS_DIAG_WANTED=n` |
 | `LCS_STOCHASTIC=0\|1\|2` | Sobrepõe `graphics.stochastic_textures` do `lcs.ini` (A/B): `0` desligado, `1` SkyGfx (mistura linear), `2` pesos aguçados (`w⁴`, mais contraste) |
 | `LCS_DIAG_TEXNAMES=1` | Loga cada textura enviada uma vez (`[TexName] Textures_ETC_LOD/<txd>/<nome>.pvr`, com `stochastic` se está na lista branca; `src/game/lcs_stochastic.cpp`) |

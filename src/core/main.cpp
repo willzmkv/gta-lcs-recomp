@@ -2608,7 +2608,8 @@ int main(int argc, char* argv[]) {
                     const bool in_menu_ui = pc_controls.in_menu() || lcs::ui_overlay::is_blocking_game_input();
 
                     ds_hap.set_enabled(cfg.ds_haptics != 0);
-                    ds_hap.set_gain_db(cfg.ds_haptics_gain_db);
+                    ds_hap.set_strength(cfg.ds_haptics_strength);
+                    gp.set_vibration(static_cast<float>(cfg.pad_vibration) / 100.0f);
                     ds_hap.set_speaker_mode(cfg.ds_speaker);
                     lcs::game::tick_police_radio(image_game, cpu, dt, in_gp && !s_in_cutscene_ctx, in_menu_ui);
                     const float hap_scale = (in_gp && !in_menu_ui && !s_in_cutscene_ctx)
@@ -2642,11 +2643,10 @@ int main(int argc, char* argv[]) {
                             const bool shot_fired = s_ds_shots.update(tel.weapon_slot, tel.ammo_total, dt);
                             tel.shot_kick_sec = s_ds_shots.kick_sec;
                             tel.measured_fire_hz = s_ds_shots.cadence_hz(0);
-                            if (shot_fired && !in_menu_ui && !s_in_vehicle_ctx && cfg.pad_vibration > 0 && gp.get_caps().has_rumble) {
-                                const float vib_s = std::clamp(static_cast<float>(cfg.pad_vibration) / 100.0f, 0.0f, 2.0f);
+                            if (shot_fired && !in_menu_ui && !s_in_vehicle_ctx && gp.get_caps().has_rumble) {
                                 const float kick_hi = (tel.weapon_slot == 4 || tel.weapon_slot >= 7) ? 0.70f : 0.42f;
                                 const float kick_lo = (tel.weapon_slot == 4 || tel.weapon_slot >= 7) ? 0.55f : 0.25f;
-                                gp.set_rumble(std::min(1.0f, kick_lo * vib_s), std::min(1.0f, kick_hi * vib_s), 55);
+                                gp.set_rumble(kick_lo, kick_hi, 55);
                             }
                         } else {
                             s_ds_prev_hp = 100.0f;
@@ -6083,6 +6083,7 @@ int main(int argc, char* argv[]) {
     }
 
     lcs::audio::shutdown_audio_system();
+    lcs::input::GamepadDriver::instance().shutdown();  // the triggers keep their last resistance otherwise
 #if defined(LCS_HAS_GPU_BACKEND)
     const bool gpu_lost = lcs::graphics::gfx::device_lost();
 #else

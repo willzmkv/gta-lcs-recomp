@@ -22,17 +22,19 @@ enum class DualSenseLightbarMode : int {
 };
 
 enum class DualSenseTriggerMode : uint8_t {
+    // The effects PlayStation 5 games use: ten zones along the trigger, eight levels of force. The raw ones used
+    // before (0x01, 0x02, 0x06) take a byte of force, but felt the same from the weak setting to the strong one.
     Off        = 0x05,
-    Continuous = 0x01, // [mode, start_pos, force]
-    Section    = 0x02, // [mode, start_pos, end_pos, force]
-    Vibration  = 0x06, // [mode, start_pos, amplitude, frequency_hz]
+    Continuous = 0x21, // resistance from a zone to the end
+    Section    = 0x25, // a wall between two zones, which gives way
+    Vibration  = 0x26, // the trigger shakes from a zone to the end
 };
 
 struct DualSenseTriggerEffect {
     DualSenseTriggerMode mode = DualSenseTriggerMode::Off;
-    uint8_t start_pos = 0;     // 0..255
-    uint8_t end_pos   = 0;     // 0..255 (Section mode)
-    uint8_t force     = 0;     // 0..255 (Continuous/Section force, or Vibration amplitude)
+    uint8_t start_pos = 0;     // 0..9, the zone it starts at (Section: 2..7)
+    uint8_t end_pos   = 0;     // Section: the zone where it gives way, up to 8
+    uint8_t force     = 0;     // 1..8
     uint8_t frequency = 0;     // Hz (Vibration mode)
 
     static constexpr DualSenseTriggerEffect off() {
@@ -131,11 +133,12 @@ struct DualSenseShotTracker {
     }
 };
 
+// The profiles below are written for Strong.
 inline float trigger_strength_scale(DualSenseTriggerStrength s) {
     switch (s) {
         case DualSenseTriggerStrength::Off:    return 0.0f;
-        case DualSenseTriggerStrength::Weak:   return 0.40f;
-        case DualSenseTriggerStrength::Medium: return 0.70f;
+        case DualSenseTriggerStrength::Weak:   return 0.25f;
+        case DualSenseTriggerStrength::Medium: return 0.55f;
         case DualSenseTriggerStrength::Strong: return 1.00f;
         default:                               return 1.00f;
     }
@@ -148,8 +151,7 @@ inline DualSenseTriggerEffect scale_trigger_effect(const DualSenseTriggerEffect&
         return DualSenseTriggerEffect::off();
     }
     DualSenseTriggerEffect out = fx;
-    const int scaled_force = static_cast<int>(std::lround(static_cast<float>(fx.force) * sc));
-    out.force = static_cast<uint8_t>(std::clamp(scaled_force, 1, 255));
+    out.force = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(static_cast<float>(fx.force) * sc)), 1, 8));
     return out;
 }
 
@@ -157,24 +159,34 @@ inline DualSenseTriggerEffect scale_trigger_effect(const DualSenseTriggerEffect&
 inline void encode_ds5_trigger_block(const DualSenseTriggerEffect& fx, uint8_t out[11]) {
     for (int i = 0; i < 11; ++i) out[i] = 0;
     out[0] = static_cast<uint8_t>(fx.mode);
+    const uint32_t level = static_cast<uint32_t>(std::clamp<int>(fx.force, 1, 8) - 1);
     switch (fx.mode) {
         case DualSenseTriggerMode::Off:
             break;
         case DualSenseTriggerMode::Continuous:
-            out[1] = fx.start_pos;
-            out[2] = fx.force;
+        case DualSenseTriggerMode::Vibration: {
+            // [mode, zones (10 bits), level of each zone (3 bits each), 0, 0, frequency, 0]
+            uint32_t zones = 0, levels = 0;
+            for (int z = std::min<int>(fx.start_pos, 9); z < 10; ++z) {
+                zones |= 1u << z;
+                levels |= level << (3 * z);
+            }
+            out[1] = static_cast<uint8_t>(zones);
+            out[2] = static_cast<uint8_t>(zones >> 8);
+            for (int i = 0; i < 4; ++i) out[3 + i] = static_cast<uint8_t>(levels >> (8 * i));
+            if (fx.mode == DualSenseTriggerMode::Vibration) out[9] = fx.frequency;
             break;
-        case DualSenseTriggerMode::Section:
-            out[1] = fx.start_pos;
-            out[2] = fx.end_pos;
-            out[3] = fx.force;
+        }
+        case DualSenseTriggerMode::Section: {
+            // [mode, the two zones (bits), level]
+            const int start = std::clamp<int>(fx.start_pos, 2, 7);
+            const int end = std::clamp<int>(fx.end_pos, start + 1, 8);
+            const uint32_t zones = (1u << start) | (1u << end);
+            out[1] = static_cast<uint8_t>(zones);
+            out[2] = static_cast<uint8_t>(zones >> 8);
+            out[3] = static_cast<uint8_t>(level);
             break;
-        case DualSenseTriggerMode::Vibration:
-            // Sony DualSense 0x06 layout: [0x06, frequency_hz, amplitude, start_pos]
-            out[1] = fx.frequency;
-            out[2] = fx.force;
-            out[3] = fx.start_pos;
-            break;
+        }
     }
 }
 
@@ -227,8 +239,8 @@ inline DualSenseTriggerPair compute_dualsense_triggers(const DualSenseTelemetry&
 
     if (t.in_vehicle) {
         // Light, comfortable throttle feel on R2; firm, smooth continuous brake resistance on L2.
-        left  = DualSenseTriggerEffect::continuous(30, 115);
-        right = DualSenseTriggerEffect::continuous(42, 48);
+        left  = DualSenseTriggerEffect::continuous(1, 7);
+        right = DualSenseTriggerEffect::continuous(1, 4);
     } else {
         // On-foot weapon profiles (LCS weapon slots 0..8), synced to real ammo decrements.
         // Empty weapon (ammo_total == 0) leaves R2 slack for an authentic dry-click feel.
@@ -239,40 +251,40 @@ inline DualSenseTriggerPair compute_dualsense_triggers(const DualSenseTelemetry&
         };
         switch (t.weapon_slot) {
             case 3: // Handgun (9mm / .357)
-                left  = DualSenseTriggerEffect::continuous(48, 65);
+                left  = DualSenseTriggerEffect::continuous(2, 4);
                 right = !has_ammo ? DualSenseTriggerEffect::off()
-                    : (firing ? DualSenseTriggerEffect::vibration(38, 175, fire_hz(4))
-                              : DualSenseTriggerEffect::section(44, 130, 155));
+                    : (firing ? DualSenseTriggerEffect::vibration(2, 6, fire_hz(4))
+                              : DualSenseTriggerEffect::section(2, 5, 6));
                 break;
             case 4: // Shotgun
-                left  = DualSenseTriggerEffect::continuous(44, 80);
+                left  = DualSenseTriggerEffect::continuous(2, 5);
                 right = !has_ammo ? DualSenseTriggerEffect::off()
-                    : (firing ? DualSenseTriggerEffect::vibration(34, 220, fire_hz(2))
-                              : DualSenseTriggerEffect::section(40, 150, 210));
+                    : (firing ? DualSenseTriggerEffect::vibration(1, 8, fire_hz(2))
+                              : DualSenseTriggerEffect::section(2, 6, 8));
                 break;
             case 5: // SMG
-                left  = DualSenseTriggerEffect::continuous(48, 75);
+                left  = DualSenseTriggerEffect::continuous(2, 4);
                 right = !has_ammo ? DualSenseTriggerEffect::off()
-                    : (firing ? DualSenseTriggerEffect::vibration(42, 145, fire_hz(16))
-                              : DualSenseTriggerEffect::section(44, 120, 135));
+                    : (firing ? DualSenseTriggerEffect::vibration(2, 5, fire_hz(16))
+                              : DualSenseTriggerEffect::section(2, 5, 5));
                 break;
             case 6: // Assault Rifle (AK-47 / M4)
-                left  = DualSenseTriggerEffect::continuous(44, 85);
+                left  = DualSenseTriggerEffect::continuous(2, 5);
                 right = !has_ammo ? DualSenseTriggerEffect::off()
-                    : (firing ? DualSenseTriggerEffect::vibration(38, 175, fire_hz(12))
-                              : DualSenseTriggerEffect::section(40, 136, 175));
+                    : (firing ? DualSenseTriggerEffect::vibration(2, 6, fire_hz(12))
+                              : DualSenseTriggerEffect::section(2, 5, 7));
                 break;
             case 7: // Heavy (RPG / Minigun / Flamethrower)
-                left  = DualSenseTriggerEffect::continuous(40, 95);
+                left  = DualSenseTriggerEffect::continuous(2, 6);
                 right = !has_ammo ? DualSenseTriggerEffect::off()
-                    : (firing ? DualSenseTriggerEffect::vibration(34, 200, fire_hz(10))
-                              : DualSenseTriggerEffect::section(36, 152, 215));
+                    : (firing ? DualSenseTriggerEffect::vibration(1, 7, fire_hz(10))
+                              : DualSenseTriggerEffect::section(2, 6, 8));
                 break;
             case 8: // Sniper Rifle
-                left  = DualSenseTriggerEffect::continuous(40, 95);
+                left  = DualSenseTriggerEffect::continuous(2, 6);
                 right = !has_ammo ? DualSenseTriggerEffect::off()
-                    : (firing ? DualSenseTriggerEffect::vibration(36, 215, fire_hz(2))
-                              : DualSenseTriggerEffect::section(56, 168, 220));
+                    : (firing ? DualSenseTriggerEffect::vibration(1, 8, fire_hz(2))
+                              : DualSenseTriggerEffect::section(3, 7, 8));
                 break;
             default: // Fists / melee / thrown: keep triggers completely free
                 left  = DualSenseTriggerEffect::off();

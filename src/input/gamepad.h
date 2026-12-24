@@ -36,6 +36,8 @@ public:
     const GamepadCapabilities& get_caps() const;
 
     void set_led_color(uint8_t r, uint8_t g, uint8_t b);
+    // pad.vibration, 0..2: scales every set_rumble() and set_trigger_rumble() from here on.
+    void set_vibration(float scale);
     void set_rumble(float low_freq, float high_freq, uint32_t duration_ms = 1000);
     void set_trigger_rumble(float left, float right, uint32_t duration_ms = 1000);
     void set_dualsense_triggers(const DualSenseTriggerEffect& left, const DualSenseTriggerEffect& right);

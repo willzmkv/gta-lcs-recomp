@@ -98,6 +98,7 @@ struct GamepadDriver::Impl {
     bool pending_rumble = false;
     uint16_t rumble_low = 0, rumble_high = 0;
     uint32_t rumble_dur_ms = 0;
+    std::atomic<float> vibration{1.0f};
     bool pending_trig_rumble = false;
     uint16_t trig_left = 0, trig_right = 0;
     uint32_t trig_dur_ms = 0;
@@ -610,6 +611,14 @@ struct GamepadDriver::Impl {
                     last_sent_ds_right = dsr;
                     has_sent_ds_triggers = true;
                     const auto pkt = build_ds5_effects_packet(dsl, dsr, false);
+                    static const bool s_log = std::getenv("LCS_DIAG_PAD") != nullptr;
+                    if (s_log) {
+                        std::cout << "[PadTriggers]" << std::hex;
+                        for (int i = 21; i < 32; ++i) std::cout << ' ' << int(pkt[static_cast<size_t>(i)]);
+                        std::cout << " |";
+                        for (int i = 10; i < 21; ++i) std::cout << ' ' << int(pkt[static_cast<size_t>(i)]);
+                        std::cout << std::dec << "\n";
+                    }
                     for (auto& s : slots) {
                         if (s.pad && s.caps.is_dualsense) {
                             SDL_SendGamepadEffect(s.pad, pkt.data(), static_cast<int>(pkt.size()));
@@ -620,7 +629,9 @@ struct GamepadDriver::Impl {
             if (do_rumble) {
                 for (auto& s : slots) {
                     if (s.pad && s.caps.has_rumble) {
-                        SDL_RumbleGamepad(s.pad, rlow, rhigh, rdur);
+                        // The DualSense's actuators hit harder than an Xbox pad's motors at the same value.
+                        const float share = s.caps.is_dualsense ? 0.5f : 1.0f;
+                        SDL_RumbleGamepad(s.pad, static_cast<uint16_t>(rlow * share), static_cast<uint16_t>(rhigh * share), rdur);
                     }
                 }
             }
@@ -848,8 +859,19 @@ void GamepadDriver::set_led_color(uint8_t r, uint8_t g, uint8_t b) {
 #endif
 }
 
+void GamepadDriver::set_vibration(float scale) {
+#if defined(LCS_HAS_SDL3)
+    m_impl->vibration.store(std::clamp(scale, 0.0f, 2.0f), std::memory_order_relaxed);
+#else
+    (void)scale;
+#endif
+}
+
 void GamepadDriver::set_rumble(float low_freq, float high_freq, uint32_t duration_ms) {
 #if defined(LCS_HAS_SDL3)
+    const float scale = m_impl->vibration.load(std::memory_order_relaxed);
+    low_freq *= scale;
+    high_freq *= scale;
     {
         std::lock_guard<std::mutex> lock(m_impl->state_mutex);
         m_impl->rumble_low = static_cast<uint16_t>(std::clamp(low_freq, 0.0f, 1.0f) * 65535.0f);
@@ -865,6 +887,9 @@ void GamepadDriver::set_rumble(float low_freq, float high_freq, uint32_t duratio
 
 void GamepadDriver::set_trigger_rumble(float left, float right, uint32_t duration_ms) {
 #if defined(LCS_HAS_SDL3)
+    const float scale = m_impl->vibration.load(std::memory_order_relaxed);
+    left *= scale;
+    right *= scale;
     {
         std::lock_guard<std::mutex> lock(m_impl->state_mutex);
         m_impl->trig_left = static_cast<uint16_t>(std::clamp(left, 0.0f, 1.0f) * 65535.0f);

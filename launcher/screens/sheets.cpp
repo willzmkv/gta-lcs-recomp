@@ -994,7 +994,7 @@ namespace screens
         {
             bool hov = false;
             changed |= ui::vcSliderRow("#dshapg", {tableR.x, y, tableR.w, rowH}, rowIdx++,
-                                       tr("Ganho háptico", "Haptics Gain"), s.ds_haptics_gain_db, 0, 14, 2, " dB", &hov,
+                                       tr("Força da vibração detalhada", "Detailed Vibration Strength"), s.ds_haptics_strength, 0, 100, 5, "%", &hov,
                                        editable);
             describe(hov, "GANHO HÁPTICO DUALSENSE", "DUALSENSE HAPTICS GAIN",
                      "Ganho da háptica PadHaptics do DualSense (padrão +8 dB).",

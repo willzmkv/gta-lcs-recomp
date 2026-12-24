@@ -24,40 +24,68 @@ inline std::ostream& operator<<(std::ostream& os, const DualSenseRGB& c) {
 } // namespace lcs::input
 
 LCS_TEST(ds5_hid_packet_layout_and_trigger_modes) {
-    const auto left = DualSenseTriggerEffect::continuous(28, 180);
-    const auto right = DualSenseTriggerEffect::section(36, 155, 235);
+    const auto left = DualSenseTriggerEffect::continuous(1, 7);
+    const auto right = DualSenseTriggerEffect::section(2, 6, 8);
     const auto pkt = build_ds5_effects_packet(left, right, true, {255, 12, 34});
 
     EXPECT_EQ(pkt.size(), size_t(47));
     EXPECT_EQ(pkt[0], uint8_t(0x0Cu)); // right + left triggers enabled
     EXPECT_EQ(pkt[1], uint8_t(0x04u)); // LED enabled
-    // Right trigger block [10..20]: Section
-    EXPECT_EQ(pkt[10], uint8_t(0x02u));
-    EXPECT_EQ(pkt[11], uint8_t(36u));
-    EXPECT_EQ(pkt[12], uint8_t(155u));
-    EXPECT_EQ(pkt[13], uint8_t(235u));
-    // Left trigger block [21..31]: Continuous
-    EXPECT_EQ(pkt[21], uint8_t(0x01u));
-    EXPECT_EQ(pkt[22], uint8_t(28u));
-    EXPECT_EQ(pkt[23], uint8_t(180u));
+    // Right trigger block [10..20]: a wall from zone 2 to zone 6, level 8
+    EXPECT_EQ(int(pkt[10]), 0x25);
+    EXPECT_EQ(int(pkt[11]), 0x44);
+    EXPECT_EQ(int(pkt[12]), 0x00);
+    EXPECT_EQ(int(pkt[13]), 7);
+    // Left trigger block [21..31]: resistance from zone 1 to zone 9, level 7 (6 in three bits, nine times)
+    EXPECT_EQ(int(pkt[21]), 0x21);
+    EXPECT_EQ(int(pkt[22]), 0xFE);
+    EXPECT_EQ(int(pkt[23]), 0x03);
+    EXPECT_EQ(int(pkt[24]), 0xB0);
+    EXPECT_EQ(int(pkt[25]), 0x6D);
+    EXPECT_EQ(int(pkt[26]), 0xDB);
+    EXPECT_EQ(int(pkt[27]), 0x36);
     // LED RGB [44..46]
     EXPECT_EQ(pkt[44], uint8_t(255u));
     EXPECT_EQ(pkt[45], uint8_t(12u));
     EXPECT_EQ(pkt[46], uint8_t(34u));
 
-    // Vibration packet byte order: [0x06, frequency, amplitude, start_pos]
+    // Vibration: like the resistance, with the frequency in the block's tenth byte
     const auto vib_pkt = build_ds5_effects_packet(
-        DualSenseTriggerEffect::off(), DualSenseTriggerEffect::vibration(44, 135, 18), false);
-    EXPECT_EQ(vib_pkt[10], uint8_t(0x06u));
-    EXPECT_EQ(vib_pkt[11], uint8_t(18u));  // frequency Hz
-    EXPECT_EQ(vib_pkt[12], uint8_t(135u)); // amplitude
-    EXPECT_EQ(vib_pkt[13], uint8_t(44u));  // start position
+        DualSenseTriggerEffect::off(), DualSenseTriggerEffect::vibration(9, 5, 18), false);
+    EXPECT_EQ(int(vib_pkt[10]), 0x26);
+    EXPECT_EQ(int(vib_pkt[11]), 0x00);
+    EXPECT_EQ(int(vib_pkt[12]), 0x02);
+    EXPECT_EQ(int(vib_pkt[16]), 0x20);  // level 5: 4 << 27
+    EXPECT_EQ(int(vib_pkt[19]), 18);
+    EXPECT_EQ(int(vib_pkt[21]), 0x05);  // left: off
+}
 
-    // Off packet without LED
-    const auto off_pkt = build_ds5_effects_packet(DualSenseTriggerEffect::off(), DualSenseTriggerEffect::off(), false);
-    EXPECT_EQ(off_pkt[1], uint8_t(0x00u));
-    EXPECT_EQ(off_pkt[10], uint8_t(0x05u));
-    EXPECT_EQ(off_pkt[21], uint8_t(0x05u));
+LCS_TEST(each_trigger_strength_is_a_different_force) {
+    DualSenseTelemetry tel{};
+    tel.in_menu = false;
+    tel.in_gameplay = true;
+    tel.ammo_total = 50;
+    const auto weak = DualSenseTriggerStrength::Weak, medium = DualSenseTriggerStrength::Medium,
+               strong = DualSenseTriggerStrength::Strong;
+    const auto grows = [&] {
+        const auto w = compute_dualsense_triggers(tel, true, weak), m = compute_dualsense_triggers(tel, true, medium),
+                   s = compute_dualsense_triggers(tel, true, strong);
+        EXPECT_TRUE(w.left.force < m.left.force && m.left.force < s.left.force);
+        EXPECT_TRUE(w.right.force < m.right.force && m.right.force < s.right.force);
+        EXPECT_TRUE(s.left.force <= 8 && s.right.force <= 8 && w.left.force >= 1 && w.right.force >= 1);
+        EXPECT_TRUE(build_ds5_effects_packet(w.left, w.right) != build_ds5_effects_packet(m.left, m.right));
+        EXPECT_TRUE(build_ds5_effects_packet(m.left, m.right) != build_ds5_effects_packet(s.left, s.right));
+    };
+    tel.in_vehicle = true;
+    grows();
+    tel.in_vehicle = false;
+    for (int slot = 3; slot <= 8; ++slot) {
+        tel.weapon_slot = slot;
+        tel.shot_kick_sec = 0.0f;
+        grows();
+        tel.shot_kick_sec = 0.1f;
+        grows();
+    }
 }
 
 LCS_TEST(adaptive_triggers_weapons_vehicles_and_strength_scaling) {
@@ -175,46 +203,39 @@ LCS_TEST(dynamic_lightbar_wanted_damage_vehicle_and_modes) {
     EXPECT_EQ(dmg, (DualSenseRGB{255, 10, 10}));
 }
 
-LCS_TEST(usb_padhaptics_dsp_silent_speaker_and_lowpass_response) {
+// Peak of the actuators in each half of `seconds` of a tone that starts at the beginning.
+static std::array<float, 2> haptic_peaks(double hz, double seconds, int strength) {
     DualSenseHapticsDsp dsp;
     dsp.reset(48000, 180.0f);
-
-    // Gain table monotonicity (0 dB = 1.0, +8 dB ~= 2.51, +14 dB ~= 5.01)
-    EXPECT_TRUE(std::abs(DualSenseHapticsDsp::gain_db_to_linear(0) - 1.0f) < 0.01f);
-    EXPECT_TRUE(std::abs(DualSenseHapticsDsp::gain_db_to_linear(8) - 2.5119f) < 0.02f);
-    EXPECT_TRUE(std::abs(DualSenseHapticsDsp::gain_db_to_linear(14) - 5.0119f) < 0.02f);
-
-    // Compare 60 Hz bass vs 8000 Hz treble
-    constexpr size_t N = 2400;
-    std::vector<int16_t> bass(N * 2), treble(N * 2);
-    std::vector<float> out_bass(N * 4), out_treble(N * 4);
-    for (size_t i = 0; i < N; ++i) {
-        const float t = static_cast<float>(i) / 48000.0f;
-        const int16_t b = static_cast<int16_t>(std::sin(6.2831853f * 60.0f * t) * 16000.0f);
-        const int16_t tr = static_cast<int16_t>(std::sin(6.2831853f * 8000.0f * t) * 16000.0f);
-        bass[i * 2] = bass[i * 2 + 1] = b;
-        treble[i * 2] = treble[i * 2 + 1] = tr;
+    const size_t n = static_cast<size_t>(seconds * 48000.0);
+    std::vector<int16_t> in(n * 2);
+    std::vector<float> out(n * 4);
+    for (size_t i = 0; i < n; ++i)
+        in[i * 2] = in[i * 2 + 1] = static_cast<int16_t>(std::sin(6.283185307 * hz * static_cast<double>(i) / 48000.0) * 16000.0);
+    dsp.process_stereo_s16_to_4ch_f32(in.data(), out.data(), n, strength);
+    std::array<float, 2> peak{};
+    for (size_t i = 0; i < n; ++i) {
+        EXPECT_EQ(out[i * 4 + 0], 0.0f);  // the speaker stays silent
+        EXPECT_EQ(out[i * 4 + 1], 0.0f);
+        float& p = peak[i < n / 2 ? 0 : 1];
+        p = std::max({p, std::abs(out[i * 4 + 2]), std::abs(out[i * 4 + 3])});
     }
+    return peak;
+}
 
-    dsp.process_stereo_s16_to_4ch_f32(bass.data(), out_bass.data(), N, 8, 1.0f);
-    dsp.reset(48000, 180.0f);
-    dsp.process_stereo_s16_to_4ch_f32(treble.data(), out_treble.data(), N, 8, 1.0f);
+LCS_TEST(haptics_follow_the_strength_and_leave_treble_out) {
+    EXPECT_EQ(DualSenseHapticsDsp::strength_to_gain(0), 0.0f);
+    EXPECT_EQ(DualSenseHapticsDsp::strength_to_gain(100), 2.0f);
+    EXPECT_EQ(haptic_peaks(60.0, 0.1, 0)[0], 0.0f);
+    const float half = haptic_peaks(60.0, 0.1, 50)[0], full = haptic_peaks(60.0, 0.1, 100)[0];
+    EXPECT_TRUE(half > 0.1f && full > 2.0f * half && full <= 1.0f);
+    EXPECT_TRUE(haptic_peaks(8000.0, 0.1, 100)[1] < 0.02f);
+}
 
-    float peak_bass = 0.0f, peak_treble = 0.0f;
-    for (size_t i = 400; i < N; ++i) {
-        // Built-in speaker channels 0 & 1 MUST be strictly silent
-        EXPECT_EQ(out_bass[i * 4 + 0], 0.0f);
-        EXPECT_EQ(out_bass[i * 4 + 1], 0.0f);
-        EXPECT_EQ(out_treble[i * 4 + 0], 0.0f);
-        EXPECT_EQ(out_treble[i * 4 + 1], 0.0f);
-        // Actuator channels 2 & 3 bounded in [-1, 1]
-        EXPECT_TRUE(std::abs(out_bass[i * 4 + 2]) <= 1.0f);
-        EXPECT_TRUE(std::abs(out_bass[i * 4 + 3]) <= 1.0f);
-        peak_bass = std::max(peak_bass, std::abs(out_bass[i * 4 + 2]));
-        peak_treble = std::max(peak_treble, std::abs(out_treble[i * 4 + 2]));
-    }
-    EXPECT_TRUE(peak_bass > 0.5f);
-    EXPECT_TRUE(peak_treble < 0.02f);
+LCS_TEST(haptics_let_a_blow_through_and_hold_an_engine_back) {
+    const auto peak = haptic_peaks(60.0, 4.0, 100);
+    EXPECT_TRUE(peak[0] > 0.35f);           // it has just begun: a blow
+    EXPECT_TRUE(peak[1] < peak[0] * 0.3f);  // it goes on: an engine
 }
 
 LCS_TEST(speaker_gets_its_own_sound) {
@@ -222,7 +243,7 @@ LCS_TEST(speaker_gets_its_own_sound) {
     dsp.reset(48000, 180.0f);
     const int16_t game[4] = {1000, 1000, 1000, 1000}, radio[4] = {16384, -16384, 0, 8192};
     float quad[8];
-    dsp.process_stereo_s16_to_4ch_f32(game, quad, 2, 8, 0.0f, radio);
+    dsp.process_stereo_s16_to_4ch_f32(game, quad, 2, 50, 0.0f, radio);
     EXPECT_EQ(quad[0], 0.5f);
     EXPECT_EQ(quad[1], -0.5f);
     EXPECT_EQ(quad[5], 0.25f);

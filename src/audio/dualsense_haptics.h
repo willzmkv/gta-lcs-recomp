@@ -17,7 +17,7 @@ public:
 
     // Live settings (thread-safe, lock-free atomics)
     void set_enabled(bool enabled);
-    void set_gain_db(int gain_db);
+    void set_strength(int percent); // 0..100
     void set_master_scale(float scale); // 0..2 (from pad_vibration / 100, or 0 in menus)
 
     // pad.ds_speaker: 0 silent, 1 all the game's sound, 2 the police dispatcher only (lcs_police_radio).
@@ -28,7 +28,7 @@ public:
 
     bool is_playing() const;
 
-    // Lock-free audio tap called from OpenALBridge::mix_samples().
+    // Lock-free audio tap called from OpenALBridge::mix_samples(): the game's effects, without the music and the radio.
     void push_stereo_s16(const int16_t* interleaved_lr, size_t frame_count, uint32_t sample_rate);
 
 private:

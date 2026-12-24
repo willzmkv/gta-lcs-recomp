@@ -122,7 +122,7 @@ SDL_AudioDeviceID find_dualsense_4ch_device() {
 struct DualSenseHaptics::Impl {
     std::atomic<bool> stop_requested{false};
     std::atomic<bool> enabled{true};
-    std::atomic<int> gain_db{8};
+    std::atomic<int> strength{50};
     std::atomic<float> master_scale{1.0f};
     std::atomic<bool> playing{false};
 
@@ -170,7 +170,7 @@ struct DualSenseHaptics::Impl {
             haptics.pop(tmp_stereo.data(), ds_bt::kFrame, ds_bt::kRate);
             speaker.pop(tmp_speaker.data(), ds_bt::kFrame, ds_bt::kRate);
             dsp.process_stereo_s16_to_4ch_f32(
-                tmp_stereo.data(), quad.data(), ds_bt::kFrame, gain_db.load(std::memory_order_relaxed),
+                tmp_stereo.data(), quad.data(), ds_bt::kFrame, strength.load(std::memory_order_relaxed),
                 enabled.load(std::memory_order_relaxed) ? master_scale.load(std::memory_order_relaxed) : 0.0f,
                 speaker_mode.load(std::memory_order_relaxed) ? tmp_speaker.data() : nullptr);
             if (!out.play(quad.data())) break;
@@ -234,8 +234,8 @@ struct DualSenseHaptics::Impl {
                         dsp.reset(mix_fmt->nSamplesPerSec, 180.0f);
                         playing.store(true, std::memory_order_relaxed);
                         std::cout << "[DualSenseHaptics] USB PadHaptics active (4-ch @ "
-                                  << mix_fmt->nSamplesPerSec << " Hz, gain=+"
-                                  << gain_db.load(std::memory_order_relaxed) << " dB).\n" << std::flush;
+                                  << mix_fmt->nSamplesPerSec << " Hz, strength "
+                                  << strength.load(std::memory_order_relaxed) << "%).\n" << std::flush;
                     }
                 }
             }
@@ -262,7 +262,7 @@ struct DualSenseHaptics::Impl {
                     speaker.pop(tmp_speaker.data(), avail, rate);
                     const bool haptics_on = enabled.load(std::memory_order_relaxed);
                     dsp.process_stereo_s16_to_4ch_f32(
-                        tmp_stereo.data(), reinterpret_cast<float*>(dst), avail, gain_db.load(std::memory_order_relaxed),
+                        tmp_stereo.data(), reinterpret_cast<float*>(dst), avail, strength.load(std::memory_order_relaxed),
                         haptics_on ? master_scale.load(std::memory_order_relaxed) : 0.0f,
                         speaker_mode.load(std::memory_order_relaxed) ? tmp_speaker.data() : nullptr);
 
@@ -320,7 +320,7 @@ struct DualSenseHaptics::Impl {
                 haptics.pop(tmp_stereo.data(), kBlock, kRate);
                 speaker.pop(tmp_speaker.data(), kBlock, kRate);
                 dsp.process_stereo_s16_to_4ch_f32(
-                    tmp_stereo.data(), quad.data(), kBlock, gain_db.load(std::memory_order_relaxed),
+                    tmp_stereo.data(), quad.data(), kBlock, strength.load(std::memory_order_relaxed),
                     enabled.load(std::memory_order_relaxed) ? master_scale.load(std::memory_order_relaxed) : 0.0f,
                     speaker_mode.load(std::memory_order_relaxed) ? tmp_speaker.data() : nullptr);
                 if (!SDL_PutAudioStreamData(stream, quad.data(), block_bytes)) break;
@@ -364,8 +364,8 @@ void DualSenseHaptics::set_enabled(bool enabled) {
     m_impl->enabled.store(enabled, std::memory_order_relaxed);
 }
 
-void DualSenseHaptics::set_gain_db(int gain_db) {
-    m_impl->gain_db.store(std::clamp(gain_db, 0, 14), std::memory_order_relaxed);
+void DualSenseHaptics::set_strength(int percent) {
+    m_impl->strength.store(std::clamp(percent, 0, 100), std::memory_order_relaxed);
 }
 
 void DualSenseHaptics::set_master_scale(float scale) {

@@ -94,7 +94,7 @@ constexpr Key kKeys[] = {
     {"pad.ds_lightbar", &RuntimeSettings::ds_lightbar, 0, 2},
     {"pad.ds_police", &RuntimeSettings::ds_police, 0, 1},
     {"pad.ds_haptics", &RuntimeSettings::ds_haptics, 0, 1},
-    {"pad.ds_haptics_gain_db", &RuntimeSettings::ds_haptics_gain_db, 0, 14},
+    {"pad.ds_haptics_strength", &RuntimeSettings::ds_haptics_strength, 0, 100},
     {"pad.ds_speaker", &RuntimeSettings::ds_speaker, 0, 2},
     {"enhance.prompts", &RuntimeSettings::button_prompts, 1, 4},
     {"enhance.prompt_style", &RuntimeSettings::prompt_style, 0, 1},
