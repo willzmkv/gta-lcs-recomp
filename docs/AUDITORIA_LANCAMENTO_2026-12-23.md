@@ -280,15 +280,16 @@ sessões longas, compreensão das falas da central ao ouvido.
 
 **Como foi testado:** `LCS_DIAG_DISTANT_TEST` com `LCS_DIAG_DISTANT_CHECK=1` (ver `DIAGNOSTICO.md`): andar entre as cópias, socos, tiros,
 explosões, atropelamento, mira de precisão, alta velocidade, densidade 0, câmera do roteiro, interior, teleporte, morte, prisão e carregar jogo,
-mais as missões 9 a 117 lançadas uma a uma. Resultado: nenhuma violação em 105 das 109 missões.
+mais as missões 9 a 117 lançadas uma a uma. Resultado: nenhuma violação e nenhum travamento nas 109 missões.
 
-Parte das missões terminou sozinha logo depois de lançada (19 de 92 no lote principal) e foi pouco exercitada.
+Dezessete missões (10 a 22, 52, 64, 111 e 115) já tinham terminado no fim do tempo de teste e foram menos exercitadas.
 
-**Travamentos em aberto, iguais com as três opções desligadas** (os outros ganchos do port continuavam ativos, então a causa não está definida):
-
-- 23 (TR1), 84 (SALS4), 91 (RAYS5) e 100 (NEDS2) travam ao serem lançadas à força.
-- 42 trava na sequência 40, 41, 42 quando o teste leva o jogador aos marcadores. Sozinha, depois de dois carregamentos, depois da 41, ou na
-  mesma sequência sem ir aos marcadores, não travou. Pode ser estado que sobra das missões anteriores: investigar antes do lançamento.
+**Travamentos das missões 23, 42, 84, 91 e 100: eram do teste, não do jogo.** Antes de lançar uma missão, o roteiro principal marca "em
+missão" e espera (sub-rotina 31982; as missões 24 a 33 fazem o mesmo no próprio lançador, e a 81 espera dentro dela), para que os roteiros
+de rua encerrem primeiro. A bancada pulava essa espera: o roteiro `ANG` encerrava depois e devolvia modelos que a missão tinha acabado de
+carregar; na troca de ilha o jogo os descarregava, e criar o carro ou a pessoa travava. A 23 (corrida) foi lançada a pé, e o jogo só a lança
+com o jogador numa moto do modelo 210. Com o lançamento igual ao do jogo, as cinco funcionam; com `LCS_DIAG_MISSION_ROUGH=1`, que repete o
+lançamento antigo, a 91 e a sequência 40, 41, 42 voltam a travar.
 
 **Vulkan:** a camada de validação acusou um `VkPipeline` não destruído ao fechar o jogo. Não corrigido.
 
