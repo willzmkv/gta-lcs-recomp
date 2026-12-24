@@ -2659,7 +2659,7 @@ namespace ui
                           "MOVER A CÂMERA COM O MOUSE", "Ligado: o mouse gira a câmera em volta do personagem e do veículo. Desligado: a câmera segue o personagem como no jogo original, e o mouse só mira.");
                 toggleRow("##wheel", "Roda do mouse troca arma e rádio", cfg.mouse_wheel,
                           "RODA DO MOUSE", "A roda troca de arma a pé e de estação de rádio no veículo. Desligada, ela só muda o zoom das miras telescópicas.");
-                section("CONTROLE (XINPUT / DUALSENSE)");
+                section("CONTROLE (XBOX / DUALSENSE)");
                 {
                     static const char *kPre[] = {"Personalizado", "Original (PS2)", "Moderno"};
                     static const int kPreV[] = {0, 1, 2};
@@ -2687,15 +2687,15 @@ namespace ui
                 sliderRow("##dzr", "Zona morta do analógico direito", cfg.pad_deadzone_right, 0, 40, 1, "%",
                           "ZONA MORTA DIREITA", "Quanto o analógico direito precisa sair do centro para valer. Aumente se a câmera girar sozinha.");
                 sliderRow("##vib", "Vibração do controle", cfg.pad_vibration, 0, 200, 10, "%",
-                          "VIBRAÇÃO", "Intensidade da vibração háptica em controles Xbox e DualSense.");
+                          "VIBRAÇÃO", "Força de toda a vibração do controle: batidas, tiros e explosões. Em 0% o controle não vibra.");
                 section("DUALSENSE (PS5)");
                 toggleRow("##dstrig", "Gatilhos adaptativos DualSense", cfg.ds_triggers,
-                          "GATILHOS ADAPTATIVOS", "Envia resistência de aceleração, freio ABS e recuo de armas para os gatilhos L2/R2 do DualSense (USB e Bluetooth).");
+                          "GATILHOS ADAPTATIVOS", "Os gatilhos L2 e R2 do DualSense oferecem resistência ao acelerar, frear, mirar e atirar, por USB ou Bluetooth.");
                 {
                     static const char *kStr[] = {"Desligado", "Fraca", "Média", "Forte"};
                     static const int kStrV[] = {0, 1, 2, 3};
                     cycleRow("##dstrigstr", "Intensidade dos gatilhos", cfg.ds_trigger_strength, kStr, kStrV, 4,
-                             "INTENSIDADE DOS GATILHOS", "Escala ao vivo a força dos gatilhos adaptativos do DualSense.");
+                             "INTENSIDADE DOS GATILHOS", "Quanta força os gatilhos L2 e R2 fazem contra os dedos. Muda assim que você volta ao jogo.");
                 }
                 {
                     static const char *kLed[] = {"Dinâmica", "Fixa", "Desligada"};
@@ -2760,8 +2760,16 @@ namespace ui
 
             case 2: // JOGABILIDADE
                 section("COMBATE & MIRA");
-                toggleRow("##mfa", "Mira livre 1:1 com mouse", cfg.mouse_free_aim,
-                          "MIRA LIVRE 1:1", "Ativa a mira direta de precisão com o mouse a pé (lcs_free_aim). Desative para trava clássica.");
+                {
+                    // Mouse and controller together; the Controls page has one for the controller alone.
+                    const int before = cfg.mouse_free_aim, preset = cfg.pad_preset;
+                    toggleRow("##mfa", "Mira livre", cfg.mouse_free_aim,
+                              "MIRA LIVRE", "A pé, com o mouse ou com o controle, a mira vai para onde você apontar. Desligada, ela trava no alvo mais próximo, como no original.");
+                    if (cfg.mouse_free_aim != before) {
+                        cfg.pad_free_aim = cfg.mouse_free_aim;
+                        lcs::settings::settle_pad_preset(cfg, preset);
+                    }
+                }
                 {
                     static const char *kDrvO[] = {"Original (PS2)", "Real da arma"};
                     static const int kDrvV[] = {0, 1};
@@ -2800,7 +2808,7 @@ namespace ui
                 sliderRow("##exp", "Exposição", cfg.exposure, 0, 200, 5, "%",
                           "EXPOSIÇÃO", "Quantidade de luz na imagem: 0% é metade, 100% é a do jogo e 200% é o dobro. Não depende do Color Grading.");
                 toggleRow("##cg", "Color Grading iPad Retina", cfg.color_grading,
-                          "COLOR GRADING IPAD", "Aplica a calibração de contraste e cores aprimorada dos shaders de iPad.");
+                          "COLOR GRADING IPAD", "Aplica o contraste e as cores da versão de iPad.");
                 sliderRow("##bri", "Calibragem do brilho", cfg.brightness, 0, 100, 2, "%",
                           "CALIBRAGEM DO BRILHO", "Ajusta o brilho geral da imagem em tempo real.");
                 sliderRow("##con", "Contraste", cfg.contrast, 0, 100, 2, "%",
@@ -2834,7 +2842,7 @@ namespace ui
                 static const int kAniV[] = {0, 2, 4, 8, 16};
                 cycleRow("##ani", "Filtro anisotrópico", cfg.display_aniso, kAniO, kAniV, 5,
                          "FILTRO ANISOTRÓPICO", "Mantém asfalto e fachadas nítidos em ângulos inclinados.");
-                toggleRow("##sdw", "Sombras dinâmicas iPad (_SDWMAP)", cfg.ipad_shadows,
+                toggleRow("##sdw", "Sombras dinâmicas", cfg.ipad_shadows,
                           "SOMBRAS DINÂMICAS", "Ativa o mapa de sombras em tempo real portado da versão iPad Retina.");
                 static const char *kStoO[] = {"Desligado", "SkyGfx", "Contraste preservado"};
                 static const int kStoV[] = {0, 1, 2};
@@ -2843,7 +2851,7 @@ namespace ui
 
                 section("MUNDO & DISTÂNCIAS (PC)");
                 sliderRow("##vd", "Distância de visão", cfg.view_distance, 0, 100, 5, "%",
-                          "DISTÂNCIA DE VISÃO", "Controla o alcance de renderização de edifícios e veículos em Liberty City.");
+                          "DISTÂNCIA DE VISÃO", "Até que distância os edifícios e veículos de Liberty City aparecem.");
                 sliderRow("##fd", "Distância da neblina", cfg.fog_distance, 10, 100, 5, "%",
                           "DISTÂNCIA DA NEBLINA", "Controla onde a neblina atmosférica encerra a visibilidade sem cortar os prédios distantes.");
                 sliderRow("##fs", "Início da neblina", cfg.fog_start, 0, 300, 5, "%",
@@ -2880,25 +2888,25 @@ namespace ui
                 cycleRow("##smem", "Memória de streaming", cfg.streaming_memory, kSmemO, kSmemV, 5,
                          "MEMÓRIA DE STREAMING", "Reserva memória RAM adicional para manter modelos e texturas do mapa carregados sem engasgos.");
 
-                section("PIPELINE GRÁFICO PLAYSTATION 2 (SLUS_214.23)");
-                toggleRow("##ps2_pipe", "Pipeline de Efeitos PS2 (CMBlur + GS)", cfg.ps2_pipeline,
-                          "PIPELINE DE EFEITOS PS2", "Ativa o pipeline pós-processado original do PlayStation 2 (SLUS_214.23) combinado com o Recomp (Radiosity, Filtro BlurRGB e Trails).");
-                static const char *kPs2TcO[] = {"Recomp (Padrão PC)", "PS2 Original (SLUS_214.23)", "Híbrido (PS2 + Recomp)"};
+                section("EFEITOS VISUAIS DO PLAYSTATION 2");
+                toggleRow("##ps2_pipe", "Efeitos visuais do PS2", cfg.ps2_pipeline,
+                          "EFEITOS VISUAIS DO PS2", "Dá à imagem os efeitos da versão de PlayStation 2: brilho das luzes, filtro de cor e rastros de movimento. As opções abaixo ajustam cada um.");
+                static const char *kPs2TcO[] = {"Recomp (Padrão PC)", "PS2 Original", "Híbrido (PS2 + Recomp)"};
                 static const int kPs2TcV[] = {0, 1, 2};
-                cycleRow("##ps2_tc", "Modo Visual & TimeCycle", cfg.ps2_timecycle, kPs2TcO, kPs2TcV, 3,
-                         "MODO VISUAL (RECOMP / PS2 / HÍBRIDO)", "Seleciona especificamente o visual Recomp (Padrão PC), o pipeline 100% PS2 Original ou o modo Híbrido.");
-                toggleRow("##ps2_rad", "Radiosidade & Bloom PS2 (0x001d17d8)", cfg.ps2_radiosity,
-                          "RADIOSIDADE & BLOOM PS2", "Replica o filtro box 4-tap sub-pixel (offset 0.188) e o passe aditivo de radiosidade/glow do PS2.");
-                sliderRow("##ps2_radi", "Intensidade da Radiosidade PS2", cfg.ps2_radiosity_intensity, 0, 200, 10, "%",
-                          "INTENSIDADE DA RADIOSIDADE", "Controla a força do halo de luz e radiosidade atmosférica do PS2 sobre o céu, faróis e superfícies claras.");
-                toggleRow("##ps2_cf", "Filtro de Cor Atmosférico PS2 (BlurRGB)", cfg.ps2_color_filter,
-                          "FILTRO DE COR PS2 (BLURRGB)", "Aplica a modulação cromática (255 - FinalColour.rgb) das tabelas BlurRed/Green/Blue do GAME.DTZ.");
+                cycleRow("##ps2_tc", "Cores do dia e do clima", cfg.ps2_timecycle, kPs2TcO, kPs2TcV, 3,
+                         "CORES DO DIA E DO CLIMA", "Escolhe as cores do céu, da luz e da neblina: as do PC, as do PlayStation 2 ou uma mistura das duas.");
+                toggleRow("##ps2_rad", "Brilho das luzes PS2", cfg.ps2_radiosity,
+                          "BRILHO DAS LUZES PS2", "O céu, os faróis e as superfícies claras espalham luz em volta, como no PlayStation 2.");
+                sliderRow("##ps2_radi", "Intensidade do brilho das luzes", cfg.ps2_radiosity_intensity, 0, 200, 10, "%",
+                          "INTENSIDADE DO BRILHO DAS LUZES", "Força da luz espalhada em volta do céu, dos faróis e das superfícies claras.");
+                toggleRow("##ps2_cf", "Filtro de cor PS2", cfg.ps2_color_filter,
+                          "FILTRO DE COR PS2", "Tinge a imagem conforme a hora e o clima, com as cores do PlayStation 2.");
                 sliderRow("##ps2_cfi", "Intensidade do Filtro de Cor PS2", cfg.ps2_color_filter_intensity, 0, 200, 10, "%",
                           "INTENSIDADE DO FILTRO DE COR", "Ajusta o equilíbrio de contraste quente (amanhecer/entardecer/noite) do filtro de cor do PS2.");
-                toggleRow("##ps2_tr", "Trails do PS2 (Persistência Temporal)", cfg.ps2_trails,
-                          "TRAILS DO PS2 (0x00272348)", "Replica o acumulador temporal de quadros do PS2 (gMinBlurAmt = 28) com decaimento corrigido para PC/60+ FPS.");
-                sliderRow("##ps2_tri", "Intensidade dos Trails PS2", cfg.ps2_trails_intensity, 0, 200, 10, "%",
-                          "INTENSIDADE DOS TRAILS", "Controla a persistência temporal dos rastros de luz e movimento (100% = calibração original do PS2).");
+                toggleRow("##ps2_tr", "Rastros de movimento PS2", cfg.ps2_trails,
+                          "RASTROS DE MOVIMENTO PS2", "O que se move deixa um rastro leve, como no PlayStation 2, igual em qualquer taxa de quadros.");
+                sliderRow("##ps2_tri", "Intensidade dos rastros", cfg.ps2_trails_intensity, 0, 200, 10, "%",
+                          "INTENSIDADE DOS RASTROS", "Controla a persistência temporal dos rastros de luz e movimento (100% = calibração original do PS2).");
                 toggleRow("##ps2_spd", "Motion Blur de Alta Velocidade PS2", cfg.ps2_speed_blur,
                           "MOTION BLUR DE VELOCIDADE", "Adiciona desfoque radial periférico progressivo ao dirigir veículos em alta velocidade.");
                 toggleRow("##cam_spdfx", "Câmera de Alta Velocidade", cfg.camera_speed_fx,
@@ -2994,9 +3002,9 @@ namespace ui
             case 7: // ÁUDIO
                 section("VOLUME");
                 sliderRow("##vol", "Volume geral", cfg.audio_volume, 0, 100, 5, "%",
-                          "VOLUME GERAL", "Controla o volume mestre da saída OpenAL.");
+                          "VOLUME GERAL", "Volume geral do jogo.");
                 sliderRow("##mus", "Música e estações de rádio", cfg.audio_music, 0, 100, 5, "%",
-                          "MÚSICA E RÁDIO", "Controla o volume das rádios e cutscenes de data_music.wad.");
+                          "MÚSICA E RÁDIO", "Volume das rádios e das cenas de vídeo.");
                 sliderRow("##sfx", "Efeitos sonoros", cfg.audio_sfx, 0, 100, 5, "%",
                           "EFEITOS SONOROS", "Controla o volume de tiros, motores, sirenes e diálogos.");
                 {
@@ -3261,7 +3269,7 @@ namespace ui
             int rowIdx = 0;
             const float rowH = L.rf(64.0f);
             std::string activeTitle = "LCS TRAINER";
-            std::string activeDesc = ui::loc::tx("Cheats executados diretamente na memória ARM64 de libGame.so.");
+            std::string activeDesc = ui::loc::tx("Os códigos do jogo original, sem digitar.");
 
             auto beginRow = [&](const char *label, const char *dTitle, const char *dBody, ImVec2 &p0, ImVec2 &p1, bool &outBarOnRow) -> bool {
                 label = ui::loc::tx(label);
@@ -3417,8 +3425,8 @@ namespace ui
                 trCycleAction("##tc_wep", "Dar arma (Enter / Clique)", g_weaponIdx, kWepLbl,
                               static_cast<int>(std::size(kWepLbl)),
                               [&](int i) { tr.give_weapon(kWepId[i], 500); }, false,
-                              "DAR ARMA", "Seleciona qualquer arma do jogo, carrega seu modelo via CStreaming e equipa com 500 munições via CPed::GiveWeapon.");
-                trAction("##ta_ars", "Arsenal completo (WeaponCheat3)", "APLICAR", [&] { tr.give_full_loadout(); },
+                              "DAR ARMA", "Escolhe qualquer arma do jogo e a entrega com 500 munições.");
+                trAction("##ta_ars", "Arsenal completo", "APLICAR", [&] { tr.give_full_loadout(); },
                          "ARSENAL COMPLETO", "Concede o pacote completo de armas pesadas do GTA: Liberty City Stories.");
                 trToggle("##tg_amo", "Munição infinita", tr.unlimited_ammo,
                          "MUNIÇÃO INFINITA", "Os disparos de Toni não gastam munição: o pente nunca esvazia e não há recarga. Inimigos não são afetados.");
@@ -3442,7 +3450,7 @@ namespace ui
                               [&](int i) { tr.spawn_vehicle(kVehModel[i], kVehId[i]); }, false,
                               "SPAWNAR VEÍCULO", "Gera o veículo selecionado diretamente à frente do jogador.");
                 trAction("##ta_rep", "Consertar veículo atual", "APLICAR", [&] { tr.repair_vehicle(); },
-                         "CONSERTAR VEÍCULO", "Restaura 100% da lataria e motor do veículo via CAutomobile::Fix.");
+                         "CONSERTAR VEÍCULO", "Conserta toda a lataria e o motor do veículo.");
                 trAction("##ta_flp", "Desvirar veículo", "APLICAR", [&] { tr.flip_vehicle_upright(); },
                          "DESVIRAR VEÍCULO", "Coloca um veículo capotado novamente sobre as 4 rodas.");
                 trToggle("##tg_vinv", "Veículo invencível", tr.vehicle_invincible,
@@ -3483,13 +3491,13 @@ namespace ui
                     "16:00","17:00","18:00","19:00","20:00","21:00","22:00","23:00"};
                 trCycleAction("##tc_hr", "Hora do dia", g_timeHour, kHours, 24,
                               [&](int h) { tr.set_time_of_day(h); }, true,
-                              "HORA DO DIA", "Altera o relógio interno do jogo (CClock) instantaneamente.");
+                              "HORA DO DIA", "Muda a hora do jogo na mesma hora.");
                 trToggle("##tg_ft", "Congelar relógio", tr.freeze_time,
                          "CONGELAR RELÓGIO", "Trava o horário atual do dia para manter a iluminação desejada.");
                 static const char *kWea[] = {"Ensolarado", "Nublado", "Chuva", "Neblina", "Sol Forte", "Tempestade"};
                 trCycleAction("##tc_wea", "Clima", g_weatherIdx, kWea, 6,
                               [&](int w) { tr.set_weather(w); }, true,
-                              "CLIMA", "Força o clima imediatamente via CWeather::ForceWeatherNow.");
+                              "CLIMA", "Muda o clima na mesma hora.");
                 static const char *kSpdLbl[] = {"0.25x", "0.50x", "0.75x", "1.00x (Normal)", "1.25x", "1.50x", "2.00x"};
                 static constexpr float kSpdVal[] = {0.25f, 0.50f, 0.75f, 1.00f, 1.25f, 1.50f, 2.00f};
                 int spdIdx = 3;
@@ -3497,7 +3505,7 @@ namespace ui
                     if (std::fabs(tr.game_speed - kSpdVal[i]) < 0.1f) spdIdx = i;
                 trCycleAction("##tc_spd", "Velocidade do jogo", spdIdx, kSpdLbl, 7,
                               [&](int i) { tr.set_game_speed(kSpdVal[i]); }, true,
-                              "VELOCIDADE DO JOGO", "Ajusta CTimer::ms_fTimeScale para câmera lenta ou acelerada.");
+                              "VELOCIDADE DO JOGO", "Deixa o jogo em câmera lenta ou acelerado.");
                 break;
             }
             }

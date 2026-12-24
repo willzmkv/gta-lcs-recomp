@@ -882,7 +882,7 @@ namespace screens
         toggle("#wheel", "Roda do mouse troca arma e rádio", "Mouse Wheel Changes Weapon & Radio", s.mouse_wheel, "RODA DO MOUSE", "MOUSE WHEEL",
                "A roda troca de arma a pé e de estação de rádio no veículo. Desligada, ela só muda o zoom das miras telescópicas.",
                "The wheel changes weapon on foot and radio station in a vehicle. Off, it only zooms scoped weapons.");
-        section("CONTROLE (XINPUT / DUALSENSE)", "CONTROLLER (XINPUT / DUALSENSE)");
+        section("CONTROLE (XBOX / DUALSENSE)", "CONTROLLER (XBOX / DUALSENSE)");
         {
             const int before = s.pad_preset;
             bool hov = false;
@@ -930,8 +930,8 @@ namespace screens
             changed |= ui::vcSliderRow("#vib", {tableR.x, y, tableR.w, rowH}, rowIdx++,
                                        tr("Vibração do controle", "Controller Vibration"), s.pad_vibration, 0, 200, 10, "%", &hov,
                                        editable);
-            describe(hov, "VIBRAÇÃO", "VIBRATION", "Intensidade da vibração háptica em controles Xbox e DualSense.",
-                     "Haptic rumble intensity on Xbox and DualSense controllers.");
+            describe(hov, "VIBRAÇÃO", "VIBRATION", "Força de toda a vibração do controle: batidas, tiros e explosões. Em 0% o controle não vibra.",
+                     "Strength of all the controller's vibration: crashes, shots and explosions. At 0% the controller does not vibrate.");
             y += rowH;
         }
         section("DUALSENSE (PS5)", "DUALSENSE (PS5)");
@@ -941,8 +941,8 @@ namespace screens
                                        tr("Gatilhos adaptativos DualSense", "DualSense Adaptive Triggers"), s.ds_triggers, &hov,
                                        editable);
             describe(hov, "GATILHOS ADAPTATIVOS", "ADAPTIVE TRIGGERS",
-                     "Envia resistência de aceleração, freio ABS e recuo de armas para os gatilhos L2/R2 do DualSense (USB e Bluetooth).",
-                     "Sends gas resistance, ABS braking and weapon recoil to DualSense L2/R2 triggers (USB & Bluetooth).");
+                     "Os gatilhos L2 e R2 do DualSense oferecem resistência ao acelerar, frear, mirar e atirar, por USB ou Bluetooth.",
+                     "The DualSense's L2 and R2 triggers push back when accelerating, braking, aiming and firing, over USB or Bluetooth.");
             y += rowH;
         }
         {
@@ -958,8 +958,8 @@ namespace screens
                 changed = true;
             }
             describe(hov, "INTENSIDADE DOS GATILHOS", "TRIGGER STRENGTH",
-                     "Escala ao vivo a força dos gatilhos adaptativos do DualSense.",
-                     "Scales DualSense adaptive trigger strength live.");
+                     "Quanta força os gatilhos L2 e R2 fazem contra os dedos. Muda assim que você volta ao jogo.",
+                     "How hard the L2 and R2 triggers push against your fingers. Changes as soon as you return to the game.");
             y += rowH;
         }
         {
@@ -985,10 +985,10 @@ namespace screens
         {
             bool hov = false;
             changed |= ui::vcToggleRow("#dshap", {tableR.x, y, tableR.w, rowH}, rowIdx++,
-                                       tr("Háptica PadHaptics", "PadHaptics"), s.ds_haptics, &hov, editable);
-            describe(hov, "HÁPTICA DUALSENSE", "DUALSENSE HAPTICS",
-                     "Envia a submixagem de graves do jogo para os atuadores do DualSense, por USB ou Bluetooth.",
-                     "Routes low-frequency game audio to the DualSense haptic actuators, over USB or Bluetooth.");
+                                       tr("Vibração detalhada", "Detailed Vibration"), s.ds_haptics, &hov, editable);
+            describe(hov, "VIBRAÇÃO DETALHADA", "DETAILED VIBRATION",
+                     "O corpo do DualSense vibra junto com os sons do jogo, como batidas, tiros e explosões. Motores ficam bem leves; música e rádio não vibram.",
+                     "The DualSense's body vibrates along with the game's sounds, such as crashes, shots and explosions. Engines stay very light; music and radio do not vibrate.");
             y += rowH;
         }
         {
@@ -996,9 +996,9 @@ namespace screens
             changed |= ui::vcSliderRow("#dshapg", {tableR.x, y, tableR.w, rowH}, rowIdx++,
                                        tr("Força da vibração detalhada", "Detailed Vibration Strength"), s.ds_haptics_strength, 0, 100, 5, "%", &hov,
                                        editable);
-            describe(hov, "GANHO HÁPTICO DUALSENSE", "DUALSENSE HAPTICS GAIN",
-                     "Ganho da háptica PadHaptics do DualSense (padrão +8 dB).",
-                     "DualSense PadHaptics gain (default +8 dB).");
+            describe(hov, "FORÇA DA VIBRAÇÃO DETALHADA", "DETAILED VIBRATION STRENGTH",
+                     "Quanto o corpo do DualSense vibra com os sons do jogo. 0% desliga, 50% é o padrão.",
+                     "How much the DualSense's body vibrates with the game's sounds. 0% turns it off, 50% is the default.");
             y += rowH;
         }
         {
@@ -1165,9 +1165,17 @@ namespace screens
         {
         case 0: // JOGABILIDADE
             section("COMBATE & MIRA", "COMBAT & AIMING");
-            toggle("#mfa", "Mira livre 1:1 com mouse", "1:1 Mouse Free Aim", s.mouse_free_aim, "MIRA LIVRE 1:1", "1:1 FREE AIM",
-                   "Ativa a mira direta de precisão com o mouse a pé (lcs_free_aim). Desative para trava clássica.",
-                   "Enables direct 1:1 mouse aiming on foot. Disable for classic lock-on.");
+            {
+                // Mouse and controller together; the Controls page has one for the controller alone.
+                const int before = s.mouse_free_aim, preset = s.pad_preset;
+                toggle("#mfa", "Mira livre", "Free Aim", s.mouse_free_aim, "MIRA LIVRE", "FREE AIM",
+                       "A pé, com o mouse ou com o controle, a mira vai para onde você apontar. Desligada, ela trava no alvo mais próximo, como no original.",
+                       "On foot, with the mouse or a controller, the aim goes wherever you point it. Off, it locks onto the nearest target, as in the original.");
+                if (s.mouse_free_aim != before) {
+                    s.pad_free_aim = s.mouse_free_aim;
+                    lcs::settings::settle_pad_preset(s, preset);
+                }
+            }
             cycle("#drv", "Cadência de tiro em veículos", "Drive-By Firing Rate", s.driveby_rate,
                   {{0, "Original (PS2)", "Original (PS2)"}, {1, "Real da arma", "Gun's own rate"}},
                   "CADÊNCIA DE TIRO EM VEÍCULOS", "DRIVE-BY FIRING RATE",
@@ -1215,8 +1223,8 @@ namespace screens
                    "Quantidade de luz na imagem: 0% é metade, 100% é a do jogo e 200% é o dobro. Não depende do Color Grading.",
                    "Amount of light in the picture: 0% is half, 100% is the game's own and 200% is twice. Does not depend on Color Grading.");
             toggle("#cg", "Color Grading iPad Retina", "iPad Retina Color Grading", s.color_grading, "COLOR GRADING IPAD",
-                   "IPAD COLOR GRADING", "Aplica a calibração de contraste e cores aprimorada dos shaders de iPad.",
-                   "Applies enhanced contrast and color grading tuned for iPad Retina assets.");
+                   "IPAD COLOR GRADING", "Aplica o contraste e as cores da versão de iPad.",
+                   "Applies the contrast and colours of the iPad version.");
             slider("#bri", "Calibragem do brilho", "Brightness", s.brightness, 0, 100, 2, "%", "CALIBRAGEM DO BRILHO", "BRIGHTNESS",
                    "Ajusta o brilho geral da imagem em tempo real.", "Adjusts overall image brightness in real time.");
             slider("#con", "Contraste", "Contrast", s.contrast, 0, 100, 2, "%", "CONTRASTE", "CONTRAST",
@@ -1250,7 +1258,7 @@ namespace screens
                   {{0, "Desligado", "Off"}, {2, "2x", "2x"}, {4, "4x", "4x"}, {8, "8x", "8x"}, {16, "16x", "16x"}},
                   "FILTRO ANISOTRÓPICO", "ANISOTROPIC FILTERING", "Mantém asfalto e fachadas nítidos em ângulos inclinados.",
                   "Keeps asphalt and facades crisp at grazing angles.");
-            toggle("#sdw", "Sombras dinâmicas iPad (_SDWMAP)", "Dynamic Shadows (_SDWMAP)", s.ipad_shadows, "SOMBRAS DINÂMICAS",
+            toggle("#sdw", "Sombras dinâmicas", "Dynamic Shadows", s.ipad_shadows, "SOMBRAS DINÂMICAS",
                    "DYNAMIC SHADOWS", "Ativa o mapa de sombras em tempo real portado da versão iPad Retina.",
                    "Enables real-time dynamic shadow map from iPad Retina.");
             cycle("#sto", "Texturas estocásticas", "Stochastic Textures", s.stochastic_textures,
@@ -1263,8 +1271,8 @@ namespace screens
 
             section("MUNDO & DISTÂNCIAS (PC)", "WORLD & DISTANCES (PC)");
             slider("#vd", "Distância de visão", "Draw Distance", s.view_distance, 0, 100, 5, "%", "DISTÂNCIA DE VISÃO",
-                   "DRAW DISTANCE", "Controla o alcance de renderização de edifícios e veículos em Liberty City.",
-                   "Controls rendering range for buildings and vehicles.");
+                   "DRAW DISTANCE", "Até que distância os edifícios e veículos de Liberty City aparecem.",
+                   "How far away the buildings and vehicles of Liberty City are shown.");
             slider("#fd", "Distância da neblina", "Fog Distance", s.fog_distance, 10, 100, 5, "%", "DISTÂNCIA DA NEBLINA",
                    "FOG DISTANCE", "Controla onde a neblina atmosférica encerra a visibilidade sem cortar os prédios distantes.",
                    "Controls where atmospheric fog completes without clipping distant buildings.");
@@ -1312,42 +1320,40 @@ namespace screens
                   "Reserva memória RAM adicional para manter modelos e texturas do mapa carregados sem engasgos.",
                   "Allocates additional host RAM budget to keep streamed models and textures resident without stutters.");
 
-            section("PIPELINE GRÁFICO PLAYSTATION 2 (SLUS_214.23)", "PLAYSTATION 2 FX PIPELINE");
-            toggle("#ps2_pipe", "Pipeline de Efeitos PS2 (CMBlur + GS)", "PS2 FX Pipeline (CMBlur + GS)", s.ps2_pipeline,
-                   "PIPELINE DE EFEITOS PS2", "PS2 FX PIPELINE",
-                   "Ativa o pipeline pós-processado original do PlayStation 2 (SLUS_214.23) combinado com o Recomp (Radiosity, "
-                   "Filtro BlurRGB e Trails).",
-                   "Enables the authentic PlayStation 2 (SLUS_214.23) post-processing pipeline alongside Recomp features "
-                   "(Radiosity, BlurRGB filter and Trails).");
-            cycle("#ps2_tc", "Modo Visual & TimeCycle", "Visual & TimeCycle Mode", s.ps2_timecycle,
+            section("EFEITOS VISUAIS DO PLAYSTATION 2", "PLAYSTATION 2 VISUAL EFFECTS");
+            toggle("#ps2_pipe", "Efeitos visuais do PS2", "PS2 Visual Effects", s.ps2_pipeline,
+                   "EFEITOS VISUAIS DO PS2", "PS2 VISUAL EFFECTS",
+                   "Dá à imagem os efeitos da versão de PlayStation 2: brilho das luzes, filtro de cor e rastros de movimento. As opções abaixo ajustam cada um.",
+                   "Gives the picture the effects of the PlayStation 2 version: glowing lights, colour filter and motion trails. The options below adjust each one.");
+            cycle("#ps2_tc", "Cores do dia e do clima", "Day and Weather Colours", s.ps2_timecycle,
                   {{0, "Recomp (Padrão PC)", "Recomp (PC Default)"},
-                   {1, "PS2 Original (SLUS_214.23)", "PS2 Original (SLUS_214.23)"},
+                   {1, "PS2 Original", "PS2 Original"},
                    {2, "Híbrido (PS2 + Recomp)", "Hybrid (PS2 + Recomp)"}},
-                  "MODO VISUAL (RECOMP / PS2 / HÍBRIDO)", "VISUAL MODE (RECOMP / PS2 / HYBRID)",
-                  "Seleciona especificamente o visual Recomp (Padrão PC), o pipeline 100% PS2 Original ou o modo Híbrido.",
-                  "Selects between the Recomp PC look, 100% original PS2 pipeline, or Hybrid mode.");
-            toggle("#ps2_rad", "Radiosidade & Bloom PS2 (0x001d17d8)", "PS2 Radiosity & Bloom", s.ps2_radiosity,
-                   "RADIOSIDADE & BLOOM PS2", "PS2 RADIOSITY & BLOOM",
-                   "Replica o filtro box 4-tap sub-pixel (offset 0.188) e o passe aditivo de radiosidade/glow do PS2.",
-                   "Replicates the 4-tap sub-pixel box filter (0.188 offset) and additive PS2 radiosity/glow pass.");
-            slider("#ps2_radi", "Intensidade da Radiosidade PS2", "PS2 Radiosity Intensity", s.ps2_radiosity_intensity, 0, 200,
-                   10, "%", "INTENSIDADE DA RADIOSIDADE", "RADIOSITY INTENSITY",
-                   "Controla a força do halo de luz e radiosidade atmosférica do PS2 sobre o céu, faróis e superfícies claras.",
-                   "Controls the strength of the PS2 atmospheric radiosity glow on sky, headlights and bright surfaces.");
-            toggle("#ps2_cf", "Filtro de Cor Atmosférico PS2 (BlurRGB)", "PS2 Color Filter (BlurRGB)", s.ps2_color_filter,
-                   "FILTRO DE COR PS2 (BLURRGB)", "PS2 COLOR FILTER",
-                   "Aplica a modulação cromática (255 - FinalColour.rgb) das tabelas BlurRed/Green/Blue do GAME.DTZ.",
-                   "Applies the inverse-blend colour grading (255 - FinalColour.rgb) from GAME.DTZ BlurRed/Green/Blue tables.");
+                  "CORES DO DIA E DO CLIMA", "DAY AND WEATHER COLOURS",
+                  "Escolhe as cores do céu, da luz e da neblina: as do PC, as do PlayStation 2 ou uma mistura das duas.",
+                  "Chooses the colours of the sky, the light and the fog: the PC ones, the PlayStation 2 ones or a mix of both.");
+            toggle("#ps2_rad", "Brilho das luzes PS2", "PS2 Light Glow", s.ps2_radiosity,
+                   "BRILHO DAS LUZES PS2", "PS2 LIGHT GLOW",
+                   "O céu, os faróis e as superfícies claras espalham luz em volta, como no PlayStation 2.",
+                   "The sky, headlights and bright surfaces spread light around them, as on the PlayStation 2.");
+            slider("#ps2_radi", "Intensidade do brilho das luzes", "Light Glow Intensity", s.ps2_radiosity_intensity, 0, 200,
+                   10, "%", "INTENSIDADE DO BRILHO DAS LUZES", "LIGHT GLOW INTENSITY",
+                   "Força da luz espalhada em volta do céu, dos faróis e das superfícies claras.",
+                   "Strength of the light spread around the sky, headlights and bright surfaces.");
+            toggle("#ps2_cf", "Filtro de cor PS2", "PS2 Color Filter", s.ps2_color_filter,
+                   "FILTRO DE COR PS2", "PS2 COLOR FILTER",
+                   "Tinge a imagem conforme a hora e o clima, com as cores do PlayStation 2.",
+                   "Tints the picture by time of day and weather, with the PlayStation 2's colours.");
             slider("#ps2_cfi", "Intensidade do Filtro de Cor PS2", "PS2 Color Filter Intensity", s.ps2_color_filter_intensity, 0,
                    200, 10, "%", "INTENSIDADE DO FILTRO DE COR", "COLOR FILTER INTENSITY",
                    "Ajusta o equilíbrio de contraste quente (amanhecer/entardecer/noite) do filtro de cor do PS2.",
                    "Adjusts the warm contrast balance (dawn/dusk/night) of the PS2 colour filter.");
-            toggle("#ps2_tr", "Trails do PS2 (Persistência Temporal)", "PS2 Motion Trails", s.ps2_trails,
-                   "TRAILS DO PS2 (0x00272348)", "PS2 TRAILS",
-                   "Replica o acumulador temporal de quadros do PS2 (gMinBlurAmt = 28) com decaimento corrigido para PC/60+ FPS.",
-                   "Replicates the PS2 frame accumulation buffer (gMinBlurAmt = 28) with framerate-compensated decay at 60+ FPS.");
-            slider("#ps2_tri", "Intensidade dos Trails PS2", "PS2 Trails Intensity", s.ps2_trails_intensity, 0, 200, 10, "%",
-                   "INTENSIDADE DOS TRAILS", "TRAILS INTENSITY",
+            toggle("#ps2_tr", "Rastros de movimento PS2", "PS2 Motion Trails", s.ps2_trails,
+                   "RASTROS DE MOVIMENTO PS2", "PS2 MOTION TRAILS",
+                   "O que se move deixa um rastro leve, como no PlayStation 2, igual em qualquer taxa de quadros.",
+                   "Whatever moves leaves a faint trail, as on the PlayStation 2, the same at any frame rate.");
+            slider("#ps2_tri", "Intensidade dos rastros", "Trail Intensity", s.ps2_trails_intensity, 0, 200, 10, "%",
+                   "INTENSIDADE DOS RASTROS", "TRAIL INTENSITY",
                    "Controla a persistência temporal dos rastros de luz e movimento (100% = calibração original do PS2).",
                    "Controls the persistence of light and motion trails (100% = original PS2 calibration).");
             toggle("#ps2_spd", "Motion Blur de Alta Velocidade PS2", "PS2 High-Speed Motion Blur", s.ps2_speed_blur,
@@ -1455,10 +1461,10 @@ namespace screens
         default: // ÁUDIO
             section("VOLUME", "VOLUME");
             slider("#vol", "Volume geral", "Master Volume", s.audio_volume, 0, 100, 5, "%", "VOLUME GERAL", "MASTER VOLUME",
-                   "Controla o volume mestre da saída OpenAL.", "Controls master output volume for OpenAL audio.");
+                   "Volume geral do jogo.", "The game's overall volume.");
             slider("#mus", "Música e estações de rádio", "Music & Radio Stations", s.audio_music, 0, 100, 5, "%",
-                   "MÚSICA E RÁDIO", "MUSIC & RADIO", "Controla o volume das rádios e cutscenes de data_music.wad.",
-                   "Controls volume for radio stations and cutscene tracks from data_music.wad.");
+                   "MÚSICA E RÁDIO", "MUSIC & RADIO", "Volume das rádios e das cenas de vídeo.",
+                   "Volume of the radio stations and cutscenes.");
             slider("#sfx", "Efeitos sonoros", "Sound Effects (SFX)", s.audio_sfx, 0, 100, 5, "%", "EFEITOS SONOROS",
                    "SOUND EFFECTS", "Controla o volume de tiros, motores, sirenes e diálogos.",
                    "Controls volume for gunfire, engines, sirens and speech.");
