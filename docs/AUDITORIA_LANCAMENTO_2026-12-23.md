@@ -282,8 +282,14 @@ sessões longas, compreensão das falas da central ao ouvido.
 explosões, atropelamento, mira de precisão, alta velocidade, densidade 0, câmera do roteiro, interior, teleporte, morte, prisão e carregar jogo,
 mais as missões 9 a 117 lançadas uma a uma. Resultado: nenhuma violação em 105 das 109 missões.
 
-**As quatro restantes** (23 TR1, 84 SALS4, 91 RAYS5, 100 NEDS2) travam ao serem lançadas fora de ordem, e travam do mesmo jeito com
-as três opções desligadas. A sequência 40, 41, 42 também trava com e sem as opções; a 42 sozinha funciona. Falta saber se isso
-acontece jogando na ordem normal.
+Parte das missões terminou sozinha logo depois de lançada (19 de 92 no lote principal) e foi pouco exercitada.
+
+**Travamentos em aberto, iguais com as três opções desligadas** (os outros ganchos do port continuavam ativos, então a causa não está definida):
+
+- 23 (TR1), 84 (SALS4), 91 (RAYS5) e 100 (NEDS2) travam ao serem lançadas à força.
+- 42 trava na sequência 40, 41, 42 quando o teste leva o jogador aos marcadores. Sozinha, depois de dois carregamentos, depois da 41, ou na
+  mesma sequência sem ir aos marcadores, não travou. Pode ser estado que sobra das missões anteriores: investigar antes do lançamento.
+
+**Vulkan:** a camada de validação acusou um `VkPipeline` não destruído ao fechar o jogo. Não corrigido.
 
 **Limite do método:** lançar uma missão e ir aos seus marcadores não é jogá-la até o fim.
