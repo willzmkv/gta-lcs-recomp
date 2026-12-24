@@ -123,6 +123,7 @@ set(SOURCES
     src/game/lcs_stochastic.cpp
     src/game/lcs_driveby.cpp
     src/game/lcs_distant.cpp
+    src/game/lcs_distant_test.cpp
     src/game/lcs_police_radio.cpp
     src/game/lcs_save_thumbs.cpp
     src/game/lcs_dialogue_speakers.cpp

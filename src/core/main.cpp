@@ -62,6 +62,7 @@
 #include "game/lcs_rain_droplets.h"
 #include "game/lcs_ps2_effects.h"
 #include "game/lcs_trainer.h"
+#include "game/lcs_distant_test.h"
 #include "game/lcs_popin_probe.h"
 #include "game/lcs_world_hd.h"
 #include "settings/settings.h"
@@ -4582,6 +4583,14 @@ int main(int argc, char* argv[]) {
                                     std::cout << "  [VerifyDone] Drive probe complete.\n" << std::flush;
                                     break;
                                 }
+                            }
+                        } else if (s_vstage == 102 && std::getenv("LCS_DIAG_DISTANT_TEST")) {
+                            s_vstage = 700; s_vframes = 0;
+                        } else if (s_vstage == 700) {
+                            // Distant life against players and missions (lcs_distant_test.h)
+                            if (lcs::game::distant_test_tick({image_game, cpu, s_in_cutscene_ctx, tr.is_in_gameplay(), set_hold_vk, cap_frame})) {
+                                std::cout << "  [VerifyDone] Distant life test complete.\n" << std::flush;
+                                break;
                             }
                         } else if (s_vstage == 102 && std::getenv("LCS_DIAG_PUSH")) {
                             s_vstage = 670; s_vframes = 0;
