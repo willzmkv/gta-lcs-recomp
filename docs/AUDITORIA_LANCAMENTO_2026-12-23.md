@@ -264,5 +264,26 @@ semáforo; o pedestre que vira real sai parado: em 180 quadros andou
 faixa encolhe.
 
 **Verificado:** Windows em D3D12 e Vulkan, com as camadas de validação, e Linux em Vulkan (RADV); custo na thread do jogo de
-0,2 a 0,8 ms por quadro. **Não verificado:** controle físico (alto-falante, vibração), missões com as opções ligadas,
+0,2 a 0,8 ms por quadro. **Não verificado:** controle físico (alto-falante, vibração), missões jogadas do começo ao fim,
 sessões longas, compreensão das falas da central ao ouvido.
+
+### Teste da vida distante em missões e em combate (23/12, noite)
+
+**Defeitos encontrados na versão `047461c` e corrigidos:**
+
+- Com a câmera do roteiro longe do jogador, pessoas reais surgiam a 13–21 m dele e outras eram retiradas a 38–51 m; havia cópias a 9 m.
+  Agora a distância vale a partir do jogador e da câmera, e não há troca com a câmera a mais de 40 m do jogador.
+- Missões que pedem ruas vazias (densidade 0) continuavam com carros e pessoas ao longe. A densidade do roteiro agora é seguida.
+- Carros de missão serviam de modelo e apareciam até 15 vezes. Carros e personagens de missão não são mais copiados.
+- Depois de um teleporte ou de carregar um jogo, ficavam cópias do lugar anterior a 58 m do jogador. Agora são esquecidas.
+- A matriz dos nós do carro copiado ficava alterada depois do desenho. Agora é restaurada.
+
+**Como foi testado:** `LCS_DIAG_DISTANT_TEST` com `LCS_DIAG_DISTANT_CHECK=1` (ver `DIAGNOSTICO.md`): andar entre as cópias, socos, tiros,
+explosões, atropelamento, mira de precisão, alta velocidade, densidade 0, câmera do roteiro, interior, teleporte, morte, prisão e carregar jogo,
+mais as missões 9 a 117 lançadas uma a uma. Resultado: nenhuma violação em 105 das 109 missões.
+
+**As quatro restantes** (23 TR1, 84 SALS4, 91 RAYS5, 100 NEDS2) travam ao serem lançadas fora de ordem, e travam do mesmo jeito com
+as três opções desligadas. A sequência 40, 41, 42 também trava com e sem as opções; a 42 sozinha funciona. Falta saber se isso
+acontece jogando na ordem normal.
+
+**Limite do método:** lançar uma missão e ir aos seus marcadores não é jogá-la até o fim.
