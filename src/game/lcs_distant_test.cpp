@@ -13,6 +13,8 @@
 //   death, arrest, load
 //   missions=9-20   those missions of the script, one after the other: started, their cutscenes skipped, the player
 //                   taken to their markers, failed, and the save loaded again. LCS_DIAG_MISSION_SECONDS each (30).
+//                   LCS_DIAG_MISSION_STAY=1: not taken to the markers. LCS_DIAG_MISSION_ROUGH=1: launched without the
+//                   preparation of the game's own launches (some then create cars whose models are gone, and hang)
 #include "game/lcs_distant_test.h"
 #include "game/lcs_distant.h"
 #include "game/lcs_prompts.h"
@@ -144,6 +146,39 @@ bool mission_running(const DistantTestFrame& f) {
     return rd<uint8_t>(s_running) != 0;
 }
 
+// Globals of main.scm: the flag "on a mission", and the vehicle the race TR1 starts with (the script only launches it with
+// the player on a motorbike of model 210).
+constexpr int kOnMission = 561, kRaceVehicle = 3764, kFirstRace = 23, kRaceModel = 210;
+
+void script_global(const DistantTestFrame& f, int index, int32_t value) {
+    static const uint64_t s_space_at = f.image.find_symbol("_ZN11CTheScripts11ScriptSpaceE");
+    if (const uint64_t space = rd<uint64_t>(s_space_at)) wr(space + static_cast<uint64_t>(index) * 4u, value);
+}
+
+// The player on the motorbike of the race, and the script told so.
+void ride(const DistantTestFrame& f) {
+    static const uint64_t s_warp = f.image.find_symbol("_ZN4CPed14WarpPedIntoCarEP8CVehicle");
+    static const uint64_t s_ref = f.image.find_symbol("_ZN6CPools13GetVehicleRefEP8CVehicle");
+    static int s_since = 0;
+    auto& tr = LCSTrainer::instance();
+    const uint64_t ped = player(f);
+    if (!ped) return;
+    if (const uint64_t car = rd<uint8_t>(ped + 0x618) ? rd<uint64_t>(ped + 0x610) : 0) {
+        script_global(f, kRaceVehicle, static_cast<int32_t>(f.cpu.call_nested(s_ref, {car})));
+        s_since = 0;
+        return;
+    }
+    ++s_since;
+    if (s_since == 1) tr.teleport_to(1328.6f, -531.2f, 43.5f, "start of the race");
+    if (s_since == 60) tr.spawn_vehicle("", kRaceModel);
+    if (s_since == 90) {
+        if (const uint64_t car = tr.nearest_vehicle(60.0f)) {
+            wr<uint32_t>(ped + 0x270, 18); // OBJECTIVE_ENTER_CAR_AS_DRIVER
+            f.cpu.call_nested(s_warp, {ped, car});
+        }
+    }
+}
+
 // True when this mission is over.
 bool mission_tick(const DistantTestFrame& f, int mission, double t) {
     static int s_part = 0, s_ready = 0, s_visits = 0, s_scene_frames = 0;
@@ -165,6 +200,15 @@ bool mission_tick(const DistantTestFrame& f, int mission, double t) {
     if (s_part == 0) {
         if (g_frame == 5) to_the_street();
         if (t < 3.0) return false;
+        // Every launch of the main script goes through a subroutine (31982) that puts the flag "on a mission" up and
+        // waits: the side scripts running at that moment end and give their models back BEFORE the mission asks for its
+        // own. Without it they give back models that the mission has just loaded, and it creates cars without a model.
+        static const bool s_rough = std::getenv("LCS_DIAG_MISSION_ROUGH") != nullptr;
+        if (!s_rough && t < (mission == kFirstRace ? 9.0 : 4.5)) {
+            if (!mission_running(f)) script_global(f, kOnMission, 1);
+            if (mission == kFirstRace) ride(f);
+            return false;
+        }
         if (!launch(f, mission)) {
             std::printf("[DistantTest] mission %d could not be started\n", mission);
             return true;
