@@ -70,7 +70,7 @@ const char* name(Fate f) {
     return "?";
 }
 
-void mark(uint64_t key, const float* pos, Fate fate, int model, uint32_t instance, bool is_entity) {
+void mark(uint64_t key, const float* pos, Fate fate, int model, uint32_t instance, bool is_entity, bool moves = false) {
     std::lock_guard<std::mutex> lk(g_mutex);
     auto [it, fresh] = g_pieces.try_emplace(key);
     Piece& p = it->second;
@@ -78,6 +78,8 @@ void mark(uint64_t key, const float* pos, Fate fate, int model, uint32_t instanc
         g_pieces.erase(it);
         return;
     }
+    // The same address and model far from where it was: another one, created in its place.
+    if (moves && p.gap > 0 && std::hypot(pos[0] - p.pos[0], pos[1] - p.pos[1]) > 20.0f) p.gap = p.steady = 0;
     p.pos = {pos[0], pos[1], pos[2]};
     p.model = model;
     p.instance = instance;
@@ -122,7 +124,10 @@ void world(uint32_t geometry, uint32_t instance, const float* pos, Fate fate) {
     mark(place_key(geometry, pos), pos, fate, static_cast<int>(geometry), instance, false);
 }
 
-void entity(int model, const float* pos, Fate fate, int extra) {
+void entity(int model, const float* pos, Fate fate, int extra, uint64_t mover) {
+    // Cars and people pass where another of the same model has just been: their address tells them apart.
+    if (mover) return mark((mover * 0x9e3779b97f4a7c15ULL ^ static_cast<uint32_t>(model)) | (3ULL << 62), pos, fate, model,
+                           static_cast<uint32_t>(extra), true, true);
     mark(place_key(static_cast<uint32_t>(model), pos) | (1ULL << 63), pos, fate, model, static_cast<uint32_t>(extra), true);
 }
 

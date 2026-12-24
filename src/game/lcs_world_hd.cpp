@@ -523,6 +523,12 @@ struct LcsWorldHd::Impl {
     // LQ index of the game's current (native) cell list, rebuilt when the native chunk changes
     LqIndex native_lq_index;
     uint64_t native_lq_chunk = 0;
+    uint64_t lq_cell = 0;                   // the cell native_lq_index was built for, and its level
+    int32_t  lq_level = -1;
+    uint64_t lq_next = 0;                   // the current cell, while the index is still the last one's
+    std::chrono::steady_clock::time_point lq_left{}, lq_next_since{};
+    bool     lq_held = false;
+    static constexpr auto kLqSettle = std::chrono::milliseconds(500);
     int last_lq_replaced = 0;
     float    last_cam_x = 0.0f;
     float    last_cam_y = 0.0f;
@@ -2350,10 +2356,29 @@ void LcsWorldHd::rebuild_combined_chunk(uint64_t ws_ptr) {
     std::vector<const LqIndex*> lq_lists;
     lq_lists.reserve(active.size() + 1);
     if (native_chunk) {
-        // Rebuilt every time: which geometry is resident changes with streaming.
-        m_impl->native_lq_index.build(reinterpret_cast<const uint64_t*>(native_chunk + 0x10ULL), cur_hx, cur_hy,
-                                      true, table, table_count);
-        m_impl->native_lq_chunk = native_chunk;
+        // On the border between cells the game's current one can change three times in as many frames, and
+        // each has its own low-detail shells to leave out: whole buildings blinked. The last cell's list
+        // goes on ruling until the new one has lasted, as long as its detail is still drawn.
+        const uint64_t cell = pack_cell_key(cur_cx, cur_cy);
+        const auto now = std::chrono::steady_clock::now();
+        bool hold = false;
+        if (cell != m_impl->lq_cell && m_impl->lq_level == m_active_level) {
+            if (!m_impl->lq_held) m_impl->lq_left = now;
+            if (!m_impl->lq_held || m_impl->lq_next != cell) m_impl->lq_next_since = now;
+            m_impl->lq_next = cell;
+            hold = now - m_impl->lq_next_since < Impl::kLqSettle && now - m_impl->lq_left < 4 * Impl::kLqSettle &&
+                   std::any_of(active.begin(), active.end(),
+                               [&](const Impl::CachedCell* c) { return pack_cell_key(c->cx, c->cy) == m_impl->lq_cell; });
+        }
+        m_impl->lq_held = hold;
+        if (!hold) {
+            // Rebuilt every time: which geometry is resident changes with streaming.
+            m_impl->native_lq_index.build(reinterpret_cast<const uint64_t*>(native_chunk + 0x10ULL), cur_hx, cur_hy,
+                                          true, table, table_count);
+            m_impl->native_lq_chunk = native_chunk;
+            m_impl->lq_cell = cell;
+            m_impl->lq_level = m_active_level;
+        }
         lq_lists.push_back(&m_impl->native_lq_index);
     }
     for (auto* cell : active) {
@@ -2910,6 +2935,9 @@ void LcsWorldHd::on_world_update_post(uint64_t ws_ptr) {
                     }
                 }
                 if (newly_ready) m_combined_dirty = true;
+            }
+            if (m_impl->lq_held && std::chrono::steady_clock::now() - m_impl->lq_next_since >= Impl::kLqSettle) {
+                m_combined_dirty = true;  // the current cell has settled
             }
             if (m_combined_dirty || m_combined_inst_count == 0) {
                 const auto t3 = s_whd_audit ? Clk::now() : Clk::time_point{};

@@ -892,8 +892,9 @@ void LcsDistance::install(const lcs::cpu::ElfImage& image_game, lcs::cpu::Dynarm
             if (ret == 1 || (ret == 2 && fading && alpha >= 64)) fate = flicker::Fate::Drawn;
             else if (ret == 2) fate = fading ? flicker::Fate::Faded : flicker::Fate::OffScreen;
             else if (ret == 3) fate = flicker::Fate::Loading;
-            flicker::entity(model, reinterpret_cast<const float*>(ent + 0x40ULL), fate,
-                            (*reinterpret_cast<const int32_t*>(ent + 0x58ULL) & 7) * 1000000 + dynamics * 1000 + alpha);
+            const int type = *reinterpret_cast<const int32_t*>(ent + 0x58ULL) & 7;
+            flicker::entity(model, reinterpret_cast<const float*>(ent + 0x40ULL), fate, type * 1000000 + dynamics * 1000 + alpha,
+                            type == 4 || type == 6 ? ent : 0ULL);
             return ret;
         });
         s_orig = patch_got_slot(cpu, m_load_bias, 0x8037d8ULL, tramp, image_game, "_ZN9CRenderer21SetupEntityVisibilityEP7CEntity");

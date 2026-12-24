@@ -25,7 +25,8 @@ uint32_t frame();
 // The view the pieces are tested with: the game's C_Frustum and the offset added to every position.
 void view(const float* frustum, const float* offset);
 void world(uint32_t geometry, uint32_t instance, const float* pos, Fate fate);
-void entity(int model, const float* pos, Fate fate, int extra);
+// `mover`: the address of a car or a person, 0 for what stays in its place.
+void entity(int model, const float* pos, Fate fate, int extra, uint64_t mover);
 void end_frame();
 
 } // namespace lcs::game::flicker
