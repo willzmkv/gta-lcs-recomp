@@ -1175,10 +1175,11 @@ bool RenderBridge::round_wheel_mesh(int32_t& count, uint32_t index_type, const v
     // Bikes have no wheel texture of their own: their wheels use the bike's texture, like the rest of
     // the bike (kind 3), and their positions are quantised around an offset, sometimes with another
     // scale in z than in y (the Sanchez: z twice y). Only meshes shaped like a wheel are rounded,
-    // about the centre of their y/z bounds with z scaled to y's span: narrower in x than the radius,
+    // about the centre of their y/z bounds with z scaled to y's span: narrower in x than the radius
+    // (in the larger of the two scales: the noodle scooter's rear tyre is stored with x and z twice y),
     // nearly nothing outside the circle (corners of a square part reach 1.41), an eighth of the
-    // vertices on the rim (the Angel's spoked wheels: a seventh) and the rim covering every octant. The verdict is cached with the mesh
-    // like the rounded copy.
+    // vertices on the rim (the Angel's spoked wheels: a seventh) and the rim covering every octant.
+    // The verdict is cached with the mesh like the rounded copy.
     if (m_tyre_textures[m_bound_textures[0]] == 3) {
         std::vector<uint32_t> uniq(tri);
         std::sort(uniq.begin(), uniq.end());
@@ -1210,7 +1211,7 @@ bool RenderBridge::round_wheel_mesh(int32_t& count, uint32_t index_type, const v
             }
         }
         const bool wheel = uniq.size() >= 16 && radius >= 64.0f && aspect >= 0.4f && aspect <= 2.5f &&
-                           hi[0] - lo[0] <= 0.9f * radius && outside * 50 <= uniq.size() && octants == 0xffu &&
+                           hi[0] - lo[0] <= 0.45f * std::max(span_y, span_z) && outside * 50 <= uniq.size() && octants == 0xffu &&
                            rim * 8 >= uniq.size();
         if (!wheel) kz = 1.0f;
         static const bool s_diag = std::getenv("LCS_DIAG_BIKE_WHEEL") != nullptr;

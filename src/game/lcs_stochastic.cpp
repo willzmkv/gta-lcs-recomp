@@ -178,12 +178,13 @@ void on_upload_post(uint64_t lgl) {
     lcs::graphics::RenderBridge::instance().set_texture_stochastic(gl_id, on);
     // The car wheels: tyre tread and hubcaps (wheel_<type>_q), rounded by RenderBridge::round_wheel_mesh.
     // Bike wheels are textured from the bike's own texture dictionary (its folder): kind 3, the
-    // rounding then keeps to the meshes shaped like a wheel.
+    // rounding then keeps to the meshes shaped like a wheel. Both delivery scooters take their wheels
+    // from noodleboy.
     const bool hubcap = name.size() > 8 && name.rfind("wheel_", 0) == 0 && name.compare(name.size() - 2, 2, "_q") == 0;
     std::string_view folder = b > 1 ? path.substr(0, b - 1) : std::string_view{};
     if (const size_t f = folder.find_last_of("/\\"); f != std::string_view::npos) folder = folder.substr(f + 1);
     static constexpr std::string_view kBikeTxds[] = {"pcj600", "angel", "angel2", "sanchez", "sanchez2", "faggio",
-                                                     "freeway", "pizzaboy", "avenger", "electrap", "electrag"};
+                                                     "freeway", "pizzaboy", "noodleboy", "avenger", "electrap", "electrag"};
     const std::string folder_lc = lower(folder);
     const bool bike = std::find(std::begin(kBikeTxds), std::end(kBikeTxds), std::string_view(folder_lc)) != std::end(kBikeTxds);
     lcs::graphics::RenderBridge::instance().set_texture_is_tyre(gl_id, name == "tyres" ? 1 : (hubcap ? 2 : (bike ? 3 : 0)));
