@@ -2598,7 +2598,7 @@ int main(int argc, char* argv[]) {
                     pc_controls.in_menu(), s_in_cutscene_ctx, s_in_vehicle_ctx,
                     mouse_look_mode, look_turn, look_tilt, pad_rx, pad_ry, pad_l2, pad_r2, dt);
 
-                // DualSense (PS5) full live effects: Adaptive Triggers, Dynamic LED Lightbar, USB PadHaptics
+                // DualSense (PS5) full live effects: Adaptive Triggers, Dynamic LED Lightbar, PadHaptics
                 {
                     const auto& cfg = lcs::settings::get();
                     auto& gp = lcs::input::GamepadDriver::instance();

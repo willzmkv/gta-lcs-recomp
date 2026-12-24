@@ -88,9 +88,9 @@ struct RuntimeSettings {
     int ds_trigger_strength = 3;  // 0 = Off, 1 = Weak, 2 = Medium, 3 = Strong
     int ds_lightbar = 0;          // 0 = Dynamic, 1 = Static, 2 = Off
     int ds_police = 1;            // 1 = the dynamic light bar flashes red and blue while wanted
-    int ds_haptics = 1;           // 0 = Off, 1 = On (DualSense USB 4-ch PadHaptics)
+    int ds_haptics = 1;           // 0 = Off, 1 = On (DualSense PadHaptics, USB or Bluetooth)
     int ds_haptics_gain_db = 8;   // 0..14 dB (default +8 dB)
-    int ds_speaker = 0;           // the DualSense's speaker over USB: 0 = silent, 1 = all the sound, 2 = the police dispatcher
+    int ds_speaker = 0;           // the DualSense's speaker: 0 = silent, 1 = all the sound, 2 = the police dispatcher
     int button_prompts = 1;       // 1 = Auto, 2 = PlayStation, 3 = Xbox, 4 = Keyboard
     int prompt_style = 0;         // 0 = Kenney's icons, 1 = classic, drawn by the port
     int driveby_rate = 1;         // guns fired from a vehicle: 0 = the PS2's pace, 1 = the gun's own rate

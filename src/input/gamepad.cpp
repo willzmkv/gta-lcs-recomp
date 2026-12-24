@@ -71,6 +71,10 @@ struct GamepadDriver::Impl {
     std::condition_variable worker_cv;
     std::thread worker_thread;
     std::atomic<bool> stop_requested{false};
+    std::atomic<bool> bt_sound_wanted{false};
+    std::atomic<SDL_hid_device*> bt_sound_ready{nullptr};
+    std::atomic<int> wired_dualsense_count{0};
+    uint64_t bt_sound_next_try_ms = 0;
     bool init_finished = false;
     bool init_ok = false;
 
@@ -115,8 +119,43 @@ struct GamepadDriver::Impl {
         return false;
     }
 
+    // take_bluetooth_dualsense(): opened here because SDL's list of HID devices belongs to this thread.
+    void offer_bluetooth_dualsense() {
+#if defined(LCS_HAS_SDL3)
+        if (!bt_sound_wanted.load(std::memory_order_acquire) || bt_sound_ready.load(std::memory_order_acquire)) return;
+        const uint64_t now = SDL_GetTicks();
+        if (now < bt_sound_next_try_ms) return;
+        bt_sound_next_try_ms = now + 1000;
+        for (const auto& s : slots) {
+            if (!s.pad || !s.caps.is_dualsense) continue;
+            if (SDL_GetGamepadConnectionState(s.pad) != SDL_JOYSTICK_CONNECTION_WIRELESS) continue;
+            const char* path = SDL_GetGamepadPath(s.pad);
+            SDL_hid_device* dev = path ? SDL_hid_open_path(path) : nullptr;
+            if (!dev) {
+                static bool s_told = false;
+                if (!s_told) std::cerr << "[Gamepad] No access to the DualSense for its sound: " << SDL_GetError() << "\n";
+                s_told = true;
+                continue;
+            }
+            SDL_hid_set_nonblocking(dev, 1);
+            bt_sound_wanted.store(false, std::memory_order_release);
+            bt_sound_ready.store(dev, std::memory_order_release);
+            return;
+        }
+#endif
+    }
+
+    void drop_bluetooth_offer() {
+#if defined(LCS_HAS_SDL3)
+        if (SDL_hid_device* dev = bt_sound_ready.exchange(nullptr)) SDL_hid_close(dev);
+#endif
+    }
+
     void refresh_primary_summary() {
 #if defined(LCS_HAS_SDL3)
+        wired_dualsense_count.store(static_cast<int>(std::count_if(slots.begin(), slots.end(), [](const PadSlot& s) {
+            return s.caps.is_dualsense && s.pad && SDL_GetGamepadConnectionState(s.pad) == SDL_JOYSTICK_CONNECTION_WIRED;
+        })), std::memory_order_relaxed);
         if (slots.empty()) {
             connected = false;
             device_name.clear();
@@ -243,6 +282,7 @@ struct GamepadDriver::Impl {
                 if (slots[i].pad) SDL_CloseGamepad(slots[i].pad);
                 if (slots[i].joy) SDL_CloseJoystick(slots[i].joy);
                 slots.erase(slots.begin() + i);
+                drop_bluetooth_offer();  // it may be of this controller
                 break;
             }
         }
@@ -593,6 +633,8 @@ struct GamepadDriver::Impl {
                 }
             }
 
+            offer_bluetooth_dualsense();
+
             const auto wait_dur = !slots.empty()
                 ? std::chrono::milliseconds(2)
                 : std::chrono::milliseconds(8);
@@ -611,6 +653,7 @@ struct GamepadDriver::Impl {
                 SDL_SendGamepadEffect(s.pad, off_pkt.data(), static_cast<int>(off_pkt.size()));
             }
         }
+        drop_bluetooth_offer();
         close_all();
         SDL_QuitSubSystem(SDL_INIT_GAMEPAD | SDL_INIT_JOYSTICK);
 #endif
@@ -627,6 +670,16 @@ GamepadDriver::GamepadDriver() : m_impl(new Impl()) {}
 GamepadDriver::~GamepadDriver() {
     shutdown();
     delete m_impl;
+}
+
+SDL_hid_device* GamepadDriver::take_bluetooth_dualsense() {
+    SDL_hid_device* dev = m_impl->bt_sound_ready.exchange(nullptr, std::memory_order_acq_rel);
+    if (!dev) m_impl->bt_sound_wanted.store(true, std::memory_order_release);
+    return dev;
+}
+
+int GamepadDriver::wired_dualsenses() const {
+    return m_impl->wired_dualsense_count.load(std::memory_order_relaxed);
 }
 
 bool GamepadDriver::initialize() {

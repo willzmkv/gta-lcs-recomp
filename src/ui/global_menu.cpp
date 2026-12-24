@@ -2705,15 +2705,15 @@ namespace ui
                 }
                 toggleRow("##pol", "Luzes da polícia na barra de luz", cfg.ds_police,
                           "LUZES DA POLÍCIA", "Com a barra de luz dinâmica: ela pisca em vermelho e azul enquanto você é procurado.");
-                toggleRow("##dshap", "Háptica USB PadHaptics", cfg.ds_haptics,
-                          "HÁPTICA USB DUALSENSE", "Envia a submixagem de graves do jogo para os atuadores de bobina de voz USB do DualSense (canais 3 e 4).");
-                sliderRow("##dshapg", "Ganho háptico USB", cfg.ds_haptics_gain_db, 0, 14, 2, " dB",
-                          "GANHO HÁPTICO DUALSENSE", "Ganho da háptica USB PadHaptics do DualSense (padrão +8 dB).");
+                toggleRow("##dshap", "Háptica PadHaptics", cfg.ds_haptics,
+                          "HÁPTICA DUALSENSE", "Envia a submixagem de graves do jogo para os atuadores de bobina de voz do DualSense, por USB ou Bluetooth.");
+                sliderRow("##dshapg", "Ganho háptico", cfg.ds_haptics_gain_db, 0, 14, 2, " dB",
+                          "GANHO HÁPTICO DUALSENSE", "Ganho da háptica PadHaptics do DualSense (padrão +8 dB).");
                 {
                     static const char *kSpkO[] = {"Desligado", "Todo o som", "Só a rádio da polícia"};
                     static const int kSpkV[] = {0, 1, 2};
                     cycleRow("##dsspk", "Áudio no alto-falante do controle", cfg.ds_speaker, kSpkO, kSpkV, 3,
-                             "ALTO-FALANTE DO CONTROLE", "Toca no alto-falante do DualSense, ligado por USB, todo o som do jogo ou só a central da polícia. Esse som deixa de sair na saída normal.");
+                             "ALTO-FALANTE DO CONTROLE", "Toca no alto-falante do DualSense, por USB ou Bluetooth, todo o som do jogo ou só a central da polícia. Esse som deixa de sair na saída normal.");
                 }
                 {
                     auto &kb = lcs::input::PCControls::instance().keybinds_mut();

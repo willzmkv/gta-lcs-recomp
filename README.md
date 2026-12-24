@@ -43,7 +43,7 @@ python tools/release.py           # pacote dos jogadores (build/dist), sem lcs.e
 ```
 
 Requer Visual Studio com C++ (MSVC/clang-cl), CMake e Python 3. Todas as bibliotecas
-(Dynarmic, Boost header-only, SDL3, ImGui, stb, bcdec, glslang, volk, VMA, headers do Vulkan) estão em `third_party/` e são compiladas pelo
+(Dynarmic, Boost header-only, SDL3, ImGui, stb, bcdec, Opus, glslang, volk, VMA, headers do Vulkan) estão em `third_party/` e são compiladas pelo
 próprio build — nenhuma pasta externa é necessária.
 
 ## Estrutura

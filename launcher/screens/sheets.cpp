@@ -985,20 +985,20 @@ namespace screens
         {
             bool hov = false;
             changed |= ui::vcToggleRow("#dshap", {tableR.x, y, tableR.w, rowH}, rowIdx++,
-                                       tr("Háptica USB PadHaptics", "USB PadHaptics"), s.ds_haptics, &hov, editable);
-            describe(hov, "HÁPTICA USB DUALSENSE", "DUALSENSE USB HAPTICS",
-                     "Envia a submixagem de graves do jogo para os atuadores USB do DualSense (canais 3 e 4).",
-                     "Routes low-frequency game audio to DualSense USB haptic actuators (channels 3 & 4).");
+                                       tr("Háptica PadHaptics", "PadHaptics"), s.ds_haptics, &hov, editable);
+            describe(hov, "HÁPTICA DUALSENSE", "DUALSENSE HAPTICS",
+                     "Envia a submixagem de graves do jogo para os atuadores do DualSense, por USB ou Bluetooth.",
+                     "Routes low-frequency game audio to the DualSense haptic actuators, over USB or Bluetooth.");
             y += rowH;
         }
         {
             bool hov = false;
             changed |= ui::vcSliderRow("#dshapg", {tableR.x, y, tableR.w, rowH}, rowIdx++,
-                                       tr("Ganho háptico USB", "USB Haptics Gain"), s.ds_haptics_gain_db, 0, 14, 2, " dB", &hov,
+                                       tr("Ganho háptico", "Haptics Gain"), s.ds_haptics_gain_db, 0, 14, 2, " dB", &hov,
                                        editable);
             describe(hov, "GANHO HÁPTICO DUALSENSE", "DUALSENSE HAPTICS GAIN",
-                     "Ganho da háptica USB PadHaptics do DualSense (padrão +8 dB).",
-                     "DualSense USB PadHaptics gain (default +8 dB).");
+                     "Ganho da háptica PadHaptics do DualSense (padrão +8 dB).",
+                     "DualSense PadHaptics gain (default +8 dB).");
             y += rowH;
         }
         {
@@ -1014,8 +1014,8 @@ namespace screens
                 changed = true;
             }
             describe(hov, "ALTO-FALANTE DO CONTROLE", "CONTROLLER SPEAKER",
-                     "Toca no alto-falante do DualSense, ligado por USB, todo o som do jogo ou só a central da polícia. Esse som deixa de sair na saída normal.",
-                     "Plays all the game's sound, or only the police dispatcher, on the speaker of a DualSense connected by USB. That sound leaves the normal output.");
+                     "Toca no alto-falante do DualSense, por USB ou Bluetooth, todo o som do jogo ou só a central da polícia. Esse som deixa de sair na saída normal.",
+                     "Plays all the game's sound, or only the police dispatcher, on the speaker of the DualSense, over USB or Bluetooth. That sound leaves the normal output.");
             y += rowH;
         }
 

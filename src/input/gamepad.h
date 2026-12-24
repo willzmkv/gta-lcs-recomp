@@ -3,6 +3,8 @@
 #include <cstdint>
 #include "input/dualsense_effects.h"
 
+struct SDL_hid_device;
+
 namespace lcs::input {
 
 enum class ControllerFamily {
@@ -37,6 +39,12 @@ public:
     void set_rumble(float low_freq, float high_freq, uint32_t duration_ms = 1000);
     void set_trigger_rumble(float left, float right, uint32_t duration_ms = 1000);
     void set_dualsense_triggers(const DualSenseTriggerEffect& left, const DualSenseTriggerEffect& right);
+
+    // For the sound of a DualSense connected by Bluetooth: a second handle of it, which the caller closes, or null.
+    // Any thread may ask; the thread of the controllers opens it, so ask again a little later.
+    SDL_hid_device* take_bluetooth_dualsense();
+    // DualSense controllers connected by cable.
+    int wired_dualsenses() const;
 
 private:
     GamepadDriver();

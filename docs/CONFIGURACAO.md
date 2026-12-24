@@ -81,7 +81,7 @@ e gravadas no perfil de controles `gtalcs/controls.ini` a cada troca.
 | `pad.invert_y` | 0..1 | Inverte o analógico direito. Sem a chave no arquivo, vale `mouse.invert_y` |
 | `pad.vibration` | 0..200 | % |
 | `pad.ds_police` | 0..1 | Barra de luz dinâmica do DualSense pisca em vermelho e azul com nível de procurado |
-| `pad.ds_speaker` | 0..2 | Alto-falante do DualSense por USB: 0 = mudo (padrão), 1 = todo o som; 2 = só a central da polícia. O que toca nele sai da saída normal |
+| `pad.ds_speaker` | 0..2 | Alto-falante do DualSense, por USB ou Bluetooth: 0 = mudo (padrão), 1 = todo o som; 2 = só a central da polícia. O que toca nele sai da saída normal |
 | `enhance.prompts` | 1..4 | Ícones: auto, PlayStation, Xbox, teclado |
 | `enhance.prompt_style` | 0..1 | 0 = ícones Kenney (padrão); 1 = Clássico, desenhados pelo port |
 | `enhance.driveby_rate` | 0..1 | Tiro de dentro do veículo: 0 = ritmo do PS2 (múltiplos de 1/30 s: Uzi a cada 67 ms); 1 = cadência da própria arma (padrão; Uzi a cada 59 ms, no quadro seguinte) |

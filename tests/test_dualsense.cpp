@@ -1,9 +1,13 @@
 #include "test_harness.h"
 #include "input/dualsense_effects.h"
+#include "audio/dualsense_bt.h"
 #include "audio/dualsense_haptics_dsp.h"
 #include "audio/stereo_ring.h"
 
+#include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstdlib>
 #include <ostream>
 #include <vector>
 
@@ -250,6 +254,118 @@ LCS_TEST(ring_converts_the_sample_rate_without_gaps) {
     }
     EXPECT_TRUE(silent < 4800);  // only while it fills up at the start
     EXPECT_TRUE(crossings > 4340 && crossings < 4410);
+}
+
+namespace bt = lcs::audio::ds_bt;
+
+template <size_t N>
+static bool sealed(const std::array<uint8_t, N>& r) {
+    const uint32_t c = bt::report_crc(r.data(), N - 4);
+    return r[N - 4] == (c & 0xFF) && r[N - 3] == ((c >> 8) & 0xFF) && r[N - 2] == ((c >> 16) & 0xFF) && r[N - 1] == (c >> 24);
+}
+
+LCS_TEST(bluetooth_reports_have_the_layout_the_controller_expects) {
+    const uint8_t digits[] = {'1', '2', '3', '4', '5', '6', '7', '8', '9'};
+    EXPECT_EQ(bt::report_crc(digits, sizeof(digits)), 0x63da9f12u);  // zlib.crc32(b"\xA2123456789")
+
+    bt::Reports reports;
+    bt::Haptics coils{};
+    bt::Speaker opus{};
+    coils.front() = 11;
+    coils.back() = -12;
+    opus.front() = 21;
+    opus.back() = 22;
+
+    const auto route = reports.route(false);
+    EXPECT_EQ(route.size(), size_t(78));
+    EXPECT_TRUE(sealed(route));
+    EXPECT_EQ(int(route[0]), 0x31);
+    EXPECT_EQ(int(route[1]), 0x00);
+    EXPECT_EQ(int(route[3]), 0xB0);       // volumes and route: neither rumble nor triggers
+    EXPECT_EQ(int(route[4]), 0x82);       // mutes and gain: no lights
+    EXPECT_EQ(int(route[3 + 7]), 0x30);   // built-in speaker
+    EXPECT_EQ(int(reports.route(true)[3 + 7]), 0x00);
+
+    const auto hap = reports.haptics(coils);
+    EXPECT_EQ(hap.size(), size_t(142));
+    EXPECT_TRUE(sealed(hap));
+    EXPECT_EQ(int(hap[0]), 0x32);
+    EXPECT_EQ(int(hap[1]), 0x20);         // one sequence for all the reports
+    EXPECT_EQ(int(hap[8]), 0xD2);
+    EXPECT_EQ(int(int8_t(hap[10])), 11);
+    EXPECT_EQ(int(int8_t(hap[137])), -12);
+
+    const auto snd = reports.sound(coils, opus, false);
+    EXPECT_EQ(snd.size(), size_t(547));
+    EXPECT_TRUE(sealed(snd));
+    EXPECT_EQ(int(snd[0]), 0x39);
+    EXPECT_EQ(int(snd[1]), 0x30);
+    EXPECT_EQ(int(snd[9]), 2);            // two blocks went in the report before
+    EXPECT_EQ(int(snd[10]), 0xD2);
+    EXPECT_EQ(int(int8_t(snd[12])), 11);
+    EXPECT_EQ(int(int8_t(snd[139])), -12);
+    EXPECT_EQ(int(snd[140]), 0xD3);
+    EXPECT_EQ(int(snd[141]), 200);
+    EXPECT_EQ(int(snd[142]), 21);
+    EXPECT_EQ(int(snd[541]), 22);
+    EXPECT_EQ(int(reports.sound(coils, opus, true)[140]), 0xD6);
+
+    // The microphone would mix with the buttons
+    EXPECT_EQ(hap[4] & 1, 0);
+    EXPECT_EQ(snd[4] & 1, 0);
+
+    for (int i = 0; i < 11; ++i) reports.haptics(coils);
+    EXPECT_EQ(int(reports.haptics(coils)[1]), 0x00);  // after 15 comes 0
+}
+
+LCS_TEST(bluetooth_blocks_keep_the_pitch_and_do_not_alias) {
+    const auto coil_peak = [](double hz) {
+        bt::HapticsDecimator dec;
+        std::vector<float> quad(bt::kFrame * 4);
+        std::array<int8_t, bt::kHapticBytes> out{};
+        int peak = 0;
+        for (int b = 0, n = 0; b < 20; ++b) {
+            for (int i = 0; i < bt::kFrame; ++i, ++n) {
+                quad[i * 4 + 2] = 0.5f * static_cast<float>(std::sin(6.283185307 * hz * n / bt::kRate));
+                quad[i * 4 + 3] = 0.0f;
+            }
+            dec.block(quad.data(), out.data());
+            for (int i = 0; b > 0 && i < bt::kHapticFrame; ++i) {
+                peak = std::max(peak, std::abs(int(out[i * 2])));
+                EXPECT_EQ(int(out[i * 2 + 1]), 0);
+            }
+        }
+        return peak;
+    };
+    EXPECT_TRUE(coil_peak(60.0) >= 62 && coil_peak(60.0) <= 65);
+    EXPECT_TRUE(coil_peak(180.0) >= 59);
+    EXPECT_TRUE(coil_peak(2900.0) <= 2);  // would be felt as 100 Hz
+
+    std::vector<float> quad(bt::kFrame * 4), out(bt::kOpusFrame * 2);
+    for (int i = 0; i < bt::kFrame; ++i) {
+        quad[i * 4] = static_cast<float>(i);
+        quad[i * 4 + 1] = static_cast<float>(-i);
+    }
+    bt::speaker_block(quad.data(), true, out.data());
+    EXPECT_TRUE(std::abs(out[0] - (0.0f)) < 0.01f);
+    EXPECT_TRUE(std::abs(out[479 * 2] - (479.0f * 512.0f / 480.0f)) < 0.01f);
+    EXPECT_TRUE(std::abs(out[479 * 2 + 1] - (-479.0f * 512.0f / 480.0f)) < 0.01f);
+    bt::speaker_block(quad.data(), false, out.data());  // one speaker: both sides together
+    EXPECT_TRUE(std::abs(out[479 * 2] - (0.0f)) < 0.01f);
+}
+
+LCS_TEST(bluetooth_sends_nothing_in_silence) {
+    using Send = bt::Gate::Send;
+    bt::Gate gate;
+    EXPECT_TRUE(gate.next(false, false) == Send::Nothing);
+    EXPECT_TRUE(gate.next(false, true) == Send::Haptics);
+    EXPECT_TRUE(gate.next(true, false) == Send::Sound);
+    EXPECT_TRUE(gate.next(false, false) == Send::Sound);  // the end of the sound is still in the controller
+    for (int i = 0; i < 25; ++i) gate.next(false, false);
+    EXPECT_TRUE(gate.next(false, false) == Send::Nothing);
+    EXPECT_TRUE(gate.next(false, true) == Send::Sound);   // a pause of the speaker
+    for (int i = 0; i < 100; ++i) gate.next(false, true);
+    EXPECT_TRUE(gate.next(false, true) == Send::Haptics);
 }
 
 int main() {

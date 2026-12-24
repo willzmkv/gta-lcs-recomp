@@ -184,5 +184,6 @@ nada fora do repositório:
 | `dynarmic/` (+ fmt, mcl, xbyak, zydis, zycore, robin-map, oaknut) | 6.7.0, azahar-emu `a466015` | JIT ARM64 |
 | `boost/` (subconjunto header-only) | 1.92.0 | Requisito do Dynarmic (`icl`, `variant`) |
 | `SDL3/` | 3.4.20 | Gamepads, DualSense, áudio |
+| `opus/` | 1.5.2 | Som do DualSense por Bluetooth (só o codificador) |
 | `imgui/`, `stb/` | — | Overlay/menus, imagens e fontes |
 | `bcdec/` | 0.985 | Texturas DDS dos mods |

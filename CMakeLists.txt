@@ -85,6 +85,7 @@ set(SOURCES
     # Audio
     src/audio/audio_system.cpp
     src/audio/dualsense_haptics.cpp
+    src/audio/dualsense_bluetooth.cpp
     src/audio/openal_bridge.cpp
 
     # VFS & Mod Loader
@@ -263,6 +264,12 @@ set(SDL_DISABLE_INSTALL ON CACHE BOOL "" FORCE)
 add_subdirectory(third_party/SDL3 EXCLUDE_FROM_ALL)
 target_link_libraries(lcs PRIVATE SDL3::SDL3-static)
 add_compile_definitions(LCS_HAS_SDL3=1)
+
+# Opus, only to encode the sound of a DualSense connected by Bluetooth (vendored in third_party/opus, see VENDORED.md)
+set(OPUS_INSTALL_PKG_CONFIG_MODULE OFF CACHE BOOL "" FORCE)
+set(OPUS_INSTALL_CMAKE_CONFIG_MODULE OFF CACHE BOOL "" FORCE)
+add_subdirectory(third_party/opus EXCLUDE_FROM_ALL)
+target_link_libraries(lcs PRIVATE opus)
 
 # Dynarmic ARM64 JIT (vendored in third_party/dynarmic, see VENDORED.md).
 # Its bundled externals (fmt, mcl, xbyak, zydis, robin-map) and a header-only Boost

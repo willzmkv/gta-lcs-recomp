@@ -7,7 +7,7 @@
 
 namespace lcs::audio {
 
-// Pure DSP for DualSense USB 4-channel PadHaptics (matches GTA VI / Clancy behavior):
+// Pure DSP for DualSense 4-channel PadHaptics (matches GTA VI / Clancy behavior):
 //   - Channels 0 & 1 (built-in speaker): silent, unless process() is given sound for it (pad.ds_speaker)
 //   - Channels 2 & 3 (Left & Right voice-coil actuators): 2nd-order low-pass (~180 Hz)
 //     scaled by live dB gain (0..+14 dB, default +8 dB) and soft-limited via tanh.

@@ -5,9 +5,9 @@
 
 namespace lcs::audio {
 
-// Streams low-pass filtered stereo game audio to a USB-connected PS5 DualSense's
-// 4-channel WASAPI audio endpoint (channels 3 & 4 = voice-coil haptic actuators;
-// channels 1 & 2 = built-in speaker, silent unless pad.ds_speaker sends it the game's sound).
+// Streams low-pass filtered stereo game audio to a PS5 DualSense: by cable, through its 4-channel sound card
+// (channels 3 & 4 = voice-coil haptic actuators; channels 1 & 2 = built-in speaker, silent unless pad.ds_speaker
+// sends it the game's sound); by Bluetooth, through its HID reports (dualsense_bluetooth.h).
 class DualSenseHaptics {
 public:
     static DualSenseHaptics& instance();

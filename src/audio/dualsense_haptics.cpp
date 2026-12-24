@@ -1,5 +1,6 @@
 #include "dualsense_haptics.h"
 #include "dualsense_haptics_dsp.h"
+#include "dualsense_bluetooth.h"
 #include "stereo_ring.h"
 
 #include <algorithm>
@@ -12,6 +13,11 @@
 #include <thread>
 #include <vector>
 
+#if defined(LCS_HAS_SDL3)
+#include <SDL3/SDL.h>
+#include "input/gamepad.h"
+#endif
+
 #if defined(LCS_PLATFORM_WINDOWS)
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -21,8 +27,6 @@
 #include <audioclient.h>
 #include <functiondiscoverykeys_devpkey.h>
 #include <propvarutil.h>
-#elif defined(LCS_HAS_SDL3)
-#include <SDL3/SDL.h>
 #endif
 
 namespace lcs::audio {
@@ -134,6 +138,49 @@ struct DualSenseHaptics::Impl {
         speaker.clear();
     }
 
+    // No sound card of a controller: for the next two seconds, looks for one connected by Bluetooth and plays on it.
+    void wait_or_play_bluetooth() {
+#if defined(LCS_HAS_SDL3)
+        for (int w = 0; w < 20 && wanted() && !stop_requested.load(std::memory_order_acquire); ++w) {
+            if (SDL_hid_device* dev = lcs::input::GamepadDriver::instance().take_bluetooth_dualsense()) {
+                play_bluetooth(dev);
+                return;
+            }
+            drop_waiting();
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        }
+#endif
+    }
+
+#if defined(LCS_HAS_SDL3)
+    void play_bluetooth(SDL_hid_device* dev) {
+        BluetoothSound out(dev);
+        if (!out.ok()) return;
+        const int cables = lcs::input::GamepadDriver::instance().wired_dualsenses();
+        DualSenseHapticsDsp dsp;
+        dsp.reset(ds_bt::kRate, 180.0f);
+        std::vector<int16_t> tmp_stereo(ds_bt::kFrame * 2), tmp_speaker(ds_bt::kFrame * 2);
+        std::vector<float> quad(ds_bt::kFrame * 4);
+        SDL_SetCurrentThreadPriority(SDL_THREAD_PRIORITY_HIGH);
+        drop_waiting();
+        playing.store(true, std::memory_order_relaxed);
+        std::cout << "[DualSenseHaptics] Bluetooth sound active.\n" << std::flush;
+        while (!stop_requested.load(std::memory_order_acquire) && wanted() &&
+               lcs::input::GamepadDriver::instance().wired_dualsenses() <= cables) {
+            haptics.pop(tmp_stereo.data(), ds_bt::kFrame, ds_bt::kRate);
+            speaker.pop(tmp_speaker.data(), ds_bt::kFrame, ds_bt::kRate);
+            dsp.process_stereo_s16_to_4ch_f32(
+                tmp_stereo.data(), quad.data(), ds_bt::kFrame, gain_db.load(std::memory_order_relaxed),
+                enabled.load(std::memory_order_relaxed) ? master_scale.load(std::memory_order_relaxed) : 0.0f,
+                speaker_mode.load(std::memory_order_relaxed) ? tmp_speaker.data() : nullptr);
+            if (!out.play(quad.data())) break;
+        }
+        playing.store(false, std::memory_order_relaxed);
+        out.finish();
+        std::cout << "[DualSenseHaptics] Bluetooth sound stopped (" << out.summary() << ").\n" << std::flush;
+    }
+#endif
+
     std::thread worker;
     bool started = false;
 
@@ -165,9 +212,7 @@ struct DualSenseHaptics::Impl {
             if (!dev) {
                 playing.store(false, std::memory_order_relaxed);
                 drop_waiting();
-                for (int w = 0; w < 20 && !stop_requested.load(std::memory_order_acquire); ++w) {
-                    std::this_thread::sleep_for(std::chrono::milliseconds(100));
-                }
+                wait_or_play_bluetooth();
                 continue;
             }
 
@@ -252,8 +297,8 @@ struct DualSenseHaptics::Impl {
             SDL_AudioStream* stream = dev ? SDL_OpenAudioDeviceStream(dev, &spec, nullptr, nullptr) : nullptr;
             if (!stream) {
                 drop_waiting();
-                for (int w = 0; w < 20 && !stop_requested.load(std::memory_order_acquire); ++w)
-                    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                if (wanted()) wait_or_play_bluetooth();
+                else std::this_thread::sleep_for(std::chrono::milliseconds(100));
                 continue;
             }
             SDL_ResumeAudioStreamDevice(stream);
