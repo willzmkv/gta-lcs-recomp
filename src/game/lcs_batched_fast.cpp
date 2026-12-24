@@ -28,6 +28,7 @@
 namespace lcs::game {
 
 BatchedProfile g_bf_prof;
+BatchedDraws g_bf_draws;
 
 namespace {
 
@@ -1744,6 +1745,7 @@ struct LcsBatchedFast::Impl {
                         emit_world_draw_call(rb, *cur_hs, cur_pv, p, cur_shader_ptr, se.vbo, se.ibo, se.tex0,
                                              cur_tex0, cur_vao, active_unit);
                         ++draws_issued;
+                        ++(se.pass_state <= 2u ? g_bf_draws.world_solid : g_bf_draws.world_blend);
                     }
 
                     if (bf_prof) g_bf_prof.world_emit_ns += bf_ns_since(bf_sorted);
@@ -2020,6 +2022,7 @@ struct LcsBatchedFast::Impl {
                         emit_model_batch(rb, *cur_hs, cur_pv, b, cur_shader_ptr, se.vbo, se.ibo, se.tex0,
                                          cur_tex0, cur_vao, active_unit);
                         ++draws_issued;
+                        ++(se.pass_state <= 2u ? g_bf_draws.model_solid : g_bf_draws.model_blend);
                     }
 
                     if (bf_prof) g_bf_prof.model_emit_ns += bf_ns_since(bf_sorted);

@@ -16,6 +16,13 @@ struct BatchedProfile {
 };
 extern BatchedProfile g_bf_prof;
 
+// Draws the two batches issued since the start, solid (pass states 1 and 2) and blended: the world-drop detector
+// (LCS_DIAG_WORLDDROP) compares them from one frame to the next.
+struct BatchedDraws {
+    uint64_t world_solid = 0, world_blend = 0, model_solid = 0, model_blend = 0;
+};
+extern BatchedDraws g_bf_draws;
+
 // Native x64 host fast-path replacement for BatchedWorld::C_WorldRenderManager::Render
 // and BatchedModel::C_DeferredBatchManager::Render. Eliminates Dynarmic JIT execution,
 // per-draw RB-tree lookups, Rockstar's redundant VAO glBindBuffer bug, and redundant

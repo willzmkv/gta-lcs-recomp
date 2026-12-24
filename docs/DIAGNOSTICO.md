@@ -11,7 +11,7 @@ Todas são lidas por `lcs.exe` (`src/core/main.cpp`, salvo indicação).
 | `LCS_TEX_CACHE_MB=N` | Orçamento do cache de texturas decodificadas (padrão 256, `0` = desligado) |
 | `LCS_MIPMAPS=0` | Sem cadeia de mips (A/B; padrão: mips nas texturas com filtro `*_MIPMAP_*`, `src/graphics/texture_pipeline.cpp`) |
 | `LCS_ANISO=n` | Sobrepõe `display.aniso` (0 = trilinear, 2/4/8/16) nas texturas com mips |
-| `LCS_DIAG_WORLDDROP=1` | Detector do mundo sumindo em velocidade: `lcs_worlddrop.log` e capturas `lcs_worlddrop_N.bmp` na raiz |
+| `LCS_DIAG_WORLDDROP=1` | Detector do mundo sumindo em velocidade: `lcs_worlddrop.log` (desenhos do mundo e dos modelos, entidades visíveis, estado do descarte por campo de visão, zona PVS) e capturas `lcs_worlddrop_N.bmp` na raiz |
 | `LCS_DIAG_F3=1` | Abre o painel F3 já na partida (capturas automáticas) |
 | `LCS_DIAG_POPIN=1` | Com `CRUISE`: parado ao meio-dia em 3 pontos, 40 s cada, conta entidades novas por distância e visão (`[Popin]`, `src/game/lcs_popin_probe.*`) |
 | `LCS_DIAG_POPIN_DRIVE=1` | A mesma contagem durante o trecho dirigindo do cruzeiro |
@@ -38,6 +38,8 @@ Todas são lidas por `lcs.exe` (`src/core/main.cpp`, salvo indicação).
 | `LCS_DIAG_DRIVE_BIKE=1` | Com `DRIVE` + `_MODEL=pcj600:205`: usa `CBike::Teleport`. O `[DriveResult]` traz `brake_swing_deg` (giro máximo de direção durante a frenagem) e `brake_lat_kmh` (maior velocidade lateral); termina se o piloto cair |
 | `LCS_DIAG_DRIVE_STEER=x` | Com `DRIVE`: analógico esquerdo X segurado durante a frenagem (frear em curva) |
 | `LCS_DIAG_DRIVE_SIDESHOT=beta` | Com `DRIVE`: fixa o Beta da câmera do carro antes de acelerar e captura `scratch/drive_side.bmp` (rodas de perto; use `--width 3840 --height 1620`) |
+| `LCS_DIAG_DRIVE_FLY=v` | Com `DRIVE`: leva o carro em linha reta a `v` m/s, com a câmera de velocidade, para ver o mundo carregar e sumir. `_FLY_FROM=x,y,graus` escolhe a partida, `_FLY_Z=z` a altura, `_FLY_SECONDS=s` a duração, `_FLY_LOOP=m` volta a cada `m` metros. Capturas `scratch/fly_N.bmp`. Use uma tela 21:9 (`--width 3840 --height 1620`): o defeito de 24/12 não aparecia em 16:9 |
+| `LCS_DIAG_DRIVE_TRAFFIC=1` | Com `DRIVE`: mantém o tráfego e os pedestres |
 | `LCS_DIAG_SHOT_SPAWN=nome:id` | Com `SHOTS`: cria um veículo na frente do jogador após o teletransporte |
 | `LCS_DIAG_WRAP=1` | Loga cada mudança de modo de wrap de textura (`[TexWrap] gl= S= T=`); com `LCS_DIAG_TEXNAMES` o `[TexName]` traz o `gl=` para cruzar |
 | `LCS_DIAG_HUDTIMER_KEY=gxt` | Com `HUDTIMER`: chave GXT do rótulo do relógio do rig (TIMER é uma frase longa; `LEVEL` = "Nível") |

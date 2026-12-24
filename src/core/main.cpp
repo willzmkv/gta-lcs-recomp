@@ -74,6 +74,7 @@
 #include "vfs/wad_archive.h"
 
 static uint64_t s_logical_fs_dot_va = 0;
+static lcs::game::BatchedDraws g_wd_last_batch;  // LCS_DIAG_WORLDDROP: the last frame's solid / blended draws
 
 // Adds PC Display options (FULLSCREEN, V-SYNC, MAX FPS, RESOLUTION) into FEB_DIS and syncs with host & lcs.conf.
 static void setup_pc_display_menu_options(const lcs::cpu::ElfImage& image_game,
@@ -2945,8 +2946,16 @@ int main(int argc, char* argv[]) {
                 // gets a line with where and how it happened plus a screenshot (lcs_worlddrop_N.bmp), at most
                 // once every 10 s, and a second line when the draws come back.
                 if (static const bool s_wd_on = std::getenv("LCS_DIAG_WORLDDROP") != nullptr; s_wd_on) {
+                    static lcs::game::BatchedDraws s_wd_batch_prev, s_wd_batch;  // this frame's solid / blended draws
+                    {
+                        const auto now = lcs::game::g_bf_draws;
+                        s_wd_batch = {now.world_solid - s_wd_batch_prev.world_solid, now.world_blend - s_wd_batch_prev.world_blend,
+                                      now.model_solid - s_wd_batch_prev.model_solid, now.model_blend - s_wd_batch_prev.model_blend};
+                        s_wd_batch_prev = now;
+                        g_wd_last_batch = s_wd_batch;
+                    }
                     static uint64_t s_wd_prev = 0;
-                    static float s_wd_avg = 0.0f;
+                    static float s_wd_avg = 0.0f, s_wd_world_avg = 0.0f;  // all draws; the static world's solid ones
                     static int s_wd_low = 0, s_wd_count = 0, s_wd_recover = -1;
                     static uint64_t s_wd_last_ms = 0;
                     const uint64_t tot = bridge.get_draw_call_count();
@@ -2957,7 +2966,7 @@ int main(int argc, char* argv[]) {
                     const uint64_t now_ms = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
                         std::chrono::steady_clock::now().time_since_epoch()).count());
                     if (!playing) {
-                        s_wd_avg = 0.0f;
+                        s_wd_avg = s_wd_world_avg = 0.0f;
                         s_wd_low = 0;
                         s_wd_recover = -1;
                     } else {
@@ -2971,8 +2980,9 @@ int main(int argc, char* argv[]) {
                                 }
                                 s_wd_recover = -1;
                             }
-                        } else if (s_wd_avg > 400.0f && fd < s_wd_avg * 0.35f) {
-                            if (++s_wd_low >= 3 && now_ms - s_wd_last_ms >= 10000) {
+                        } else if ((s_wd_avg > 400.0f && fd < s_wd_avg * 0.35f) ||
+                                   (s_wd_world_avg > 60.0f && static_cast<float>(s_wd_batch.world_solid) < s_wd_world_avg * 0.2f)) {
+                            if (++s_wd_low >= 2 && now_ms - s_wd_last_ms >= 10000) {
                                 s_wd_last_ms = now_ms;
                                 s_wd_recover = 0;
                                 ++s_wd_count;
@@ -3001,6 +3011,28 @@ int main(int argc, char* argv[]) {
                                         hd.radius, hd.center_cx, hd.center_cy, hd.cached_cells, hd.ready_cells,
                                         hd.combined_instances, static_cast<unsigned long long>(hd.visibility_rebuilds),
                                         static_cast<unsigned long long>(hd.swap_filter_skips));
+                                    // What decides what is visible, as the frame left it
+                                    const auto sym = [&](const char* n) { return image_game.find_symbol(n); };
+                                    const auto i32 = [&](const char* n) { const uint64_t a = sym(n); return a ? *reinterpret_cast<const int32_t*>(a) : -1; };
+                                    const auto f32 = [&](const char* n) { const uint64_t a = sym(n); return a ? *reinterpret_cast<const float*>(a) : -1.0f; };
+                                    std::fprintf(f, "  world=%llu+%llu (avg %.0f) model=%llu+%llu entities=%d vehicles=%d invisible=%d area=%d scan=%d\n",
+                                                 static_cast<unsigned long long>(s_wd_batch.world_solid), static_cast<unsigned long long>(s_wd_batch.world_blend), s_wd_world_avg,
+                                                 static_cast<unsigned long long>(s_wd_batch.model_solid), static_cast<unsigned long long>(s_wd_batch.model_blend),
+                                                 i32("_ZN9CRenderer23ms_nNoOfVisibleEntitiesE"), i32("_ZN9CRenderer23ms_nNoOfVisibleVehiclesE"),
+                                                 i32("_ZN9CRenderer25ms_nNoOfInVisibleEntitiesE"), i32("_ZN5CGame8currAreaE"),
+                                                 i32("_ZN6CWorld19ms_nCurrentScanCodeE") & 0xffff);
+                                    std::fprintf(f, "  culling near=%g far=%g tan=%g aspect=%g perspective=%d frozen=%d change=%d frustum=",
+                                                 f32("_ZN7Display9C_Culling11s_fNearClipE"), f32("_ZN7Display9C_Culling10s_fFarClipE"),
+                                                 f32("_ZN7Display9C_Culling13s_fTanHalfFOVE"), f32("_ZN7Display9C_Culling9s_fAspectE"),
+                                                 i32("_ZN7Display9C_Culling16s_bIsPerspectiveE") & 0xff, i32("_ZN7Display9C_Culling9s_bFrozenE") & 0xff,
+                                                 i32("_ZN7Display9C_Culling12s_changeFlagE"));
+                                    if (const uint64_t fr = sym("_ZN7Display9C_Culling9s_frustumE"))
+                                        for (int k = 0x138 / 4; k < 0x198 / 4; ++k) std::fprintf(f, "%g ", reinterpret_cast<const float*>(fr)[k]);
+                                    if (const uint64_t vo = sym("gCurrentViewOffs"))
+                                        std::fprintf(f, "offset=%g,%g,%g", reinterpret_cast<const float*>(vo)[0], reinterpret_cast<const float*>(vo)[1], reinterpret_cast<const float*>(vo)[2]);
+                                    if (const uint64_t z = sym("_ZN3PVS14gCameraPVSZoneE"))
+                                        std::fprintf(f, " pvs=%llx", static_cast<unsigned long long>(*reinterpret_cast<const uint64_t*>(z)));
+                                    std::fprintf(f, "\n");
                                     std::fclose(f);
                                 }
                                 const std::string shot = "lcs_worlddrop_" + std::to_string(s_wd_count) + ".bmp";
@@ -3013,7 +3045,11 @@ int main(int argc, char* argv[]) {
                         } else {
                             s_wd_low = 0;
                         }
-                        if (s_wd_recover < 0) s_wd_avg = (s_wd_avg == 0.0f) ? fd : s_wd_avg * 0.97f + fd * 0.03f;
+                        if (s_wd_recover < 0) {
+                            const float ws = static_cast<float>(s_wd_batch.world_solid);
+                            s_wd_avg = (s_wd_avg == 0.0f) ? fd : s_wd_avg * 0.97f + fd * 0.03f;
+                            s_wd_world_avg = (s_wd_world_avg == 0.0f) ? ws : s_wd_world_avg * 0.97f + ws * 0.03f;
+                        }
                     }
                 }
                 // LCS_BENCHMARK=1 (the launcher's "Measure performance"): the player's latest save, read only (a new
@@ -4133,7 +4169,9 @@ int main(int argc, char* argv[]) {
                                 if (const char* e = std::getenv("LCS_DIAG_DRIVE_BRAKE_AT"); e && std::atof(e) > 0.0) {
                                     s_brake_at = static_cast<float>(std::atof(e));
                                 }
-                                if (const uint64_t dens = image_game.find_symbol("_ZN8CCarCtrl20CarDensityMultiplierE")) {
+                                // LCS_DIAG_DRIVE_TRAFFIC=1 keeps the player's own traffic
+                                if (const uint64_t dens = image_game.find_symbol("_ZN8CCarCtrl20CarDensityMultiplierE");
+                                    dens && !std::getenv("LCS_DIAG_DRIVE_TRAFFIC")) {
                                     *reinterpret_cast<float*>(dens) = 0.0f; // no new traffic on the test road
                                 }
                                 std::string model = "kuruma";
@@ -4328,9 +4366,9 @@ int main(int argc, char* argv[]) {
                                     }
                                 }
                             }
-                            // LCS_DIAG_DRIVE_FLY=m/s: carry the car north at that speed, 40 m above Portland
+                            // LCS_DIAG_DRIVE_FLY=m/s: carry the car at that speed, by default north and 40 m above Portland
                             // (position set every frame, move speed set too so the speed effects react), for
-                            // 10 s of game time. [DriveFly] logs draws / HD World state every 0.25 s and a frame
+                            // 10 s of game time ([DriveFlyResult] fails when the draws fall). [DriveFly] logs draws / HD World state every 0.25 s and a frame
                             // is captured every second (scratch/fly_N.bmp): the world vanishing at speed.
                             if (const char* fe = std::getenv("LCS_DIAG_DRIVE_FLY"); fe && s_vframes >= 150 && s_veh) {
                                 static uint32_t s_fl0 = 0, s_fl_prev = 0;
@@ -4339,6 +4377,20 @@ int main(int argc, char* argv[]) {
                                 const float speed = static_cast<float>(std::atof(fe));
                                 // LCS_DIAG_DRIVE_FLY_Z=z: height (default 40 m; ~16 is the street)
                                 static const float fly_z = std::getenv("LCS_DIAG_DRIVE_FLY_Z") ? static_cast<float>(std::atof(std::getenv("LCS_DIAG_DRIVE_FLY_Z"))) : 40.0f;
+                                // LCS_DIAG_DRIVE_FLY_FROM=x,y,degrees: start and heading (0 = north, 90 = west);
+                                // LCS_DIAG_DRIVE_FLY_SECONDS=s: how long (default 10);
+                                // LCS_DIAG_DRIVE_FLY_LOOP=m: turn back every m metres (long runs, cells evicted and reloaded)
+                                struct FlyLine { float x = 1046.5f, y = -492.0f, sin = 0.0f, cos = 1.0f, seconds = 10.0f, loop = 0.0f; };
+                                static const FlyLine line = [] {
+                                    FlyLine l;
+                                    float deg = 0.0f;
+                                    if (const char* e = std::getenv("LCS_DIAG_DRIVE_FLY_FROM")) std::sscanf(e, "%f,%f,%f", &l.x, &l.y, &deg);
+                                    l.sin = std::sin(deg * 0.01745329f);
+                                    l.cos = std::cos(deg * 0.01745329f);
+                                    if (const char* e = std::getenv("LCS_DIAG_DRIVE_FLY_LOOP")) l.loop = static_cast<float>(std::atof(e));
+                                    if (const char* e = std::getenv("LCS_DIAG_DRIVE_FLY_SECONDS")) l.seconds = std::max(2.0f, static_cast<float>(std::atof(e)));
+                                    return l;
+                                }();
                                 if (s_fl0 == 0) {
                                     // The verify stages run with the HD World off and short distances: use the
                                     // shipped ones (LCS_DIAG_FLY_HD=radius, default 3) and let the cells load for 3 s.
@@ -4353,32 +4405,42 @@ int main(int argc, char* argv[]) {
                                 const uint32_t now_ms = game_ms();
                                 const float t = std::max(0.0f, static_cast<int32_t>(now_ms - s_fl0) / 1000.0f);
                                 const uint64_t veh = s_veh;
-                                tr.enqueue_cpu_action([veh, speed, t]() {
-                                    float* mat = reinterpret_cast<float*>(veh + 0x10ULL);  // facing north (+Y)
-                                    mat[0] = 1.0f; mat[1] = 0.0f; mat[2] = 0.0f;
-                                    mat[4] = 0.0f; mat[5] = 1.0f; mat[6] = 0.0f;
+                                float along = speed * t, way = 1.0f;  // metres from the start, and which way the car faces
+                                if (line.loop > 0.0f) {
+                                    along = std::fmod(along, 2.0f * line.loop);
+                                    if (along > line.loop) { along = 2.0f * line.loop - along; way = -1.0f; }
+                                }
+                                const float px = line.x - line.sin * along, py = line.y + line.cos * along;
+                                tr.vehicle_invincible = true;
+                                tr.enqueue_cpu_action([veh, speed, px, py, way]() {
+                                    const float sn = line.sin * way, cs = line.cos * way;
+                                    float* mat = reinterpret_cast<float*>(veh + 0x10ULL);
+                                    mat[0] = cs; mat[1] = sn; mat[2] = 0.0f;
+                                    mat[4] = -sn; mat[5] = cs; mat[6] = 0.0f;
                                     mat[8] = 0.0f; mat[9] = 0.0f; mat[10] = 1.0f;
-                                    mat[12] = 1046.5f; mat[13] = -492.0f + speed * t; mat[14] = fly_z;
+                                    mat[12] = px; mat[13] = py; mat[14] = fly_z;
                                     float* vel = reinterpret_cast<float*>(veh + 0x90ULL);  // units per 1/50 s
-                                    vel[0] = 0.0f; vel[1] = speed / 50.0f; vel[2] = 0.0f;
+                                    vel[0] = -sn * speed / 50.0f; vel[1] = cs * speed / 50.0f; vel[2] = 0.0f;
                                 });
                                 if (t > 1.0f) s_fl_min_draws = std::min<uint64_t>(s_fl_min_draws, s_last_frame_draws);
                                 const int q = static_cast<int>(t * 4.0f);
                                 if (q != s_fl_q) {
                                     s_fl_q = q;
                                     const auto st = lcs::game::LcsWorldHd::instance().get_stats();
-                                    std::cout << "  [DriveFly] t=" << t << " y=" << (-492.0f + speed * t)
+                                    std::cout << "  [DriveFly] t=" << t << " x=" << px << " y=" << py
+                                              << " solid=" << g_wd_last_batch.world_solid << "+" << g_wd_last_batch.model_solid
+                                              << " blend=" << g_wd_last_batch.world_blend << "+" << g_wd_last_batch.model_blend
                                               << " kmh=" << speed_kmh() << " draws=" << s_last_frame_draws
                                               << " hd_center=" << st.center_cx << "," << st.center_cy
                                               << " hd_cached=" << st.cached_cells << " hd_ready=" << st.ready_cells
                                               << " hd_inst=" << st.combined_instances << "\n" << std::flush;
                                 }
-                                if (static_cast<int>(t) != s_fl_shot) {
+                                if (static_cast<int>(t) != s_fl_shot && t < 30.0f) {
                                     s_fl_shot = static_cast<int>(t);
                                     cap_frame(("scratch/fly_" + std::to_string(s_fl_shot) + ".bmp").c_str());
                                 }
                                 s_fl_prev = now_ms;
-                                if (t >= 10.0f) {
+                                if (t >= line.seconds) {
                                     std::cout << "  [DriveFlyResult] speed=" << speed << " min_draws=" << s_fl_min_draws << "\n"
                                               << "  [VerifyDone] Drive fly probe complete.\n" << std::flush;
                                     break;
