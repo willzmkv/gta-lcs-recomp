@@ -2,6 +2,7 @@
 
 #include "d3d12_backend.h"
 #include "graphics/async_resource_releaser.h"
+#include "graphics/range_allocator.h"
 #include "graphics/scene_target.h"
 #include "graphics/texture_pipeline.h"
 #include "ui/imgui_overlay.h"
@@ -22,6 +23,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -320,9 +322,15 @@ struct D3D12State {
     struct StaticVramChunk {
         ComPtr<ID3D12Resource> resource;
         D3D12_GPU_VIRTUAL_ADDRESS gpu_base = 0;
-        size_t used = 0;
-        size_t capacity = 0;
+        RangeAllocator ranges{kStaticVramChunkBytes};
         D3D12_RESOURCE_STATES state = D3D12_RESOURCE_STATE_COMMON;
+    };
+    // Part of a chunk whose buffer is gone, free again once the GPU has passed `fence_value`.
+    struct RetiredStaticRange {
+        uint64_t fence_value = 0;
+        uint32_t chunk_idx = 0;
+        size_t offset = 0;
+        size_t bytes = 0;
     };
     struct RawGpuBufEntry {
         uint64_t version = 0;
@@ -332,6 +340,7 @@ struct D3D12State {
         uint64_t dyn_frame_seq = 0;
         D3D12_GPU_VIRTUAL_ADDRESS dyn_gpu_va = 0;
         size_t dyn_size = 0;
+        uint64_t refused_at = 0; // static_vram_releases when the full pool sent this buffer to the frame's uploads
     };
     struct EboBoundsKey {
         uint32_t ebo_id = 0;
@@ -416,6 +425,12 @@ struct D3D12State {
     std::array<FastSrv2Entry, kSrv2CacheSize> srv2_cache{};
     std::vector<StaticVramChunk> static_vram_chunks;
     size_t static_vram_total_bytes = 0;
+    std::deque<RetiredStaticRange> retired_static_ranges;
+    uint64_t static_vram_releases = 1; // grows whenever ranges come back
+    size_t static_vram_used_bytes = 0;
+    size_t static_vram_peak_bytes = 0;
+    uint64_t static_vram_reclaimed_bytes = 0;
+    uint64_t static_vram_refusals = 0;
     uint64_t static_chunk_copy_dest_mask = 0;
     bool static_chunk_over64_dirty = false;
     std::vector<RawGpuBufEntry> raw_gpu_bufs;
@@ -1330,18 +1345,41 @@ void transition_static_chunk(D3D12State::StaticVramChunk& ch, D3D12_RESOURCE_STA
     ch.state = target;
 }
 
+// Gives a buffer's part of the pool back. The frame being recorded, or the last one submitted, may still read
+// it: next_fence_value is signalled after both.
+void retire_static_range(uint32_t chunk_idx, D3D12_GPU_VIRTUAL_ADDRESS va, size_t bytes) {
+    if (va == 0 || bytes == 0 || chunk_idx >= g_d3d.static_vram_chunks.size()) return;
+    const size_t offset = static_cast<size_t>(va - g_d3d.static_vram_chunks[chunk_idx].gpu_base);
+    g_d3d.retired_static_ranges.push_back({g_d3d.next_fence_value, chunk_idx, offset, bytes});
+}
+
+void reclaim_static_ranges() {
+    if (g_d3d.retired_static_ranges.empty()) return;
+    const uint64_t done = g_d3d.fence->GetCompletedValue();
+    bool any = false;
+    while (!g_d3d.retired_static_ranges.empty() && g_d3d.retired_static_ranges.front().fence_value <= done) {
+        const auto& r = g_d3d.retired_static_ranges.front();
+        g_d3d.static_vram_chunks[r.chunk_idx].ranges.release(r.offset, r.bytes);
+        g_d3d.static_vram_used_bytes -= r.bytes;
+        g_d3d.static_vram_reclaimed_bytes += r.bytes;
+        g_d3d.retired_static_ranges.pop_front();
+        any = true;
+    }
+    if (any) ++g_d3d.static_vram_releases;
+}
+
 bool upload_to_static_vram_pool(const void* data, size_t bytes, size_t alignment,
                                 uint32_t& out_chunk_idx, D3D12_GPU_VIRTUAL_ADDRESS& out_gpu_va) {
     if (!data || bytes == 0 || !g_d3d.frame_recording) return false;
-    const size_t align = std::max<size_t>(16u, alignment);
+    if (alignment > RangeAllocator::kGranularity) return false;
     if (bytes > kStaticVramChunkBytes || bytes > kUploadBytesPerFrame) return false;
 
     uint32_t chosen = UINT32_MAX;
     size_t aligned_off = 0;
     for (uint32_t ci = 0; ci < static_cast<uint32_t>(g_d3d.static_vram_chunks.size()); ++ci) {
         auto& ch = g_d3d.static_vram_chunks[ci];
-        const size_t off = (ch.used + align - 1) & ~(align - 1);
-        if (off + bytes <= ch.capacity) {
+        const size_t off = ch.ranges.allocate(bytes);
+        if (off != RangeAllocator::kNone) {
             chosen = ci;
             aligned_off = off;
             break;
@@ -1350,15 +1388,15 @@ bool upload_to_static_vram_pool(const void* data, size_t bytes, size_t alignment
     if (chosen == UINT32_MAX) {
         if (g_d3d.static_vram_total_bytes + kStaticVramChunkBytes > kStaticVramMaxBytes) {
             ++g_d3d.tmp_vram_fail;
+            ++g_d3d.static_vram_refusals;
             return false;
         }
         D3D12State::StaticVramChunk ch;
-        ch.capacity = kStaticVramChunkBytes;
         D3D12_HEAP_PROPERTIES hp{};
         hp.Type = D3D12_HEAP_TYPE_DEFAULT;
         D3D12_RESOURCE_DESC desc{};
         desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
-        desc.Width = ch.capacity;
+        desc.Width = kStaticVramChunkBytes;
         desc.Height = 1;
         desc.DepthOrArraySize = 1;
         desc.MipLevels = 1;
@@ -1372,14 +1410,17 @@ bool upload_to_static_vram_pool(const void* data, size_t bytes, size_t alignment
         }
         ch.gpu_base = ch.resource->GetGPUVirtualAddress();
         ch.state = D3D12_RESOURCE_STATE_COPY_DEST;
-        g_d3d.static_vram_total_bytes += ch.capacity;
+        g_d3d.static_vram_total_bytes += kStaticVramChunkBytes;
+        aligned_off = ch.ranges.allocate(bytes);
         chosen = static_cast<uint32_t>(g_d3d.static_vram_chunks.size());
         g_d3d.static_vram_chunks.push_back(std::move(ch));
-        aligned_off = 0;
     }
 
     UploadAllocation stage{};
-    if (!alloc_frame_upload(bytes, 16, stage)) return false;
+    if (!alloc_frame_upload(bytes, 16, stage)) {
+        g_d3d.static_vram_chunks[chosen].ranges.release(aligned_off, bytes);
+        return false;
+    }
     {
         TmpScopedNsTimer up_timer(g_d3d.tmp_audit_enabled, &g_d3d.tmp_buf_up_ns);
         std::memcpy(stage.cpu_ptr, data, bytes);
@@ -1391,7 +1432,8 @@ bool upload_to_static_vram_pool(const void* data, size_t bytes, size_t alignment
     g_d3d.command_list->CopyBufferRegion(
         ch.resource.Get(), aligned_off,
         g_d3d.upload_ring.Get(), stage.buffer_offset, bytes);
-    ch.used = aligned_off + bytes;
+    g_d3d.static_vram_used_bytes += bytes;
+    g_d3d.static_vram_peak_bytes = std::max(g_d3d.static_vram_peak_bytes, g_d3d.static_vram_used_bytes);
     if (chosen < 64u) g_d3d.static_chunk_copy_dest_mask |= (1ULL << chosen);
     else g_d3d.static_chunk_over64_dirty = true;
     out_chunk_idx = chosen;
@@ -2991,6 +3033,7 @@ void begin_d3d12_frame() {
         g_d3d.persistent_srv_cursor = 0;
         g_d3d.need_persistent_srv_gc = false;
     }
+    reclaim_static_ranges();
     // Reclaim resources and CPU SRV slots retired on this frame slot after GPU fence wait.
     static const bool s_async_vram_free =
         lcs::graphics::async_vram_free_enabled(std::getenv("LCS_ASYNC_VRAM_FREE"));
@@ -4877,9 +4920,19 @@ bool ensure_raw_gpu_buffer(uint32_t buf_id,
         }
     }
 
-    const bool want_static = (mutations <= 4 && entry.dyn_gpu_va == 0 &&
+    // Buffers that change stay with the frame's uploads; one that only found the pool full tries again when
+    // something was given back.
+    const bool refused = entry.refused_at != 0 && entry.version == ver;
+    const bool want_static = (mutations <= 4 &&
+                              (entry.dyn_gpu_va == 0 || (refused && entry.refused_at != g_d3d.static_vram_releases)) &&
                               (entry.static_gpu_va == 0 || mutations <= 2) &&
                               size <= kStaticVramChunkBytes);
+    if (entry.static_gpu_va != 0) {
+        retire_static_range(entry.chunk_idx, entry.static_gpu_va, entry.static_size);
+        entry.static_gpu_va = 0;
+        entry.static_size = 0;
+    }
+    if (!refused) entry.refused_at = 0;
     if (want_static) {
         uint32_t chunk_idx = UINT32_MAX;
         D3D12_GPU_VIRTUAL_ADDRESS gpu_va = 0;
@@ -4891,10 +4944,12 @@ bool ensure_raw_gpu_buffer(uint32_t buf_id,
             entry.dyn_gpu_va = 0;
             entry.dyn_frame_seq = 0;
             entry.dyn_size = 0;
+            entry.refused_at = 0;
             out_va = gpu_va;
             out_static_chunk = chunk_idx;
             return true;
         }
+        entry.refused_at = g_d3d.static_vram_releases;
     }
 
     UploadAllocation ua{};
@@ -5596,13 +5651,18 @@ void notify_d3d12_buffer_deleted(uint32_t buf_id) {
     if (!g_d3d.initialized || buf_id == 0) return;
     const auto bd_t0 = g_d3d.tmp_audit_enabled ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
     if (buf_id < g_d3d.raw_gpu_bufs.size()) {
+        const auto& e = g_d3d.raw_gpu_bufs[buf_id];
+        retire_static_range(e.chunk_idx, e.static_gpu_va, e.static_size);
         g_d3d.raw_gpu_bufs[buf_id] = D3D12State::RawGpuBufEntry{};
     }
     std::erase_if(g_d3d.ebo_bounds_cache, [buf_id](const auto& kv) {
         return kv.first.ebo_id == buf_id;
     });
     std::erase_if(g_d3d.converted_vb_cache, [buf_id](const auto& kv) {
-        return kv.first.primary_vbo == buf_id;
+        if (kv.first.primary_vbo != buf_id) return false;
+        const auto& e = kv.second;
+        retire_static_range(e.chunk_idx, e.gpu_va, static_cast<size_t>(e.vert_count) * e.stride_bytes);
+        return true;
     });
     if (g_d3d.tmp_audit_enabled) {
         ++g_d3d.tmp_buf_del_cnt;
@@ -5896,6 +5956,7 @@ void end_d3d12_frame_and_present(uint32_t sync_interval) {
                           << "(" << (g_d3d.tmp_buf_up_bytes >> 20) << "MB)"
                           << " bdel=" << bdel_ms << "(n=" << g_d3d.tmp_buf_del_cnt << ")"
                           << " vramMB=" << (g_d3d.static_vram_total_bytes / (1024 * 1024))
+                          << " vramUsedMB=" << (g_d3d.static_vram_used_bytes / (1024 * 1024))
                           << " vramFail=" << g_d3d.tmp_vram_fail
                           << " upMB=" << (g_d3d.upload_cursors[g_d3d.frame_index] / (1024 * 1024))
                           << " splits=" << g_d3d.tmp_split_cnt
@@ -6099,8 +6160,19 @@ void shutdown_d3d12() {
     g_d3d.prog_ptrs.clear();
     g_d3d.ebo_bounds_cache.clear();
     g_d3d.converted_vb_cache.clear();
+    if (!g_d3d.static_vram_chunks.empty()) {
+        std::cout << "[D3D12] Static buffers: " << (g_d3d.static_vram_total_bytes >> 20) << " MB reserved, "
+                  << (g_d3d.static_vram_used_bytes >> 20) << " MB in use, " << (g_d3d.static_vram_peak_bytes >> 20)
+                  << " MB at most, " << (g_d3d.static_vram_reclaimed_bytes >> 20) << " MB reused after deletion, "
+                  << g_d3d.static_vram_refusals << " refused\n";
+    }
     g_d3d.static_vram_chunks.clear();
     g_d3d.static_vram_total_bytes = 0;
+    g_d3d.retired_static_ranges.clear();
+    g_d3d.static_vram_used_bytes = 0;
+    g_d3d.static_vram_peak_bytes = 0;
+    g_d3d.static_vram_reclaimed_bytes = 0;
+    g_d3d.static_vram_refusals = 0;
     g_d3d.static_chunk_copy_dest_mask = 0;
     g_d3d.static_chunk_over64_dirty = false;
     g_d3d.programs.clear();

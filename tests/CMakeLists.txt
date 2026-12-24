@@ -77,3 +77,7 @@ add_executable(test_mod_textures test_mod_textures.cpp "${LCS_SRC_DIR}/vfs/mod_l
     "${LCS_SRC_DIR}/vfs/mod_texture.cpp" "${LCS_SRC_DIR}/settings/settings_io.cpp")
 target_include_directories(test_mod_textures PRIVATE "${LCS_SRC_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}")
 add_test(NAME mod_textures COMMAND test_mod_textures)
+
+add_executable(test_range_allocator test_range_allocator.cpp)
+target_include_directories(test_range_allocator PRIVATE "${LCS_SRC_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}")
+add_test(NAME range_allocator COMMAND test_range_allocator)
