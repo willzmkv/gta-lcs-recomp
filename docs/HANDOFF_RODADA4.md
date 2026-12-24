@@ -163,7 +163,8 @@ devolvido em 8 s): 183 sem a correção (`LCS_TAXI_FARE_FIX=0`), 0 com ela, 185 
   tem pré-chamada (`RenderBridge::set_upload_filter`). Diagnósticos: `LCS_DIAG_TYRE_MESH`,
   `LCS_DIAG_TEXDUMP_ID`, `LCS_DIAG_DRIVE_SIDESHOT=beta,alpha` + `_SIDESHOT_V`.
 - Gotas de chuva na tela ausentes.
-- **Mundo sumindo ao acelerar em alta velocidade** (relatado de novo em 2026-12-01). Screenshot do
+- **Mundo sumindo ao acelerar em alta velocidade** — **corrigido em 2026-12-24**, ver a linha 24 da
+  tabela do `HANDOFF.md` (relatado de novo em 2026-12-01). Screenshot do
   usuário de 2026-11-25 07:38 (05:30, chuva, 96 fps, 3840×1620): chão, calçada, peds, carros, postes
   e objetos pequenos visíveis; **prédios ausentes**; o carro do jogador aparece "fantasma" na metade
   de baixo. Por que os testes antigos não reproduziam: os estágios do rig VERIFY desligam o HD World

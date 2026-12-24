@@ -78,6 +78,7 @@ constexpr uint64_t kGotModelCreatorReadyRva        = 0x809900ULL; // lglModelCre
 constexpr uint64_t kGotBufferCreatorReadyRva       = 0x809948ULL; // lglBufferCreator::createReady(int&, int&, bool)
 constexpr uint64_t kPatchWorldCreatorBreakRva      = 0x589130ULL; // lglWorldCreator::createReady tbnz w21, #0, exit
 constexpr uint64_t kPatchCalcAspectFcselRva        = 0x46F854ULL; // CDraw::CalculateAspectRatio fcsel s0, s0, s1, eq
+constexpr uint64_t kPatchFrustumSideRva            = 0x580C60ULL; // Display::C_Frustum::Configure, 1 / cos of the horizontal half angle
 
 // Hardcoded `mov w8, #0x43a50000` (330.0f) checks in SetupBigBuildingVisibility & SetupEntityVisibility
 constexpr uint64_t kPatch330BigBldgRva        = 0x360c78ULL;
@@ -884,6 +885,34 @@ void LcsDistance::install(const lcs::cpu::ElfImage& image_game, lcs::cpu::Dynarm
         if (*reinterpret_cast<const uint32_t*>(asp_va) == 0x1e210c00u) {
             const uint32_t kNop = 0xd503201fu;
             patch_mem(cpu, asp_va, &kNop, sizeof(uint32_t));
+        }
+
+        // The sphere test of C_Culling widens a sphere by 1 / cos(horizontal half angle). The game takes that angle as
+        // the vertical one times the aspect; it is atan(tan * aspect). Past 90 degrees the cosine turns negative and
+        // everything near the camera is culled, the world and the player's vehicle included: from a field of view of
+        // 101 degrees at 16:9 (never reached), but of 76 at 21:9, which the speed camera passes. The right value,
+        // sqrt(1 + (tan * aspect)^2), fits in the same four instructions (s8 = tan, s11 = 1, s12 = aspect).
+        {
+            const uint64_t fr_va = m_load_bias + kPatchFrustumSideRva;
+            constexpr uint32_t kOld[4] = {
+                0x1e2c0920u, // fmul s0, s9, s12  (angle * aspect)
+                0u,          // bl cosf
+                0xbd418e62u, // ldr s2, [x19, #0x18c]
+                0x1e201971u, // fdiv s17, s11, s0
+            };
+            constexpr uint32_t kNew[4] = {
+                0x1e2c0900u, // fmul s0, s8, s12  (tan * aspect)
+                0x1f002c00u, // fmadd s0, s0, s0, s11
+                kOld[2],
+                0x1e21c011u, // fsqrt s17, s0
+            };
+            uint32_t now[4];
+            std::memcpy(now, reinterpret_cast<const void*>(fr_va), sizeof(now));
+            if (now[0] == kOld[0] && (now[1] >> 26) == 0x25u && now[2] == kOld[2] && now[3] == kOld[3]) {
+                patch_mem(cpu, fr_va, kNew, sizeof(kNew));
+            } else {
+                std::cerr << "  [WARN] Display::C_Frustum::Configure differs: ultrawide culling is not corrected.\n";
+            }
         }
 
         // Batch lglModelCreator::createReady(void* self) up to 64 items per frame
