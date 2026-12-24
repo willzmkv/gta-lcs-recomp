@@ -55,6 +55,7 @@ namespace ui
         int g_briefFilter = 0; // 0=Tudo, 1=Dialogo, 2=Ajuda, 3=Objetivo
         int g_cfgSubTab = 0;   // 0=Esquema, 1=Controle, 2=Jogabilidade, 3=Tela, 4=Graficos, 5=Interface, 6=Camera, 7=Audio
         int g_cfgRow = 0;
+        int g_cfgReveal = 0;  // frames left to scroll the chosen row into view (captures)
         int g_cfgLastRows = 0;
         int g_schemePreset = 4;  // 0=Xbox, 1=PS5, 2=PS2, 3=Switch, 4=Teclado & Mouse
         int g_schemePreview = 0; // 0=A pe, 1=Mira, 2=Corpo a corpo, 3=Veiculos
@@ -2536,8 +2537,11 @@ namespace ui
                 {
                     activeTitle = descTitle;
                     activeDesc = descBody;
-                    if (navMoved)
+                    if (navMoved || g_cfgReveal > 0)
+                    {
                         ImGui::SetScrollHereY(0.5f);
+                        g_cfgReveal = std::max(0, g_cfgReveal - 1);
+                    }
                 }
 
                 // Channel 0: hairlines & smooth gliding selection bar
@@ -3911,6 +3915,7 @@ namespace ui
         g_tab = GlobalTab::Configuracoes;
         g_cfgSubTab = std::clamp(sub_tab, 0, 7);
         g_cfgRow = std::max(0, row);
+        g_cfgReveal = 3;
     }
 
     void debugShowJogoSubView(int sub_view)

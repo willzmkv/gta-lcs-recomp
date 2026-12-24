@@ -776,10 +776,8 @@ namespace screens
 
         VcOptionInspector inspector{
             tr("CONTROLE", "CONTROLS"),
-            editable ? tr("As mesmas opções da página Controle do menu do jogo: a sensibilidade fica no lcs.ini e as teclas no "
-                          "controls.ini do jogo.",
-                          "The same options as the game menu's Controls page: the sensitivity goes to lcs.ini and the keys to the "
-                          "game's controls.ini.")
+            editable ? tr("As mesmas opções da página Controle do menu do jogo.",
+                          "The same options as the game menu's Controls page.")
                      : tr("O jogo está aberto: mude as teclas no menu dele (Esc). Elas voltam para cá quando ele fechar.",
                           "The game is running: change the keys in its menu (Esc). They come back here when it closes."),
             editable ? tr("TECLAS: CLIQUE E APERTE", "KEYS: CLICK, THEN PRESS") : tr("JOGO ABERTO", "GAME RUNNING"),
@@ -1095,8 +1093,8 @@ namespace screens
         const bool editable = !app.gameRunning;
         VcOptionInspector inspector{
             tr("CONFIGURAÇÕES DO JOGO", "GAME SETTINGS"),
-            editable ? tr("As mesmas opções do menu do jogo. Cada mudança é salva no lcs.ini e vale na próxima vez que o jogo abrir.",
-                          "The same options as the game's menu. Each change is saved to lcs.ini and applies the next time the game starts.")
+            editable ? tr("As mesmas opções do menu do jogo. Cada mudança vale na próxima vez que o jogo abrir.",
+                          "The same options as the game's menu. Each change applies the next time the game starts.")
                      : tr("O jogo está aberto: mude as opções no menu dele (Esc). Elas voltam para cá quando ele fechar.",
                           "The game is running: change the options in its menu (Esc). They come back here when it closes."),
             editable ? tr("SALVO EM LCS.INI", "SAVED TO LCS.INI") : tr("JOGO ABERTO", "GAME RUNNING"),
