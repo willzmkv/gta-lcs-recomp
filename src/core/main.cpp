@@ -61,6 +61,7 @@
 #include "game/lcs_rain_droplets.h"
 #include "game/lcs_ps2_effects.h"
 #include "game/lcs_trainer.h"
+#include "game/lcs_flicker_probe.h"
 #include "game/lcs_popin_probe.h"
 #include "game/lcs_world_hd.h"
 #include "settings/settings.h"
@@ -4380,7 +4381,10 @@ int main(int argc, char* argv[]) {
                                 // LCS_DIAG_DRIVE_FLY_FROM=x,y,degrees: start and heading (0 = north, 90 = west);
                                 // LCS_DIAG_DRIVE_FLY_SECONDS=s: how long (default 10);
                                 // LCS_DIAG_DRIVE_FLY_LOOP=m: turn back every m metres (long runs, cells evicted and reloaded)
-                                struct FlyLine { float x = 1046.5f, y = -492.0f, sin = 0.0f, cos = 1.0f, seconds = 10.0f, loop = 0.0f; };
+                                // LCS_DIAG_DRIVE_FLY_ROAD=n: along the streets from the start, on the car nodes of the map
+                                // (n picks the turns), instead of a straight line
+                                struct FlyLine { float x = 1046.5f, y = -492.0f, sin = 0.0f, cos = 1.0f, seconds = 10.0f, loop = 0.0f; std::vector<std::array<float, 4>> road; };
+                                static const uint64_t paths_at = image_game.find_symbol("gpThePaths");
                                 static const FlyLine line = [] {
                                     FlyLine l;
                                     float deg = 0.0f;
@@ -4389,6 +4393,43 @@ int main(int argc, char* argv[]) {
                                     l.cos = std::cos(deg * 0.01745329f);
                                     if (const char* e = std::getenv("LCS_DIAG_DRIVE_FLY_LOOP")) l.loop = static_cast<float>(std::atof(e));
                                     if (const char* e = std::getenv("LCS_DIAG_DRIVE_FLY_SECONDS")) l.seconds = std::max(2.0f, static_cast<float>(std::atof(e)));
+                                    const uint64_t paths = paths_at ? *reinterpret_cast<const uint64_t*>(paths_at) : 0;
+                                    if (const char* e = std::getenv("LCS_DIAG_DRIVE_FLY_ROAD"); e && paths) {
+                                        const auto* nodes = reinterpret_cast<const uint8_t*>(*reinterpret_cast<const uint64_t*>(paths));
+                                        const auto* links = reinterpret_cast<const uint16_t*>(*reinterpret_cast<const uint64_t*>(paths + 0x10));
+                                        const int cars = *reinterpret_cast<const int32_t*>(paths + 0x2c);
+                                        const auto at = [&](int i, int axis) { return *reinterpret_cast<const int16_t*>(nodes + i * 20 + 4 + axis * 2) / 8.0f; };
+                                        int here = 0, back = -1;
+                                        for (int i = 0; i < cars; ++i)
+                                            if (std::hypot(at(i, 0) - l.x, at(i, 1) - l.y) < std::hypot(at(here, 0) - l.x, at(here, 1) - l.y)) here = i;
+                                        uint32_t dice = static_cast<uint32_t>(std::atoi(e)) * 2654435761u + 1u;
+                                        float run = 0.0f, dx = -l.sin, dy = l.cos;
+                                        std::unordered_map<int, int> visits;
+                                        while (run < 9000.0f && l.road.size() < 2000) {
+                                            l.road.push_back({at(here, 0), at(here, 1), at(here, 2), run});
+                                            ++visits[here];
+                                            const int first = *reinterpret_cast<const int16_t*>(nodes + here * 20 + 0xc);
+                                            const int n = *reinterpret_cast<const uint16_t*>(nodes + here * 20 + 0x10) & 15;
+                                            int next = -1;
+                                            float best = -1e9f;
+                                            for (int k = 0; k < n; ++k) {
+                                                const int to = links[first + k] & 0x3fff;
+                                                if (to == back && n > 1) continue;
+                                                const float ex = at(to, 0) - at(here, 0), ey = at(to, 1) - at(here, 1), len = std::hypot(ex, ey);
+                                                if (len < 0.1f) continue;
+                                                dice = dice * 1664525u + 1013904223u;
+                                                const float score = (ex * dx + ey * dy) / len + static_cast<float>(dice >> 24) / 200.0f - 2.0f * static_cast<float>(visits[to]);
+                                                if (score > best) { best = score; next = to; }
+                                            }
+                                            if (next < 0) break;
+                                            const float ex = at(next, 0) - at(here, 0), ey = at(next, 1) - at(here, 1), len = std::hypot(ex, ey);
+                                            dx = ex / len; dy = ey / len;
+                                            run += len;
+                                            back = here;
+                                            here = next;
+                                        }
+                                        std::cout << "  [DriveFly] road of " << l.road.size() << " nodes, " << run << " m, from " << cars << " car nodes\n";
+                                    }
                                     return l;
                                 }();
                                 if (s_fl0 == 0) {
@@ -4410,15 +4451,33 @@ int main(int argc, char* argv[]) {
                                     along = std::fmod(along, 2.0f * line.loop);
                                     if (along > line.loop) { along = 2.0f * line.loop - along; way = -1.0f; }
                                 }
-                                const float px = line.x - line.sin * along, py = line.y + line.cos * along;
+                                float px = line.x - line.sin * along, py = line.y + line.cos * along, pz = fly_z;
+                                static float s_road_sn = 0.0f, s_road_cs = 1.0f;
+                                if (line.road.size() > 1) {
+                                    size_t k = 1;
+                                    while (k + 1 < line.road.size() && line.road[k][3] < along) ++k;
+                                    const auto &a = line.road[k - 1], &b = line.road[k];
+                                    const float len = std::max(0.1f, b[3] - a[3]), f = std::clamp((along - a[3]) / len, 0.0f, 1.0f);
+                                    px = a[0] + (b[0] - a[0]) * f;
+                                    py = a[1] + (b[1] - a[1]) * f;
+                                    pz = a[2] + (b[2] - a[2]) * f + 0.8f;
+                                    const float turn = std::min(1.0f, dt * 8.0f);  // a car turns over some metres
+                                    s_road_sn += (-(b[0] - a[0]) / len * way - s_road_sn) * turn;
+                                    s_road_cs += ((b[1] - a[1]) / len * way - s_road_cs) * turn;
+                                    const float norm = std::max(0.01f, std::hypot(s_road_sn, s_road_cs));
+                                    s_road_sn /= norm;
+                                    s_road_cs /= norm;
+                                }
+                                const float road_sn = s_road_sn, road_cs = s_road_cs;
                                 tr.vehicle_invincible = true;
-                                tr.enqueue_cpu_action([veh, speed, px, py, way]() {
-                                    const float sn = line.sin * way, cs = line.cos * way;
+                                tr.enqueue_cpu_action([veh, speed, px, py, pz, way, road_sn, road_cs]() {
+                                    const bool road = line.road.size() > 1;
+                                    const float sn = road ? road_sn : line.sin * way, cs = road ? road_cs : line.cos * way;
                                     float* mat = reinterpret_cast<float*>(veh + 0x10ULL);
                                     mat[0] = cs; mat[1] = sn; mat[2] = 0.0f;
                                     mat[4] = -sn; mat[5] = cs; mat[6] = 0.0f;
                                     mat[8] = 0.0f; mat[9] = 0.0f; mat[10] = 1.0f;
-                                    mat[12] = px; mat[13] = py; mat[14] = fly_z;
+                                    mat[12] = px; mat[13] = py; mat[14] = pz;
                                     float* vel = reinterpret_cast<float*>(veh + 0x90ULL);  // units per 1/50 s
                                     vel[0] = -sn * speed / 50.0f; vel[1] = cs * speed / 50.0f; vel[2] = 0.0f;
                                 });
@@ -5767,6 +5826,7 @@ int main(int argc, char* argv[]) {
                 lcs::game::LCSPrompts::instance().update(pc_controls.in_menu(), s_in_vehicle_ctx);
                 lcs::game::LCSPs2Effects::instance().update(dt);
                 lcs::game::LcsWorldHd::instance().on_frame(rendered_frames);
+                if (lcs::game::flicker::on()) lcs::game::flicker::end_frame();
                 lcs::game::LCSTrainer::instance().tick(dt);
                 lcs::game::sync_dynamic_shadows_setting();
                 lcs::game::sync_volume_settings();

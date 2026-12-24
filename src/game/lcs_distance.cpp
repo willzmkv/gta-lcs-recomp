@@ -1,4 +1,5 @@
 #include "game/lcs_distance.h"
+#include "game/lcs_flicker_probe.h"
 #include "game/frame_budget.h"
 #include "game/vehicle_despawn_policy.h"
 #include "game/lcs_world_hd.h"
@@ -837,7 +838,7 @@ void LcsDistance::install(const lcs::cpu::ElfImage& image_game, lcs::cpu::Dynarm
         cursor += 0x38ULL;
     }
 
-    // 10. Widen CRenderer::ScanWorld() 2D sector scan cone horizontally by 1.35x so large trees/facades/props
+    // 10. Widen the 2D sector scan cone of CRenderer::ScanWorld() to the width of the screen, with a margin, so large trees/facades/props
     // straddling frustum edges still run SetupEntityVisibility instead of popping in when origins cross the viewport.
     {
         const uint64_t cb_scan_pre  = hle.register_function("__lcs_dist_scan_pre",
@@ -870,6 +871,32 @@ void LcsDistance::install(const lcs::cpu::ElfImage& image_game, lcs::cpu::Dynarm
         lits[1] = orig_scan;
         lits[2] = cb_scan_post;
         cursor += 0x60ULL;
+    }
+
+    // LCS_DIAG_FLICKER: what CRenderer::SetupEntityVisibility said about each entity (its instance number in the log is
+    // its type * 1000000 + the world stream dynamics so far * 1000 + the alpha of its model)
+    if (flicker::on()) {
+        static uint64_t s_orig = 0;
+        static const uint64_t s_bias = m_load_bias;
+        const uint64_t tramp = hle.register_function("__lcs_flicker_entity", [](const uint64_t* a) -> uint64_t {
+            const uint64_t ent = a[0];
+            const uint64_t ret = lcs::cpu::DynarmicCore::current()->call_nested(s_orig, {ent}) & 0xffffffffULL;
+            const int model = *reinterpret_cast<const int16_t*>(ent + 0x7cULL);
+            const auto* infos = *reinterpret_cast<const uint64_t* const*>(s_bias + 0x7f8fb0ULL);
+            const uint64_t mi = model >= 0 ? reinterpret_cast<const uint64_t*>(*infos)[model] : 0ULL;
+            const uint64_t ws = **reinterpret_cast<const uint64_t* const*>(s_bias + 0x7f9a30ULL);
+            const int dynamics = ws ? *reinterpret_cast<const int32_t*>(ws + 0x2360ULL) : 0;
+            const int alpha = mi ? *reinterpret_cast<const uint8_t*>(mi + 0x55ULL) : 0;
+            const bool fading = (*reinterpret_cast<const uint64_t*>(ent + 0x58ULL) & 0x10000000000ULL) != 0;
+            flicker::Fate fate = flicker::Fate::Hidden;
+            if (ret == 1 || (ret == 2 && fading && alpha >= 64)) fate = flicker::Fate::Drawn;
+            else if (ret == 2) fate = fading ? flicker::Fate::Faded : flicker::Fate::OffScreen;
+            else if (ret == 3) fate = flicker::Fate::Loading;
+            flicker::entity(model, reinterpret_cast<const float*>(ent + 0x40ULL), fate,
+                            (*reinterpret_cast<const int32_t*>(ent + 0x58ULL) & 7) * 1000000 + dynamics * 1000 + alpha);
+            return ret;
+        });
+        s_orig = patch_got_slot(cpu, m_load_bias, 0x8037d8ULL, tramp, image_game, "_ZN9CRenderer21SetupEntityVisibilityEP7CEntity");
     }
 
     // 11. Remove single-item-per-frame upload bottleneck in lglWorldCreator/ModelCreator/BufferCreator::createReady.
@@ -1880,9 +1907,13 @@ void LcsDistance::on_scan_world_pre() {
     if (!rsl_cam) return;
     auto* vw_x = reinterpret_cast<float*>(rsl_cam + 0x70ULL);
     const float cur = *vw_x;
+    // This camera takes the field of view as the horizontal angle and derives the vertical one from the screen
+    // shape; the picture is drawn with it as the vertical angle. So the scan saw 0.795 of tangent where a 21:9
+    // screen shows 0.795 * 2.56 = 2.03, and street props blinked at the sides, a map sector at a time.
     if (cur > 0.05f && cur < 2.0f) {
+        const float shape = vw_x[1] > 0.01f ? std::clamp(cur / vw_x[1], 1.0f, 4.0f) : 1.0f;
         m_saved_vw_x = cur;
-        *vw_x = cur * 1.35f;
+        *vw_x = cur * std::max(1.35f, shape * 1.15f);
         m_vw_patched = true;
     }
 }
@@ -1906,6 +1937,10 @@ void LcsDistance::on_scan_world_post() {
         const auto* mi_pp  = *reinterpret_cast<const uint64_t* const*>(m_load_bias + 0x7f8fb0ULL);
         const uint64_t* mi_ptrs = (mi_pp && *mi_pp >= 0x10000ULL)
             ? reinterpret_cast<const uint64_t*>(*mi_pp) : nullptr;
+        if (flicker::on() && n_vis) {
+            static int s_most = 0;  // the game's list holds 2000 and is not checked
+            if (*n_vis > s_most) std::cout << "[FlickerScan] most visible entities=" << (s_most = *n_vis) << "\n";
+        }
         if (n_vis && p_vis && num_mi && mi_ptrs && *n_vis > 0) {
             const int32_t n = std::clamp(*n_vis, 0, 8192);
             int32_t write_i = 0;

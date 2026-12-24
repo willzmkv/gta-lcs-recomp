@@ -17,7 +17,9 @@ Todas são lidas por `lcs.exe` (`src/core/main.cpp`, salvo indicação).
 | `LCS_DIAG_POPIN_DRIVE=1` | A mesma contagem durante o trecho dirigindo do cruzeiro |
 | `LCS_DIAG_WHD_DUMP=1` | Grava as listas das células do HD World em `scratch/whd_lists_N.csv` (analisar com `tools/whd_lists_analyze.py`) |
 | `LCS_WHD_LQ_RULE=n` | Regra de substituição LQ: `1` (padrão) só a lista da célula atual do jogo tira o LQ que ela mesma troca por detalhe (não abre buraco que o jogo não tenha); `2` todas as listas desenhadas (abriu buracos na Red Light District); `0` desligada (A/B) |
-| `LCS_WHD_SPHERE_SHIFT=0` | Não desloca a esfera fp16 dos registros vizinhos (A/B; sem o deslocamento somem a porta da safehouse e fachadas HD) |
+| `LCS_WHD_SPHERE_SHIFT=1` | Volta a deslocar a esfera de corte dos registros vizinhos (A/B do defeito de 2026-12: a esfera já está em coordenadas do mundo, e movê-la tirava prédios da tela a cada troca de célula) |
+| `LCS_DIAG_FLICKER=1` | Procura peças que somem e voltam dentro da tela: `[Flicker]` (peça, distância, quadros de ausência, causa, lugar na tela de -1 a 1), `[FlickerFrame]` (quadros que perderam 20 ou mais) e `[FlickerList]` (o que saiu da lista do HD World e por quê). Usar com `LCS_DIAG_DRIVE_FLY`. `pvs` = zona de visibilidade do próprio jogo, escondido por prédios; não é defeito |
+| `LCS_DIAG_NO_PVS=1` | Ignora as zonas de visibilidade do jogo (A/B) |
 | `LCS_DIAG_SHOTS="x,y,z,h;..."` | Com `CRUISE`: teletransporta, fixa a direção, grava `scratch/shot_N.bmp`, o dump `scratch/whd_shot_N.csv` (analisar com `scratch`/`tools`) e loga `[Shot]` (posição) e `[ShotVis]` (entidades visíveis a até 120 m) |
 | `LCS_DIAG_SHOT_RADIUS=r` | Com `SHOTS`: raio do HD World nas capturas (padrão o do `lcs.ini`) |
 | `LCS_PED_PUSH_FIX=0` | Desliga o empurrão ped → veículo independente de FPS (`CPhysical::ApplyCollision`: o fator de massa do ped contra veículo é **dividido** por `max(0,125; min(1; timestep·0,6))`) |
@@ -38,7 +40,7 @@ Todas são lidas por `lcs.exe` (`src/core/main.cpp`, salvo indicação).
 | `LCS_DIAG_DRIVE_BIKE=1` | Com `DRIVE` + `_MODEL=pcj600:205`: usa `CBike::Teleport`. O `[DriveResult]` traz `brake_swing_deg` (giro máximo de direção durante a frenagem) e `brake_lat_kmh` (maior velocidade lateral); termina se o piloto cair |
 | `LCS_DIAG_DRIVE_STEER=x` | Com `DRIVE`: analógico esquerdo X segurado durante a frenagem (frear em curva) |
 | `LCS_DIAG_DRIVE_SIDESHOT=beta` | Com `DRIVE`: fixa o Beta da câmera do carro antes de acelerar e captura `scratch/drive_side.bmp` (rodas de perto; use `--width 3840 --height 1620`) |
-| `LCS_DIAG_DRIVE_FLY=v` | Com `DRIVE`: leva o carro em linha reta a `v` m/s, com a câmera de velocidade, para ver o mundo carregar e sumir. `_FLY_FROM=x,y,graus` escolhe a partida, `_FLY_Z=z` a altura, `_FLY_SECONDS=s` a duração, `_FLY_LOOP=m` volta a cada `m` metros. Capturas `scratch/fly_N.bmp`. Use uma tela 21:9 (`--width 3840 --height 1620`): o defeito de 24/12 não aparecia em 16:9 |
+| `LCS_DIAG_DRIVE_FLY=v` | Com `DRIVE`: leva o carro em linha reta a `v` m/s, com a câmera de velocidade, para ver o mundo carregar e sumir. `_FLY_FROM=x,y,graus` escolhe a partida, `_FLY_Z=z` a altura, `_FLY_SECONDS=s` a duração, `_FLY_LOOP=m` volta a cada `m` metros, `_FLY_ROAD=n` segue as ruas do mapa a partir do ponto de partida (`n` escolhe o caminho). Capturas `scratch/fly_N.bmp`. Use uma tela 21:9 (`--width 3840 --height 1620`): o defeito de 24/12 não aparecia em 16:9 |
 | `LCS_DIAG_DRIVE_TRAFFIC=1` | Com `DRIVE`: mantém o tráfego e os pedestres |
 | `LCS_DIAG_SHOT_SPAWN=nome:id` | Com `SHOTS`: cria um veículo na frente do jogador após o teletransporte |
 | `LCS_DIAG_WRAP=1` | Loga cada mudança de modo de wrap de textura (`[TexWrap] gl= S= T=`); com `LCS_DIAG_TEXNAMES` o `[TexName]` traz o `gl=` para cruzar |

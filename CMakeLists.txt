@@ -109,6 +109,7 @@ set(SOURCES
 
     # Game world enhancements, PS2 Effects Pipeline & Trainer
     src/game/lcs_world_hd.cpp
+    src/game/lcs_flicker_probe.cpp
     src/game/lcs_popin_probe.cpp
     src/game/lcs_batched_fast.cpp
     src/game/lcs_distance.cpp

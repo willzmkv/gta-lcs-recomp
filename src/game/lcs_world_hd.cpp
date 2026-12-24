@@ -1,6 +1,7 @@
 #include "game/lcs_world_hd.h"
 #include "game/hd_world_async.h"
 #include "game/lcs_batched_fast.h"
+#include "game/lcs_flicker_probe.h"
 #include <bitset>
 #include <chrono>
 #include <condition_variable>
@@ -21,9 +22,11 @@
 #include <cstring>
 #include <fstream>
 #include <iostream>
+#include <map>
 #include <mutex>
 #include <optional>
 #include <span>
+#include <string>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -400,6 +403,7 @@ struct LcsWorldHd::Impl {
         std::vector<uint64_t> dma_models;
         bool models_registered = false;
         bool gpu_ready = false;
+        bool drawn = false;  // was complete once; see check_cell_ready in rebuild_combined_chunk
         LqIndex lq_index;  // built lazily the first time the cell is drawn
     };
 
@@ -2211,15 +2215,17 @@ void LcsWorldHd::rebuild_combined_chunk(uint64_t ws_ptr) {
     const int32_t cur_cy = *reinterpret_cast<const int32_t*>(ws_ptr + kWsCurCyOff);
 
     auto check_cell_ready = [](Impl::CachedCell& c) -> bool {
-        if (c.gpu_ready) return true;
-        if (!c.models_registered) return false;
+        if (c.gpu_ready) return c.drawn = true;
+        // Evicting a neighbour that shared a model sends this cell back to registration. One it already
+        // drew stays, without the pieces that are loading: dropping it blinked every building it holds.
+        if (!c.models_registered) return c.drawn;
+        size_t loading = 0;
         for (uint64_t dma : c.dma_models) {
-            if (!dma || *reinterpret_cast<const uint8_t*>(dma + 0x14ULL) == 0) {
-                return false;
-            }
+            if (!dma || *reinterpret_cast<const uint8_t*>(dma + 0x14ULL) == 0) ++loading;
         }
+        if (loading > 0) return c.drawn && loading * 4 <= c.dma_models.size();
         c.gpu_ready = true;
-        return true;
+        return c.drawn = true;
     };
 
     // Build distance-sorted list of active cells within m_radius for LOD twin coverage & draw ordering
@@ -2525,12 +2531,12 @@ void LcsWorldHd::rebuild_combined_chunk(uint64_t ws_ptr) {
                     *reinterpret_cast<const uint64_t*>(write_ptr + 0x30ULL) == 0ULL) {
                     *reinterpret_cast<float*>(write_ptr + 0x68ULL) += dx;
                     *reinterpret_cast<float*>(write_ptr + 0x6cULL) += dy;
-                    // The fp16 sphere is the same in every list, but Render() reads it in the
-                    // current cell's frame: it moves with the position. (Not moving it lost the
-                    // St Mark's safehouse door and HD shop fronts, 2026-11-24.)
+                    // The fp16 sphere stays: it is in world coordinates in every list. Moving it with the
+                    // position put it 100-500 m away from the piece, so buildings in view were culled and
+                    // whole groups blinked at every cell crossing. LCS_WHD_SPHERE_SHIFT=1 moves it (A/B).
                     static const bool s_shift_sphere = [] {
                         const char* e = std::getenv("LCS_WHD_SPHERE_SHIFT");
-                        return !(e && e[0] == '0');
+                        return e && e[0] == '1';
                     }();
                     if (s_shift_sphere) {
                         uint16_t hcx = 0, hcy = 0;
@@ -2583,7 +2589,62 @@ void LcsWorldHd::rebuild_combined_chunk(uint64_t ws_ptr) {
         cs.cy = f16_to_f32(hcy);
         cs.cz = f16_to_f32(hcz);
         cs.r  = f16_to_f32(hrad);
+        // A few file spheres do not reach the piece they belong to (geometry 2086: 13 m off, radius 6).
+        // The matrix maps the -1..1 cube onto the piece's box, so the box says how far it has to reach.
+        // Render() repeats the test with the record's own sphere: both are widened.
+        if (cs.r > 0.0f && *reinterpret_cast<const uint64_t*>(sp_src + 0x30ULL) == 0ULL) {
+            float m[16];
+            std::memcpy(m, sp_src + 0x38ULL, sizeof(m));
+            const float off = std::hypot(m[12] + cur_hx - cs.cx, m[13] + cur_hy - cs.cy, m[14] - cs.cz);
+            const float reach = off > cs.r + 2.0f
+                ? off + std::sqrt(m[0] * m[0] + m[1] * m[1] + m[2] * m[2] + m[4] * m[4] + m[5] * m[5] + m[6] * m[6] +
+                                  m[8] * m[8] + m[9] * m[9] + m[10] * m[10])
+                : cs.r;
+            if (std::isfinite(reach) && reach > cs.r) {
+                cs.r = reach;
+                const uint16_t wide = f32_to_f16(reach);
+                std::memcpy(m_impl->combined_insts_bufs[work_idx] + i * kGeomInstSize + 0x0aULL, &wide, sizeof(wide));
+            }
+        }
         cs.keep_always = ((raw_id & 0x7fffu) <= 0x1fu || !(cs.r > 0.0f)) ? 1 : 0;
+    }
+
+    // LCS_DIAG_FLICKER: which pieces left the list although they are still near, and what took them out
+    if (flicker::on()) {
+        static std::unordered_map<uint32_t, std::array<float, 2>> s_before;
+        std::unordered_map<uint32_t, std::array<float, 2>> now;
+        for (size_t i = 0; i < total_count; ++i) {
+            const uint8_t* p = inst_base + i * kGeomInstSize;
+            const uint32_t key = instance_key(*reinterpret_cast<const uint16_t*>(p), *reinterpret_cast<const uint16_t*>(p + 2));
+            now[key] = {*reinterpret_cast<const float*>(p + 0x68) + cur_hx, *reinterpret_cast<const float*>(p + 0x6c) + cur_hy};
+        }
+        std::unordered_map<uint32_t, int> listed;  // 1 = in a drawn cell, 2 = only in a cell that is not ready
+        const auto list = [&](const Impl::CachedCell& c, int how) {
+            const auto* bk = reinterpret_cast<const uint64_t*>(c.payload + 0x10ULL);
+            for (uint64_t p = bk[0]; p < bk[kNumRenderBuckets]; p += kGeomInstSize)
+                listed.try_emplace(instance_key(*reinterpret_cast<const uint16_t*>(p), *reinterpret_cast<const uint16_t*>(p + 2)), how);
+        };
+        for (const auto* c : active) list(*c, 1);
+        int not_ready = 0;
+        for (const auto& [k, c] : m_impl->cells) if (c.level == m_active_level && !c.gpu_ready) { list(c, 2); ++not_ready; }
+        std::map<std::string, int> why;
+        int lost = 0;
+        for (const auto& [key, at] : s_before) {
+            if (now.count(key) || std::hypot(at[0] - m_impl->last_cam_x, at[1] - m_impl->last_cam_y) > 650.0f) continue;
+            ++lost;
+            const uint16_t id = static_cast<uint16_t>((key >> 16) & 0x7fffu), gid = static_cast<uint16_t>(key);
+            const auto memo = lq_replaced_memo.find(key);
+            const auto in = listed.find(key);
+            ++why[swapped_out.count(id) ? "swap-filter" : area_disallowed.test(id) ? "area" : (memo != lq_replaced_memo.end() && memo->second) ? "lq-rule"
+                  : !table[gid].geomPtr ? "no-geometry" : in == listed.end() ? "not-listed" : in->second == 2 ? "cell-not-ready" : "other"];
+        }
+        if (lost > 0) {
+            std::cout << "[FlickerList] frame=" << flicker::frame() << " total=" << total_count << " lost=" << lost << " of " << s_before.size() << " cells=" << active.size() << " not_ready=" << not_ready
+                      << " cur=" << cur_cx << ',' << cur_cy;
+            for (const auto& [w, c] : why) std::cout << ' ' << w << '=' << c;
+            std::cout << "\n";
+        }
+        s_before.swap(now);
     }
 
     m_impl->last_native_chunk = native_chunk;

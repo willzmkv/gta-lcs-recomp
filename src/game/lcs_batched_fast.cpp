@@ -1,4 +1,5 @@
 #include "game/lcs_batched_fast.h"
+#include "game/lcs_flicker_probe.h"
 
 #include "cpu/callbacks.h"
 #include "cpu/dynarmic_core.h"
@@ -429,6 +430,7 @@ struct LcsBatchedFast::Impl {
     FastBatchMeta*  arena_model_meta = nullptr;
     bool            arena_enabled = false;
     bool            logged_arena_overflow = false;
+    flicker::Fate   probe_fate = flicker::Fate::Drawn;  // LCS_DIAG_FLICKER
     std::vector<SortEntry> sort_entries;
 
     ~Impl() {
@@ -1051,6 +1053,9 @@ struct LcsBatchedFast::Impl {
     }
 
     inline bool ws_pvs_visible(uint64_t inst) const {
+        // LCS_DIAG_NO_PVS=1: draws what the camera's visibility zone leaves out (A/B)
+        static const bool s_ignore = std::getenv("LCS_DIAG_NO_PVS") != nullptr;
+        if (s_ignore) return true;
         if (!g_ws_pvs_enable || *reinterpret_cast<const uint8_t*>(g_ws_pvs_enable + 0x3DULL) == 0) return true;
         if (!g_ws_pvs_cam_zone_ptr || *reinterpret_cast<const uint64_t*>(g_ws_pvs_cam_zone_ptr) == 0) return true;
         if (!g_ws_pvs_precomp || *reinterpret_cast<const uint8_t*>(g_ws_pvs_precomp + 0x3DULL) == 0) return true;
@@ -1155,14 +1160,14 @@ struct LcsBatchedFast::Impl {
         return 0ULL;
     }
 
-    uint64_t ws_render_nocull(uint64_t ws_ex, uint64_t ws, uint64_t inst,
-                              uint32_t check_aabb, uint32_t alpha_bits) {
+    uint64_t ws_render_nocull_now(uint64_t ws_ex, uint64_t ws, uint64_t inst,
+                                  uint32_t check_aabb, uint32_t alpha_bits) {
         if (*reinterpret_cast<const uint8_t*>(ws_ex + 0x28ULL) == 0u) return 0ULL;
         if (!arena_enabled || !arena_ctrl || !g_ws_enable_deferred ||
             *reinterpret_cast<const uint8_t*>(g_ws_enable_deferred + 0x3DULL) == 0u) {
             return call_ws_orig(ws_ex, ws, inst, check_aabb, alpha_bits);
         }
-        if (!ws_pvs_visible(inst)) return 0ULL;
+        if (!ws_pvs_visible(inst)) { probe_fate = flicker::Fate::Pvs; return 0ULL; }
 
         const uint64_t world_mgr = g_ws_world_mgr_ptr
             ? *reinterpret_cast<const uint64_t*>(g_ws_world_mgr_ptr) : 0ULL;
@@ -1181,6 +1186,7 @@ struct LcsBatchedFast::Impl {
                 if (*reinterpret_cast<const uint8_t*>(trans + 0x14ULL) != 0u) {
                     model = trans;
                 } else {
+                    probe_fate = flicker::Fate::NoModel;
                     return call_ws_orig(ws_ex, ws, inst, check_aabb, alpha_bits);
                 }
             }
@@ -1188,7 +1194,7 @@ struct LcsBatchedFast::Impl {
         if (!model) {
             model = find_tree_u64(world_mgr + 8ULL, key | (1ULL << 63));
         }
-        if (!model) return call_ws_orig(ws_ex, ws, inst, check_aabb, alpha_bits);
+        if (!model) { probe_fate = flicker::Fate::NoModel; return call_ws_orig(ws_ex, ws, inst, check_aabb, alpha_bits); }
 
         const uint8_t is_trans = *reinterpret_cast<const uint8_t*>(model);
         if (is_trans != 0u) {
@@ -1245,7 +1251,7 @@ struct LcsBatchedFast::Impl {
         int model_cull_state = 2;
         if (do_model_aabb) {
             model_cull_state = ws_cull_aabb(m, -1.0f, -1.0f, -1.0f, 1.0f, 1.0f, 1.0f);
-            if (model_cull_state == 0) return 0ULL;
+            if (model_cull_state == 0) { probe_fate = flicker::Fate::OutOfView; return 0ULL; }
         }
         const bool do_mesh_aabb = global_aabb && (model_cull_state == 1) &&
                                   g_ws_mesh_aabb_cull && (*reinterpret_cast<const uint8_t*>(g_ws_mesh_aabb_cull + 0x3DULL) != 0u);
@@ -1309,6 +1315,7 @@ struct LcsBatchedFast::Impl {
                         static_cast<float>(bbox[3]) * kInv32768,
                         static_cast<float>(bbox[4]) * kInv32768,
                         static_cast<float>(bbox[5]) * kInv32768) == 0) {
+                    probe_fate = flicker::Fate::OutOfView;
                     continue;
                 }
             }
@@ -1321,6 +1328,7 @@ struct LcsBatchedFast::Impl {
                     stored = std::min(1.0f, stored + (vis ? 1.0f : -1.0f) * fade_rate);
                     if (stored <= 0.0f) {
                         stored = 0.0f;
+                        probe_fate = flicker::Fate::Faded;
                         continue;
                     }
                     fade_alpha = stored;
@@ -1375,6 +1383,7 @@ struct LcsBatchedFast::Impl {
             const uint32_t slot = arena_ctrl->world_count;
             if (slot >= arena_ctrl->world_cap) {
                 arena_ctrl->world_overflow = 1u;
+                probe_fate = flicker::Fate::Overflow;
                 continue;
             }
             arena_ctrl->world_count = slot + 1u;
@@ -1415,6 +1424,25 @@ struct LcsBatchedFast::Impl {
             }
         }
         return 0ULL;
+    }
+
+    uint64_t ws_render_nocull(uint64_t ws_ex, uint64_t ws, uint64_t inst,
+                              uint32_t check_aabb, uint32_t alpha_bits) {
+        const bool shadows = g_ws_dyn_shadow_active && *reinterpret_cast<const uint8_t*>(g_ws_dyn_shadow_active) != 0u;
+        if (!flicker::on() || !arena_ctrl || shadows) return ws_render_nocull_now(ws_ex, ws, inst, check_aabb, alpha_bits);
+        const uint32_t before = arena_ctrl->world_count;
+        probe_fate = flicker::Fate::Skipped;
+        const uint64_t ret = ws_render_nocull_now(ws_ex, ws, inst, check_aabb, alpha_bits);
+        const uint64_t p_mat = *reinterpret_cast<const uint64_t*>(inst + 0x30ULL);
+        const float* m = reinterpret_cast<const float*>(p_mat ? p_mat : (inst + 0x38ULL));
+        if (g_ws_cull_frustum) {
+            flicker::view(reinterpret_cast<const float*>(g_ws_cull_frustum), reinterpret_cast<const float*>(g_ws_cur_view_offs));
+        }
+        const float* off = g_ws_cur_view_offs ? reinterpret_cast<const float*>(g_ws_cur_view_offs) : nullptr;
+        const float at[3] = {m[12] - (off ? off[0] : 0.0f), m[13] - (off ? off[1] : 0.0f), m[14] - (off ? off[2] : 0.0f)};
+        flicker::world(*reinterpret_cast<const uint16_t*>(inst + 2ULL), *reinterpret_cast<const uint16_t*>(inst) & 0x7fffu, at,
+                       arena_ctrl->world_count > before ? flicker::Fate::Drawn : probe_fate);
+        return ret;
     }
 
     static inline float decode_fp16(uint16_t h) {
