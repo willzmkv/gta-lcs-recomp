@@ -80,6 +80,9 @@ struct WalkBand {
     int first = 0, last = 0; // nodes [first, last)
     float cx = 0.0f, cy = 0.0f, vx = 0.0f, vy = 1.0f; // the camera and where it looks (level, one metre long)
     float near_edge = 200.0f, far_edge = 500.0f;
+    float px = 1.0e9f, py = 1.0e9f; // the player, when somewhere else (a scripted camera): kept as far from there
+
+    float nearest(float x, float y) const { return std::min(std::hypot(x - cx, y - cy), std::hypot(x - px, y - py)); }
 };
 
 template <class Rng>
@@ -137,7 +140,7 @@ void spawn_walker(const PathNetwork& net, const WalkBand& b, PathWalker& w, Rng&
         const int i = b.first + static_cast<int>(rng() % static_cast<uint32_t>(b.last - b.first));
         const auto n = net.node(i);
         const float dx = n.x - b.cx, dy = n.y - b.cy, d = std::hypot(dx, dy);
-        if (!PathNetwork::usable(n) || d < b.near_edge || d > b.far_edge || dx * b.vx + dy * b.vy < 0.5f * d) continue;
+        if (!PathNetwork::usable(n) || b.nearest(n.x, n.y) < b.near_edge || d > b.far_edge || dx * b.vx + dy * b.vy < 0.5f * d) continue;
         const int to = next_path_node(net, b, i, -1, rng);
         if (to < 0 || to == i) continue;
         w.from = i;
@@ -145,6 +148,7 @@ void spawn_walker(const PathNetwork& net, const WalkBand& b, PathWalker& w, Rng&
         face_link(net, w);
         w.t = static_cast<float>(rng() % 1000u) / 1000.0f;
         place_on_link(net, w, 1.0f);
+        if (b.nearest(w.x, w.y) < b.near_edge) continue; // the link goes nearer than its node
         w.age = 0.0f;
         w.alive = true;
         return;
@@ -168,7 +172,7 @@ void move_walker(const PathNetwork& net, const WalkBand& b, PathWalker& w, float
     }
     place_on_link(net, w, std::min(1.0f, seconds * w.speed / w.turning));
     const float dx = w.x - b.cx, dy = w.y - b.cy, d = std::hypot(dx, dy);
-    if (d < b.near_edge - 2.0f || d > b.far_edge * 1.05f || dx * b.vx + dy * b.vy < -30.0f) w.alive = false;
+    if (b.nearest(w.x, w.y) < b.near_edge - 2.0f || d > b.far_edge * 1.05f || dx * b.vx + dy * b.vy < -30.0f) w.alive = false;
 }
 
 } // namespace lcs::game

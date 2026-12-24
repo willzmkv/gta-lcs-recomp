@@ -105,3 +105,25 @@ LCS_TEST(walkers_stay_on_the_road_and_in_the_ring) {
 int main() {
     return ::lcs::test::run_all();
 }
+
+// A scripted camera looks at the player from far away: nobody may walk next to the player.
+LCS_TEST(walkers_keep_away_from_the_player_too) {
+    City c = ring();
+    const PathNetwork net = c.network(40, 1);
+    std::minstd_rand rng{11};
+    WalkBand band{0, net.cars(), -200.0f, 200.0f, 1.0f, 0.0f, 120.0f, 700.0f};
+    band.px = 400.0f; // on the far side of the ring of roads
+    band.py = 200.0f;
+    int lived = 0;
+    for (int k = 0; k < 50; ++k) {
+        PathWalker w;
+        w.speed = 12.0f;
+        spawn_walker(net, band, w, rng);
+        for (int step = 0; step < 400 && w.alive; ++step) {
+            EXPECT_TRUE(std::hypot(w.x - band.px, w.y - band.py) > 117.0f);
+            ++lived;
+            move_walker(net, band, w, 0.1f, rng);
+        }
+    }
+    EXPECT_TRUE(lived > 1000);
+}

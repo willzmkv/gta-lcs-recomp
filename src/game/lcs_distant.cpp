@@ -14,7 +14,11 @@
 //
 // With world.crowd_bands the distant ones begin nearer, and nobody turns up or goes away at that edge: one that comes
 // nearer becomes a pedestrian of the game (CPopulation::AddPed) where it stands, and a pedestrian that goes further away
-// becomes one of these. That way the ones with thoughts and physics are only those near the player.
+// becomes one of these.
+//
+// The missions come first (docs/DIAGNOSTICO.md, LCS_DIAG_DISTANT_TEST): where the script wants fewer cars or people there
+// are fewer here, its own cars and characters are never copied nor taken away, and with a scripted camera nobody comes
+// near the player either. The near edge is never within reach of a rifle (100 m): a copy cannot be hurt.
 #include "game/lcs_distant.h"
 #include "game/lcs_distance.h"
 #include "game/path_walk.h"
@@ -30,6 +34,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstddef>
+#include <cstdarg>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -38,6 +43,8 @@
 #include <iterator>
 #include <map>
 #include <random>
+#include <set>
+#include <string>
 #include <vector>
 
 #if defined(LCS_PLATFORM_WINDOWS)
@@ -68,11 +75,13 @@ constexpr uint32_t kStatusPlayer = 0, kStatusWrecked = 5;
 // CVehicle
 constexpr uint64_t kVehColour1 = 0x240, kVehColour2 = 0x241;
 constexpr uint64_t kVehDriver = 0x248;     // CPed*, then eight passengers
+constexpr uint64_t kVehCreatedBy = 0x2cc;
+constexpr uint8_t kCreatedByMission = 2; // peds and vehicles
 constexpr uint64_t kCarHeight = 0x6dc;     // CAutomobile::GetHeightAboveRoad
 constexpr uint64_t kVehLastSeen = 0x2f0;   // CAutomobile::Render: the time plus three seconds
 constexpr size_t kVehSeats = 9;
 // CPed
-constexpr uint64_t kPedCreatedBy = 0x1d8;  // 2 = a mission
+constexpr uint64_t kPedCreatedBy = 0x1d8;
 constexpr uint64_t kPedWeaponObject = 0x368;
 constexpr uint64_t kPedState = 0x3dc, kPedMoveState = 0x3e4;
 constexpr uint64_t kPedHeading = 0x5c8, kPedHeadingWanted = 0x5cc;
@@ -80,6 +89,8 @@ constexpr uint64_t kPedInVehicle = 0x618;
 constexpr uint64_t kPedType = 0x650;
 constexpr uint32_t kStateWander = 5, kStateDie = 54, kStateDead = 55, kMoveWalk = 2;
 constexpr uint32_t kTypeCivMale = 4, kTypeCivFemale = 5;
+constexpr uint64_t kPedStays = 0x5c;        // bit 0: CPopulation::ManagePopulation leaves it alone
+constexpr int kFirstCharacter = 109, kLastCharacter = 129; // CStreaming::RequestSpecialChar
 // RslTAnimTree
 constexpr uint64_t kTreeBones = 0x04, kTreeMatrices = 0x48;
 constexpr uint64_t kGroupAlpha = 0x28; // CVisibilityComponents::SetElementGroupAlpha
@@ -89,6 +100,7 @@ constexpr uint64_t kGroupNode = 0x08, kGroupList = 0x10, kLinkAlpha = 0xa8;
 constexpr size_t kElementSize = 0xf0;
 constexpr uint64_t kElementMatrixCopy = 0xc0;
 constexpr uint64_t kNodeModelling = 0x20, kNodeRoot = 0xb0;
+constexpr size_t kNodeMatrices = 0x80; // its own and, after it, the one worked out from the root
 
 constexpr float kLane = 2.6f;      // to the right of the road's middle
 constexpr float kFade = 25.0f;     // metres over which one appears and disappears
@@ -98,6 +110,8 @@ constexpr size_t kMostPeople = 100;
 constexpr size_t kMostAlike = 15;  // copies of one model: few models on the streets, few copies
 constexpr float kPedTurning = 0.7f; // metres
 constexpr float kPedHeight = 1.0f; // a pedestrian's origin above the pavement
+constexpr float kReach = 120.0f;   // metres: the least near edge
+constexpr float kTogether = 40.0f; // metres from the player to a camera that follows them
 constexpr int kMostLights = 20;    // of the game's 56 coronas, and never the last free ones
 
 struct Symbols {
@@ -105,6 +119,8 @@ struct Symbols {
              user_pause = 0, area = 0, cutscene = 0, shadow_pass = 0, fov = 0, hours = 0, coronas = 0, light_stub = 0;
     uint64_t civilian_vtable = 0, anim_tree = 0, ped_lod = 0, add_ped = 0, remove_ped = 0, wander = 0;
     uint64_t vehicle_pool = 0, ped_pool = 0; // where the pointer to the pool is
+    uint64_t centre = 0, player_in_focus = 0, ped_density = 0, car_density = 0, block_peds = 0, only_type = 0, frame = 0, cutscene_processing = 0,
+             civ_men = 0, civ_women = 0;
 };
 Symbols g_sym;
 lcs::cpu::DynarmicCore* g_cpu = nullptr;
@@ -191,6 +207,123 @@ View view() {
     return {p[0], p[1], p[2], f[0], f[1], f[2], f[0] / flat, f[1] / flat, std::cos(half)};
 }
 
+// Where the player is, or whatever the game fills with people instead (FindPlayerCentreOfWorld).
+struct Spot {
+    float x = 0.0f, y = 0.0f;
+};
+Spot centre_of_world() {
+    const uint64_t focus = g_sym.player_in_focus ? rd<uint8_t>(g_sym.player_in_focus) : 0;
+    const uint64_t at = g_cpu->call_nested(g_sym.centre, {focus});
+    return at ? Spot{rd<float>(at), rd<float>(at + 4)} : Spot{};
+}
+
+Spot g_centre;                 // as it was in the last picture
+constexpr float kJump = 60.0f; // metres in one frame: not on foot nor on wheels
+
+// LCS_DIAG_DISTANT_CHECK=1: what must never happen, looked for in every frame. The first few of each kind are printed as
+// they happen, and distant_check_report() prints the totals.
+namespace check {
+bool on() {
+    static const bool s_on = std::getenv("LCS_DIAG_DISTANT_CHECK") != nullptr;
+    return s_on;
+}
+std::map<std::string, int> g_bad;
+float g_nearest = 1.0e9f; // of the copies drawn, to the player
+size_t g_drawn = 0;
+std::set<uint32_t> g_changed; // bytes of a body that its drawing left different
+
+void bad(const char* what, const char* format, ...) {
+    if (g_bad[what]++ >= (std::strcmp(what, "changed by drawing") ? 4 : 32)) return;
+    char text[256];
+    va_list args;
+    va_start(args, format);
+    std::vsnprintf(text, sizeof(text), format, args);
+    va_end(args);
+    std::printf("[DistantBad] %s: %s\n", what, text);
+    std::fflush(stdout);
+}
+
+// The body before and after its copies are drawn.
+struct Untouched {
+    uint64_t entity;
+    size_t size;
+    const char* what;
+    std::vector<uint8_t> before;
+    Untouched(uint64_t e, size_t n, const char* w) : entity(e), size(n), what(w) {
+        if (on()) before.assign(reinterpret_cast<const uint8_t*>(e), reinterpret_cast<const uint8_t*>(e) + n);
+    }
+    ~Untouched() {
+        for (size_t i = 0; i + 4 <= before.size(); i += 4) {
+            if (std::memcmp(&before[i], reinterpret_cast<const uint8_t*>(entity) + i, 4) == 0) continue;
+            if (i == 0 && std::strstr(what, "node")) continue; // touch(): to be worked out again
+            if (g_changed.insert(static_cast<uint32_t>(i)).second) bad("changed by drawing", "%s +0x%zx: %08x -> %08x", what, i, *reinterpret_cast<const uint32_t*>(&before[i]), rd<uint32_t>(entity + i));
+        }
+    }
+};
+
+// Nothing nearer than this, unless a test has moved the ring.
+float allowed() {
+    static const bool s_moved = std::getenv("LCS_CROWD_BAND") || std::getenv("LCS_DISTANT_BAND");
+    return s_moved ? 0.0f : 99.0f;
+}
+
+void copy_at(const char* what, float x, float y) {
+    static Spot s_player;
+    static uint32_t s_frame = 0xffffffffu;
+    if (const uint32_t now = rd<uint32_t>(g_sym.frame); now != s_frame) {
+        s_frame = now;
+        s_player = centre_of_world();
+    }
+    const float d = std::hypot(x - s_player.x, y - s_player.y);
+    g_nearest = std::min(g_nearest, d);
+    ++g_drawn;
+    if (d < allowed()) bad("copy near the player", "%s %.0f m away", what, d);
+}
+
+// Those that changed sides, watched for a while.
+struct Followed {
+    uint64_t entity;
+    int model;
+    float x, y, z, health;
+    int frames;
+    bool hurt, dead;
+};
+std::vector<Followed> g_followed;
+int g_hurt = 0, g_dead = 0, g_gone = 0, g_followed_all = 0;
+
+void follow(const Pool& p) {
+    std::erase_if(g_followed, [&](Followed& f) {
+        const uint64_t index = (f.entity - p.objects) / kPedSize;
+        if (index >= static_cast<uint64_t>(p.size) || (rd<uint8_t>(p.used + index) & 0x80u) || rd<int16_t>(f.entity + kEntModel) != f.model) {
+            ++g_gone;
+            return true;
+        }
+        const float z = rd<float>(f.entity + kEntMatrix + 0x38), health = rd<float>(f.entity + 0x5a0);
+        if (++f.frames == 60 && !rd<uint8_t>(f.entity + kPedInVehicle) && std::fabs(z - f.z) > 2.5f) {
+            bad("swapped one off the ground", "model %d at %.1f %.1f: %.1f -> %.1f", f.model, f.x, f.y, f.z, z);
+        }
+        if (!f.hurt && health < f.health - 0.5f) { f.hurt = true; ++g_hurt; }
+        const uint32_t state = rd<uint32_t>(f.entity + kPedState);
+        if (!f.dead && (state == kStateDie || state == kStateDead)) { f.dead = true; ++g_dead; }
+        return false;
+    });
+}
+
+void count_people(const Pool& p) {
+    static int s_wait = 0;
+    if (++s_wait % 60) return;
+    int men = 0, women = 0;
+    for (int32_t i = 0; i < p.size; ++i) {
+        if (rd<uint8_t>(p.used + static_cast<uint64_t>(i)) & 0x80u) continue;
+        const uint32_t type = rd<uint32_t>(p.objects + static_cast<uint64_t>(i) * kPedSize + kPedType);
+        men += type == kTypeCivMale || type == 18; // criminals and prostitutes are counted with them
+        women += type == kTypeCivFemale || type == 20;
+    }
+    const int32_t m = rd<int32_t>(g_sym.civ_men), w = rd<int32_t>(g_sym.civ_women);
+    if (m != men || w != women) bad("count of people", "the game says %d + %d, the pool has %d + %d", m, w, men, women);
+}
+} // namespace check
+
 // How clearly one at this distance is seen: 0 outside the ring, 255 well inside.
 int ring_alpha(float d, float near_edge, float far_edge) {
     const float k = std::min(d - near_edge, far_edge - d) / kFade;
@@ -226,6 +359,7 @@ void find_cars() {
         const uint64_t e = p.objects + static_cast<uint64_t>(i) * kVehicleSize;
         if (rd<uint64_t>(e) != g_sym.automobile_vtable || !rd<uint64_t>(e + kEntGroup)) continue;
         if (((rd<uint64_t>(e + kEntFlags) >> 4) & 0x1fu) == kStatusWrecked) continue;
+        if (rd<uint8_t>(e + kVehCreatedBy) == kCreatedByMission) continue; // a street full of the car to be chased
         ++g_pool_cars;
         const int id = rd<int16_t>(e + kEntModel);
         const int rank = car_rank(id, static_cast<uint32_t>(rd<uint64_t>(e + kEntFlags) >> 4) & 0x1fu);
@@ -249,7 +383,15 @@ void draw_car(uint64_t car, const std::vector<Place>& places) {
     const uint64_t group = rd<uint64_t>(car + kEntGroup);
     const uint64_t node = rd<uint64_t>(group + kGroupNode);
     if (!node) return;
-    const auto modelling = rd<std::array<uint8_t, 64>>(node + kNodeModelling);
+    if (check::on()) {
+        if (rd<uint8_t>(car + kVehCreatedBy) == kCreatedByMission) check::bad("copies of a mission's car", "model %d, %zu copies", rd<int16_t>(car + kEntModel), places.size());
+        static int s_none = 0;
+        s_none = rd<float>(g_sym.car_density) == 0.0f ? s_none + 1 : 0;
+        if (s_none > 600) check::bad("cars where the mission wants none", "%zu copies", places.size()); // they fade out
+        for (const Place& p : places) check::copy_at("car", p.m[12], p.m[13]);
+    }
+    const check::Untouched body(car, kVehicleSize, "car"), nodes(node, 0xc0, "car's node"), clump(group, 0x40, "car's group");
+    const auto modelling = rd<std::array<uint8_t, kNodeMatrices>>(node + kNodeModelling);
     const auto seats = rd<std::array<uint64_t, kVehSeats>>(car + kVehDriver);
     const uint32_t last_seen = rd<uint32_t>(car + kVehLastSeen);
     const uint8_t colour1 = rd<uint8_t>(car + kVehColour1), colour2 = rd<uint8_t>(car + kVehColour2);
@@ -353,15 +495,33 @@ bool forced_band(const char* name, WalkBand& b) { // "from,to" in metres, to loo
     return e && std::sscanf(e, "%f,%f", &b.near_edge, &b.far_edge) == 2;
 }
 
+// As many as the script lets the game have (SET_CAR_DENSITY_MULTIPLIER and the other).
+size_t scaled(size_t n, uint64_t density) {
+    return static_cast<size_t>(static_cast<float>(n) * std::clamp(rd<float>(density), 0.0f, 1.0f));
+}
+// Those over the number go away in half a second instead of at once.
+template <class Walkers> void fade_out(Walkers& all, size_t wanted, float seconds) {
+    for (size_t i = wanted; i < all.size(); ++i) {
+        if (!all[i].alive) continue;
+        all[i].age = std::min(all[i].age, 1.0f) - 2.0f * seconds;
+        if (all[i].age <= 0.0f) all[i].alive = false;
+    }
+}
+
 void tick_cars(const PathNetwork& net, const View& v, float seconds) {
     const int setting = lcs::settings::get().distant_traffic;
     find_cars();
-    const size_t wanted = std::min({kMostCars, static_cast<size_t>(setting) * kMostCars / 100u, g_models.size() * kMostAlike});
-    for (size_t i = wanted; i < g_cars.size(); ++i) g_cars[i].alive = false;
-    if (!wanted || g_models.empty()) return;
+    const size_t wanted = std::min({kMostCars, scaled(static_cast<size_t>(setting) * kMostCars / 100u, g_sym.car_density), g_models.size() * kMostAlike});
+    if (g_models.empty()) {
+        for (PathWalker& c : g_cars) c.alive = false;
+        return;
+    }
+    fade_out(g_cars, wanted, seconds);
 
     WalkBand band{0, net.cars(), v.x, v.y, v.vx, v.vy};
-    band.near_edge = LcsDistance::instance().traffic_outer_radius();
+    band.px = g_centre.x;
+    band.py = g_centre.y;
+    band.near_edge = std::max(kReach, LcsDistance::instance().traffic_outer_radius());
     band.far_edge = band.near_edge + 50.0f + 4.5f * static_cast<float>(setting);
     if (const float far_clip = LcsDistance::instance().last_far_clip(); far_clip > 1.0f) band.far_edge = std::min(band.far_edge, far_clip * 0.95f);
     static const bool s_forced = std::getenv("LCS_DISTANT_BAND") != nullptr;
@@ -448,7 +608,7 @@ void tick_cars(const PathNetwork& net, const View& v, float seconds) {
     for (const Model& m : g_models) {
         s_places.clear();
         const float height = std::clamp(rd<float>(m.entity + kCarHeight), 0.2f, 3.0f);
-        for (size_t i = 0; i < wanted; ++i) {
+        for (size_t i = 0; i < g_cars.size(); ++i) {
             PathWalker& c = g_cars[i];
             if (!c.alive) continue;
             if (std::none_of(g_models.begin(), g_models.end(), [&](const Model& k) { return k.id == c.look; })) {
@@ -489,6 +649,9 @@ struct Watch { // a walk cycle being taken, or taken
 std::vector<Body> g_bodies;           // this frame's, one for each model that has its cycle
 std::map<int, Watch> g_cycles;        // by model
 int g_pool_people = 0, g_to_real = 0, g_from_real = 0;
+uint32_t g_people_frame = 0; // when g_bodies and g_people were last seen to
+bool g_fresh = false;        // seen to since the last CPopulation::Update
+constexpr float kWaiting = 18.0f; // metres inside the edge where one waits to become real
 
 struct Bones {
     uint64_t at = 0;
@@ -505,7 +668,9 @@ Bones bones_of(uint64_t group) {
 bool civilian(uint64_t e) {
     if (rd<uint64_t>(e) != g_sym.civilian_vtable || !rd<uint64_t>(e + kEntGroup)) return false;
     const uint32_t type = rd<uint32_t>(e + kPedType);
-    return (type == kTypeCivMale || type == kTypeCivFemale) && rd<uint8_t>(e + kPedCreatedBy) != 2;
+    const int id = rd<int16_t>(e + kEntModel);
+    if (id >= kFirstCharacter && id <= kLastCharacter) return false; // somebody of the story, also after the mission
+    return (type == kTypeCivMale || type == kTypeCivFemale) && rd<uint8_t>(e + kPedCreatedBy) != kCreatedByMission;
 }
 bool strolling(uint64_t e) {
     return !rd<uint8_t>(e + kPedInVehicle) && rd<uint32_t>(e + kPedState) == kStateWander && rd<uint32_t>(e + kPedMoveState) == kMoveWalk;
@@ -557,7 +722,7 @@ void find_people(float seconds, const View& v) {
         if (w.from && w.from != e) {
             // Stay with the one being watched while it is there, walking and seen.
             const uint64_t index = (w.from - p.objects) / kPedSize;
-            if (!(rd<uint8_t>(p.used + index) & 0x80u) && rd<int16_t>(w.from + kEntModel) == id && civilian(w.from) && strolling(w.from)) continue;
+            if (index < static_cast<uint64_t>(p.size) && !(rd<uint8_t>(p.used + index) & 0x80u) && rd<int16_t>(w.from + kEntModel) == id && civilian(w.from) && strolling(w.from)) continue;
         }
         PathWalker at;
         at.x = rd<float>(e + kEntMatrix + 0x30);
@@ -581,7 +746,16 @@ void draw_person(const Body& body, const WalkCycle& cycle, const std::vector<Pos
     const uint64_t e = body.entity, group = rd<uint64_t>(e + kEntGroup), node = rd<uint64_t>(group + kGroupNode);
     const Bones bones = bones_of(group);
     if (!node || bones.count != cycle.bones()) return;
-    const auto modelling = rd<Mat>(node + kNodeModelling);
+    if (check::on()) {
+        const int id = rd<int16_t>(e + kEntModel);
+        if (id >= kFirstCharacter && id <= kLastCharacter) check::bad("copies of a character", "model %d, %zu copies", id, places.size());
+        static int s_none = 0;
+        s_none = rd<float>(g_sym.ped_density) == 0.0f ? s_none + 1 : 0;
+        if (s_none > 600) check::bad("people where the mission wants none", "%zu copies", places.size()); // they fade out
+        for (const Pose& p : places) check::copy_at("person", p.m[12], p.m[13]);
+    }
+    const check::Untouched whole(e, kPedSize, "person"), nodes(node, 0xc0, "person's node"), clump(group, 0x40, "person's group");
+    const auto modelling = rd<std::array<uint8_t, kNodeMatrices>>(node + kNodeModelling);
     const auto position = rd<std::array<float, 3>>(e + kEntMatrix + 0x30);
     const uint64_t weapon = rd<uint64_t>(e + kPedWeaponObject);
     const uint32_t state = rd<uint32_t>(e + kPedState);
@@ -628,19 +802,23 @@ struct Crowd {
     size_t wanted = 0;
     WalkBand band;
     bool handed = false; // world.crowd_bands
+    bool room = false;   // for the ring
 };
 Crowd crowd(const PathNetwork& net, const View& v) {
     const auto& s = lcs::settings::get();
     Crowd c;
-    c.wanted = std::min({kMostPeople, static_cast<size_t>(std::max(0, s.distant_crowds)) * kMostPeople / 100u, g_bodies.size() * kMostAlike});
-    c.handed = s.crowd_bands != 0;
+    c.wanted = std::min({kMostPeople, scaled(static_cast<size_t>(std::max(0, s.distant_crowds)) * kMostPeople / 100u, g_sym.ped_density), g_bodies.size() * kMostAlike});
+    // With the camera away from the player nobody changes sides: the game makes and removes people around the player.
+    c.handed = s.crowd_bands != 0 && std::hypot(v.x - g_centre.x, v.y - g_centre.y) < kTogether;
     c.band = {net.cars(), net.all(), v.x, v.y, v.vx, v.vy};
-    c.band.near_edge = LcsDistance::instance().people_outer_radius(c.handed);
+    c.band.px = g_centre.x;
+    c.band.py = g_centre.y;
+    c.band.near_edge = std::max(kReach, LcsDistance::instance().people_outer_radius(c.handed));
     c.band.far_edge = c.band.near_edge + 60.0f + 1.4f * static_cast<float>(s.distant_crowds);
     if (const float far_clip = LcsDistance::instance().last_far_clip(); far_clip > 1.0f) c.band.far_edge = std::min(c.band.far_edge, far_clip * 0.95f);
     static const bool s_forced = std::getenv("LCS_CROWD_BAND") != nullptr;
     if (s_forced) forced_band("LCS_CROWD_BAND", c.band);
-    if (c.band.far_edge < c.band.near_edge + 2.0f * kFade) c.wanted = 0;
+    c.room = c.band.far_edge >= c.band.near_edge + 2.0f * kFade;
     return c;
 }
 
@@ -660,12 +838,17 @@ void turn_back(const PathNetwork& net, Person& p) {
 
 void tick_people(const PathNetwork& net, const View& v, float seconds) {
     find_people(seconds, v);
+    g_people_frame = rd<uint32_t>(g_sym.frame);
     const Crowd c = crowd(net, v);
-    for (size_t i = c.wanted; i < g_people.size(); ++i) g_people[i].alive = false;
-    if (!c.wanted) return;
+    if (g_bodies.empty() || !c.room) {
+        for (Person& p : g_people) p.alive = false;
+        return;
+    }
+    fade_out(g_people, c.wanted, seconds);
+    g_fresh = c.wanted > 0;
 
     WalkBand live = c.band; // where they may be: with the hand-over they wait a little inside the edge
-    if (c.handed) live.near_edge -= 18.0f;
+    if (c.handed) live.near_edge -= kWaiting;
     int born = 0;
     for (size_t i = 0; i < c.wanted; ++i) {
         Person& p = g_people[i];
@@ -696,7 +879,7 @@ void tick_people(const PathNetwork& net, const View& v, float seconds) {
     for (size_t k = 0; k < g_bodies.size(); ++k) {
         const Body& b = g_bodies[k];
         s_places.clear();
-        for (size_t i = 0; i < c.wanted; ++i) {
+        for (size_t i = 0; i < g_people.size(); ++i) {
             Person& p = g_people[i];
             if (!p.alive) continue;
             if (std::none_of(g_bodies.begin(), g_bodies.end(), [&](const Body& o) { return o.id == p.look; })) dress(p, g_bodies[i % g_bodies.size()]);
@@ -759,16 +942,34 @@ bool join_link(const PathNetwork& net, Person& p, float x, float y, float z, flo
     return true;
 }
 
-// Before CPopulation::Update, with world.crowd_bands: who has crossed the edge changes sides. One of each a frame.
-void on_population() {
+// The game goes on somewhere else, or somewhere without a street: everybody anew.
+void forget() {
+    for (PathWalker& c : g_cars) c.alive = false;
+    for (Person& p : g_people) p.alive = false;
+    g_bodies.clear();
+    for (auto& [id, w] : g_cycles) w.from = 0;
+    g_fresh = false;
+}
+
+// Before CPopulation::Update(more), with world.crowd_bands: who has crossed the edge changes sides. One of each a frame.
+void on_population(bool more) {
     const auto& s = lcs::settings::get();
-    if (s.crowd_bands == 0 || s.distant_crowds <= 0 || g_bodies.empty()) return;
+    if (check::on()) {
+        check::follow(pool(g_sym.ped_pool));
+        check::count_people(pool(g_sym.ped_pool));
+    }
+    // What was drawn in the last frame counts only once: after a load, a scene or a door it says nothing about now.
+    const bool fresh = g_fresh;
+    g_fresh = false;
+    if (!fresh || s.crowd_bands == 0 || s.distant_crowds <= 0) return;
     if ((g_sym.area && rd<int32_t>(g_sym.area) != 0) || (g_sym.cutscene && rd<uint8_t>(g_sym.cutscene))) return;
+    if (rd<uint8_t>(g_sym.cutscene_processing)) return;
+    if (const Spot now = centre_of_world(); std::hypot(now.x - g_centre.x, now.y - g_centre.y) > kJump) return;
     const PathNetwork net(rd<uint64_t>(g_sym.paths));
     if (!net) return;
     const View v = view();
     const Crowd c = crowd(net, v);
-    if (!c.wanted) return;
+    if (!c.wanted || !c.room || !c.handed) return;
     static const bool s_log = std::getenv("LCS_DIAG_DISTANT") != nullptr;
     const Pool p = pool(g_sym.ped_pool);
     static struct { uint64_t entity = 0; float x = 0.0f, y = 0.0f, z = 0.0f, heading = 0.0f; int frames = 0; } s_last;
@@ -800,10 +1001,10 @@ void on_population() {
     for (int32_t i = 0; i < p.size; ++i) {
         if (rd<uint8_t>(p.used + static_cast<uint64_t>(i)) & 0x80u) { ++free; continue; }
         const uint64_t e = p.objects + static_cast<uint64_t>(i) * kPedSize;
-        if (leaving || !civilian(e) || !strolling(e)) continue;
+        if (leaving || !civilian(e) || !strolling(e) || rd<uint8_t>(e + kPedStays) & 1u) continue;
         const auto q = rd<std::array<float, 3>>(e + kEntMatrix + 0x30);
         const int id = rd<int16_t>(e + kEntModel);
-        if (std::hypot(q[0] - v.x, q[1] - v.y) < c.band.near_edge + 10.0f || !g_cycles[id].cycle.ready()) continue;
+        if (c.band.nearest(q[0], q[1]) < c.band.near_edge + 10.0f || !g_cycles[id].cycle.ready()) continue;
         // The last one with this body stays: without it nobody could be drawn with it.
         if (std::any_of(g_bodies.begin(), g_bodies.end(), [&](const Body& b) { return b.entity == e; })) continue;
         leaving = e;
@@ -826,23 +1027,44 @@ void on_population() {
             now.look = id;
             now.speed = std::clamp(g_cycles[id].cycle.speed(), 0.6f, 2.2f);
             *place = now;
+            if (check::on()) {
+                const Spot who = centre_of_world();
+                if (const float d = std::hypot(m[12] - who.x, m[13] - who.y); d < check::allowed()) check::bad("one near the player taken away", "%.0f m away", d);
+                if (rd<uint8_t>(leaving + kPedStays) & 1u) check::bad("one that has to stay taken away", "model %d", id);
+            }
             if (s_log && g_from_real < 12) std::printf("[Distant] real -> distant: model %d at %.1f %.1f, now %.1f %.1f, %.0f m away\n", id, m[12], m[13], now.x, now.y, std::hypot(now.x - v.x, now.y - v.y));
             g_cpu->call_nested(g_sym.remove_ped, {leaving});
             ++g_from_real;
         }
     }
 
-    if (free < 20) return;
+    // As the game's own new ones, and not while a rampage asks for one kind only.
+    if (free < 20 || !more || rd<uint8_t>(g_sym.block_peds) || rd<int32_t>(g_sym.only_type) >= 0) return;
     for (size_t i = 0; i < c.wanted; ++i) {
         Person& w = g_people[i];
-        if (!w.alive || w.age < 1.0f || std::hypot(w.x - v.x, w.y - v.y) > c.band.near_edge) continue;
+        if (!w.alive || w.age < 1.0f) continue;
+        const float d = c.band.nearest(w.x, w.y);
+        if (d > c.band.near_edge || d < c.band.near_edge - kWaiting - 5.0f) continue;
         const auto body = std::find_if(g_bodies.begin(), g_bodies.end(), [&](const Body& b) { return b.id == w.look; });
         if (body == g_bodies.end()) continue;
+        // AddPed takes for granted that the model is in memory: with somebody alive wearing it, it is.
+        const uint64_t index = (body->entity - p.objects) / kPedSize;
+        if (index >= static_cast<uint64_t>(p.size) || (rd<uint8_t>(p.used + index) & 0x80u) || !civilian(body->entity) || rd<int16_t>(body->entity + kEntModel) != body->id) continue;
         alignas(16) static float s_place[4]; // the game reads it
         s_place[0] = w.x;
         s_place[1] = w.y;
         s_place[2] = w.z + kPedHeight;
         s_place[3] = 1.0f;
+        if (check::on()) {
+            const Spot who = centre_of_world();
+            const float d = std::hypot(w.x - who.x, w.y - who.y);
+            if (d < check::allowed()) check::bad("one appears near the player", "%.0f m away", d);
+            const uint32_t now = rd<uint32_t>(g_sym.frame);
+            if (now - g_people_frame > 2u) check::bad("swap from an old frame", "%u frames ago", now - g_people_frame);
+            if (rd<float>(g_sym.ped_density) == 0.0f) check::bad("swap where the mission wants nobody", "model %d", body->id);
+            if (rd<uint8_t>(g_sym.block_peds)) check::bad("swap in a frame without new people", "model %d", body->id);
+            if (rd<uint8_t>(g_sym.cutscene_processing)) check::bad("swap in a cutscene", "model %d", body->id);
+        }
         const uint64_t e = g_cpu->call_nested(g_sym.add_ped, {body->type, static_cast<uint64_t>(w.look), reinterpret_cast<uint64_t>(s_place), 0, 0});
         if (!e) return;
         const float flat = std::max(0.001f, std::hypot(w.fx, w.fy)), fx = w.fx / flat, fy = w.fy / flat;
@@ -855,6 +1077,10 @@ void on_population() {
         g_cpu->call_nested(g_sym.wander, {e, static_cast<uint64_t>(direction)});
         if (s_log && g_to_real < 12) std::printf("[Distant] distant -> real: model %d at %.1f %.1f, %.0f m away, state %u\n", w.look, w.x, w.y, std::hypot(w.x - v.x, w.y - v.y), rd<uint32_t>(e + kPedState));
         if (s_log && !s_last.entity) s_last = {e, w.x, w.y, s_place[2], heading, 0};
+        if (check::on() && check::g_followed.size() < 64) {
+            ++check::g_followed_all;
+            check::g_followed.push_back({e, w.look, w.x, w.y, s_place[2], rd<float>(e + 0x5a0), 0, false, false});
+        }
         w.alive = false;
         ++g_to_real;
         return;
@@ -894,8 +1120,14 @@ void on_vehicles_drawn() {
     const auto& s = lcs::settings::get();
     if (!s_clone && s.distant_traffic <= 0 && s.distant_crowds <= 0) return;
     if (g_sym.shadow_pass && rd<uint8_t>(g_sym.shadow_pass)) return; // the shadow maps: only what is near
-    if ((g_sym.area && rd<int32_t>(g_sym.area) != 0) || (g_sym.cutscene && rd<uint8_t>(g_sym.cutscene))) return;
+    if ((g_sym.area && rd<int32_t>(g_sym.area) != 0) || (g_sym.cutscene && rd<uint8_t>(g_sym.cutscene))) {
+        forget();
+        return;
+    }
     const View v = view();
+    const Spot before = g_centre;
+    g_centre = centre_of_world();
+    if (std::hypot(g_centre.x - before.x, g_centre.y - before.y) > kJump) forget();
     g_elements_used = 0;
     if (s_clone) clone_nearest(v);
     if (s.distant_traffic <= 0 && s.distant_crowds <= 0) return;
@@ -921,6 +1153,47 @@ void on_vehicles_drawn() {
 
 } // namespace
 
+bool nearest_distant_person(float x, float y, float out[3]) {
+    float best = 1.0e9f;
+    for (const Person& p : g_people) {
+        if (const float d = std::hypot(p.x - x, p.y - y); p.alive && d < best) {
+            best = d;
+            out[0] = p.x;
+            out[1] = p.y;
+            out[2] = p.z + kPedHeight;
+        }
+    }
+    return best < 1.0e9f;
+}
+
+uint64_t nearest_swapped_person(float x, float y) {
+    float best = 1.0e9f;
+    uint64_t who = 0;
+    for (const check::Followed& f : check::g_followed) {
+        const auto q = rd<std::array<float, 3>>(f.entity + kEntMatrix + 0x30);
+        if (const float d = std::hypot(q[0] - x, q[1] - y); !f.dead && d < best) {
+            best = d;
+            who = f.entity;
+        }
+    }
+    return who;
+}
+
+void distant_check_report(const char* label) {
+    int all = 0;
+    for (const auto& [what, n] : check::g_bad) all += n;
+    std::printf("[DistantCheck] %s: %d bad, %zu copies drawn, nearest %.0f m, swaps %d in / %d out, of %d followed %d hurt %d dead %d gone\n", label, all,
+                check::g_drawn, check::g_nearest, g_to_real, g_from_real, check::g_followed_all, check::g_hurt, check::g_dead, check::g_gone);
+    for (const auto& [what, n] : check::g_bad) std::printf("[DistantCheck]   %s: %d\n", what.c_str(), n);
+    std::fflush(stdout);
+    check::g_bad.clear();
+    check::g_changed.clear();
+    check::g_nearest = 1.0e9f;
+    check::g_drawn = 0;
+    g_to_real = g_from_real = 0;
+    check::g_followed_all = check::g_hurt = check::g_dead = check::g_gone = 0;
+}
+
 void install_distant_life(const lcs::cpu::ElfImage& image_game, lcs::cpu::DynarmicCore& cpu) {
     g_cpu = &cpu;
     const uint64_t bias = image_game.get_load_bias();
@@ -944,6 +1217,16 @@ void install_distant_life(const lcs::cpu::ElfImage& image_game, lcs::cpu::Dynarm
     g_sym.add_ped = image_game.find_symbol("_ZN11CPopulation6AddPedE8ePedTypejRK7CVectorib");
     g_sym.remove_ped = image_game.find_symbol("_ZN11CPopulation9RemovePedEP4CPed");
     g_sym.wander = image_game.find_symbol("_ZN4CPed13SetWanderPathEa");
+    g_sym.centre = image_game.find_symbol("_Z23FindPlayerCentreOfWorldi");
+    g_sym.player_in_focus = image_game.find_symbol("_ZN6CWorld13PlayerInFocusE");
+    g_sym.ped_density = image_game.find_symbol("_ZN11CPopulation20PedDensityMultiplierE");
+    g_sym.car_density = image_game.find_symbol("_ZN8CCarCtrl20CarDensityMultiplierE");
+    g_sym.block_peds = image_game.find_symbol("_ZN11CPopulation28ms_blockPedCreationForAFrameE");
+    g_sym.only_type = image_game.find_symbol("_ZN11CPopulation23m_AllRandomPedsThisTypeE");
+    g_sym.frame = image_game.find_symbol("_ZN6CTimer14m_FrameCounterE");
+    g_sym.cutscene_processing = image_game.find_symbol("_ZN12CCutsceneMgr21ms_cutsceneProcessingE");
+    g_sym.civ_men = image_game.find_symbol("_ZN11CPopulation14ms_nNumCivMaleE");
+    g_sym.civ_women = image_game.find_symbol("_ZN11CPopulation16ms_nNumCivFemaleE");
     const uint64_t population = image_game.find_symbol("_ZN11CPopulation6UpdateEb");
     const uint64_t population_slot = bias + kGotPopulationRva;
     const uint64_t population_now = rd<uint64_t>(population_slot);
@@ -955,6 +1238,8 @@ void install_distant_life(const lcs::cpu::ElfImage& image_game, lcs::cpu::Dynarm
     if (!g_sym.render_one || !g_sym.set_pass_state || !g_sym.automobile_vtable || !g_sym.camera || !g_sym.paths ||
         !g_sym.time_step || !g_sym.vehicle_pool || !g_sym.coronas || !corona || !ferries || !g_sym.civilian_vtable ||
         !g_sym.anim_tree || !g_sym.ped_lod || !g_sym.add_ped || !g_sym.remove_ped || !g_sym.wander || !g_sym.ped_pool || !population ||
+        !g_sym.centre || !g_sym.player_in_focus || !g_sym.ped_density || !g_sym.car_density || !g_sym.block_peds || !g_sym.only_type || !g_sym.frame ||
+        !g_sym.cutscene_processing || !g_sym.civ_men || !g_sym.civ_women ||
         (population_now && population_now != population) || (current && current != ferries)) {
         std::cerr << "[Distant] The game's symbols do not match: no distant traffic or crowds.\n";
         return;
@@ -1058,7 +1343,7 @@ void install_distant_life(const lcs::cpu::ElfImage& image_game, lcs::cpu::Dynarm
         0xd61f0200u, // 0x1c: br x16
     };
     const uint64_t population_literals[2] = {
-        lcs::cpu::HLEManager::instance().register_function("__lcs_crowd_bands", [](const uint64_t*) -> uint64_t { on_population(); return 0; }),
+        lcs::cpu::HLEManager::instance().register_function("__lcs_crowd_bands", [](const uint64_t* a) -> uint64_t { on_population((a[0] & 1u) != 0); return 0; }),
         population};
     std::memcpy(stub + 0x180, kPopulationStub, sizeof(kPopulationStub));
     std::memcpy(stub + 0x1a0, population_literals, sizeof(population_literals));
