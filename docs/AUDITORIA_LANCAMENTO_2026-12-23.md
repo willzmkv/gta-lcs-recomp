@@ -270,6 +270,6 @@ carregar; na troca de ilha o jogo os descarregava, e criar o carro ou a pessoa t
 com o jogador numa moto do modelo 210. Com o lançamento igual ao do jogo, as cinco funcionam; com o
 lançamento antigo, a 91 e a sequência 40, 41, 42 voltam a travar.
 
-**Vulkan:** a camada de validação acusou um `VkPipeline` não destruído ao fechar o jogo. Não corrigido.
+**Vulkan:** a camada de validação acusou um `VkPipeline` não destruído ao fechar o jogo. Corrigido em 24/12 (era o do ajuste de exposição): 0 erros ao sair.
 
 **Limite do método:** lançar uma missão e ir aos seus marcadores não é jogá-la até o fim.

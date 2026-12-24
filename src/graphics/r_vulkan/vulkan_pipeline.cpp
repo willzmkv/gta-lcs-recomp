@@ -598,6 +598,7 @@ void destroy_all_pipelines() {
     destroy_pipe(g_vk.pp_rain_droplet_pipe);
     destroy_pipe(g_vk.pp_video_pipe);
     destroy_pipe(g_vk.pp_scene_downscale_pipe);
+    destroy_pipe(g_vk.pp_exposure_pipe);
     g_vk.pp_pipe_format = VK_FORMAT_UNDEFINED;
     if (g_vk.pp_linear_clamp_sampler) {
         vkDestroySampler(g_vk.device, g_vk.pp_linear_clamp_sampler, nullptr);
