@@ -1176,8 +1176,8 @@ bool RenderBridge::round_wheel_mesh(int32_t& count, uint32_t index_type, const v
     // the bike (kind 3), and their positions are quantised around an offset, sometimes with another
     // scale in z than in y (the Sanchez: z twice y). Only meshes shaped like a wheel are rounded,
     // about the centre of their y/z bounds with z scaled to y's span: narrower in x than the radius,
-    // nearly nothing outside the circle (corners of a square part reach 1.41), a sixth of the
-    // vertices on the rim and the rim covering every octant. The verdict is cached with the mesh
+    // nearly nothing outside the circle (corners of a square part reach 1.41), an eighth of the
+    // vertices on the rim (the Angel's spoked wheels: a seventh) and the rim covering every octant. The verdict is cached with the mesh
     // like the rounded copy.
     if (m_tyre_textures[m_bound_textures[0]] == 3) {
         std::vector<uint32_t> uniq(tri);
@@ -1211,7 +1211,7 @@ bool RenderBridge::round_wheel_mesh(int32_t& count, uint32_t index_type, const v
         }
         const bool wheel = uniq.size() >= 16 && radius >= 64.0f && aspect >= 0.4f && aspect <= 2.5f &&
                            hi[0] - lo[0] <= 0.9f * radius && outside * 50 <= uniq.size() && octants == 0xffu &&
-                           rim * 6 >= uniq.size();
+                           rim * 8 >= uniq.size();
         if (!wheel) kz = 1.0f;
         static const bool s_diag = std::getenv("LCS_DIAG_BIKE_WHEEL") != nullptr;
         static int s_diag_n = 0;
