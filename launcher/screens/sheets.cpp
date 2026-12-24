@@ -1294,24 +1294,6 @@ namespace screens
                    "DENSIDADE DE PEDESTRES", "PEDESTRIAN DENSITY",
                    "Ajusta a quantidade de pedestres caminhando pelas calçadas de Liberty City.",
                    "Adjusts the density of pedestrians walking along Liberty City sidewalks.");
-            slider("#dtr", "Trânsito distante", "Distant Traffic", s.distant_traffic, 0, 100, 5, "%", "TRÂNSITO DISTANTE",
-                   "DISTANT TRAFFIC",
-                   "Carros nas ruas ao longe, além do trânsito real, com faróis à noite. São só desenhados: seguem as vias, sem "
-                   "física nem IA. 0% desliga.",
-                   "Cars on far roads, beyond the real traffic, with their lights on at night. They are only drawn: they follow "
-                   "the roads, without physics or AI. 0% turns it off.");
-            slider("#dcr", "Multidões distantes", "Distant Crowds", s.distant_crowds, 0, 100, 5, "%", "MULTIDÕES DISTANTES",
-                   "DISTANT CROWDS",
-                   "Pedestres andando nas calçadas ao longe, além dos reais. São só desenhados, com o corpo e o passo dos que "
-                   "estão por perto. 0% desliga.",
-                   "People walking on far pavements, beyond the real ones. They are only drawn, with the body and the walk of "
-                   "those nearby. 0% turns it off.");
-            toggle("#cbd", "Troca com pedestres reais", "Swap with Real Pedestrians", s.crowd_bands, "TROCA COM PEDESTRES REAIS",
-                   "SWAP WITH REAL PEDESTRIANS",
-                   "O pedestre distante que chega perto vira um real no mesmo lugar, e o real que se afasta vira distante. "
-                   "Ninguém some no meio da rua. Precisa das multidões distantes.",
-                   "A distant pedestrian that comes near becomes a real one in the same place, and a real one that walks away "
-                   "becomes distant. Nobody vanishes in the street. Needs distant crowds.");
             cycle("#ftgt", "Meta de quadros por segundo", "Frame-Rate Target", s.fps_target,
                   {{0, "Desligado", "Off"}, {30, "30 FPS", "30 FPS"}, {45, "45 FPS", "45 FPS"}, {60, "60 FPS", "60 FPS"},
                    {75, "75 FPS", "75 FPS"}, {90, "90 FPS", "90 FPS"}, {120, "120 FPS", "120 FPS"}, {144, "144 FPS", "144 FPS"}},

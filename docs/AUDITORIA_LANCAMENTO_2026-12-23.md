@@ -254,41 +254,20 @@ línguas. Os padrões mantêm o comportamento de antes. As chaves estão em [CON
 | `c562995` | `world.distant_traffic`: carros nas vias ao longe, com faróis à noite |
 | `e6135ab` | `world.distant_crowds` e `world.crowd_bands`: pedestres ao longe, trocados por reais ao chegar perto |
 
-**Como os carros e pedestres distantes funcionam** (`src/game/lcs_distant.cpp`): seguem a malha de caminhos do próprio jogo;
-no fim de `CRenderer::RenderVehicles`, um carro ou pedestre real é desenhado outra vez em cada lugar. O jogo só move os
-ossos de quem está na tela, então o passo de cada modelo é gravado de um pedestre real (`walk_cycle.h`) e repetido.
-
-**Limites:** só usam modelos que estão nas ruas naquele momento, com até 15 cópias de cada; não têm sombra, colisão nem
-semáforo; o pedestre que vira real sai parado: em 180 quadros andou
-2,5 m, contra 3,2 a 3,3 m de um pedestre comum. A troca não reduz quantos pedestres o jogo simula: ele repõe os que saem. Com o alcance de visão baixo, a
-faixa encolhe.
+**Carros e pedestres distantes: retirados em 24/12** (`c562995`, `e6135ab` e correções). Eram só desenhados e ficavam irreais ao
+chegar perto. As chaves antigas no `lcs.ini` são ignoradas e somem na próxima gravação.
 
 **Verificado:** Windows em D3D12 e Vulkan, com as camadas de validação, e Linux em Vulkan (RADV); custo na thread do jogo de
 0,2 a 0,8 ms por quadro. **Não verificado:** controle físico (alto-falante, vibração), missões jogadas do começo ao fim,
 sessões longas, compreensão das falas da central ao ouvido.
 
-### Teste da vida distante em missões e em combate (23/12, noite)
-
-**Defeitos encontrados na versão `047461c` e corrigidos:**
-
-- Com a câmera do roteiro longe do jogador, pessoas reais surgiam a 13–21 m dele e outras eram retiradas a 38–51 m; havia cópias a 9 m.
-  Agora a distância vale a partir do jogador e da câmera, e não há troca com a câmera a mais de 40 m do jogador.
-- Missões que pedem ruas vazias (densidade 0) continuavam com carros e pessoas ao longe. A densidade do roteiro agora é seguida.
-- Carros de missão serviam de modelo e apareciam até 15 vezes. Carros e personagens de missão não são mais copiados.
-- Depois de um teleporte ou de carregar um jogo, ficavam cópias do lugar anterior a 58 m do jogador. Agora são esquecidas.
-- A matriz dos nós do carro copiado ficava alterada depois do desenho. Agora é restaurada.
-
-**Como foi testado:** `LCS_DIAG_DISTANT_TEST` com `LCS_DIAG_DISTANT_CHECK=1` (ver `DIAGNOSTICO.md`): andar entre as cópias, socos, tiros,
-explosões, atropelamento, mira de precisão, alta velocidade, densidade 0, câmera do roteiro, interior, teleporte, morte, prisão e carregar jogo,
-mais as missões 9 a 117 lançadas uma a uma. Resultado: nenhuma violação e nenhum travamento nas 109 missões.
-
-Dezessete missões (10 a 22, 52, 64, 111 e 115) já tinham terminado no fim do tempo de teste e foram menos exercitadas.
+### Lançamento de missões na bancada (23/12, noite)
 
 **Travamentos das missões 23, 42, 84, 91 e 100: eram do teste, não do jogo.** Antes de lançar uma missão, o roteiro principal marca "em
 missão" e espera (sub-rotina 31982; as missões 24 a 33 fazem o mesmo no próprio lançador, e a 81 espera dentro dela), para que os roteiros
 de rua encerrem primeiro. A bancada pulava essa espera: o roteiro `ANG` encerrava depois e devolvia modelos que a missão tinha acabado de
 carregar; na troca de ilha o jogo os descarregava, e criar o carro ou a pessoa travava. A 23 (corrida) foi lançada a pé, e o jogo só a lança
-com o jogador numa moto do modelo 210. Com o lançamento igual ao do jogo, as cinco funcionam; com `LCS_DIAG_MISSION_ROUGH=1`, que repete o
+com o jogador numa moto do modelo 210. Com o lançamento igual ao do jogo, as cinco funcionam; com o
 lançamento antigo, a 91 e a sequência 40, 41, 42 voltam a travar.
 
 **Vulkan:** a camada de validação acusou um `VkPipeline` não destruído ao fechar o jogo. Não corrigido.

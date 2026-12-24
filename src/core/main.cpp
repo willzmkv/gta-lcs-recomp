@@ -57,12 +57,10 @@
 #include "game/lcs_subtitles.h"
 #include "game/lcs_prompts.h"
 #include "game/lcs_driveby.h"
-#include "game/lcs_distant.h"
 #include "game/lcs_police_radio.h"
 #include "game/lcs_rain_droplets.h"
 #include "game/lcs_ps2_effects.h"
 #include "game/lcs_trainer.h"
-#include "game/lcs_distant_test.h"
 #include "game/lcs_popin_probe.h"
 #include "game/lcs_world_hd.h"
 #include "settings/settings.h"
@@ -2023,7 +2021,6 @@ int main(int argc, char* argv[]) {
     lcs::game::free_camera::install(image_game, cpu);
     lcs::game::install_stochastic_texture_hooks(image_game, cpu);
     lcs::game::install_driveby_rate(image_game, cpu);
-    lcs::game::install_distant_life(image_game, cpu);
     lcs::game::save_thumbs::install(image_game, cpu);  // after physics timing: wraps its CHud::Draw wrapper
     lcs::subtitles::install_hooks(image_game, cpu);
     lcs::game::LCSTrainer::instance().install_brief_hooks(image_game, cpu);
@@ -4583,14 +4580,6 @@ int main(int argc, char* argv[]) {
                                     std::cout << "  [VerifyDone] Drive probe complete.\n" << std::flush;
                                     break;
                                 }
-                            }
-                        } else if (s_vstage == 102 && std::getenv("LCS_DIAG_DISTANT_TEST")) {
-                            s_vstage = 700; s_vframes = 0;
-                        } else if (s_vstage == 700) {
-                            // Distant life against players and missions (lcs_distant_test.h)
-                            if (lcs::game::distant_test_tick({image_game, cpu, s_in_cutscene_ctx, tr.is_in_gameplay(), set_hold_vk, cap_frame})) {
-                                std::cout << "  [VerifyDone] Distant life test complete.\n" << std::flush;
-                                break;
                             }
                         } else if (s_vstage == 102 && std::getenv("LCS_DIAG_PUSH")) {
                             s_vstage = 670; s_vframes = 0;

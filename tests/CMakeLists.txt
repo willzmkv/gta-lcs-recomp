@@ -69,14 +69,6 @@ add_executable(test_frame_budget test_frame_budget.cpp)
 target_include_directories(test_frame_budget PRIVATE "${LCS_SRC_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}")
 add_test(NAME frame_budget COMMAND test_frame_budget)
 
-add_executable(test_path_walk test_path_walk.cpp)
-target_include_directories(test_path_walk PRIVATE "${LCS_SRC_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}")
-add_test(NAME path_walk COMMAND test_path_walk)
-
-add_executable(test_walk_cycle test_walk_cycle.cpp)
-target_include_directories(test_walk_cycle PRIVATE "${LCS_SRC_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}")
-add_test(NAME walk_cycle COMMAND test_walk_cycle)
-
 add_executable(test_options test_options.cpp "${LCS_SRC_DIR}/settings/settings_io.cpp")
 target_include_directories(test_options PRIVATE "${LCS_SRC_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}")
 add_test(NAME options COMMAND test_options)

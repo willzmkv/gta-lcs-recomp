@@ -52,11 +52,6 @@ Todas são lidas por `lcs.exe` (`src/core/main.cpp`, salvo indicação).
 | `LCS_LARGE_OBJ_FAR=0` | Desliga a regra de objetos grandes (raio de colisão ≥ 15 m desenhados até 30× o raio, máx. 1500 m; `src/game/lcs_distance.cpp`, `large_object_far`) |
 | `LCS_SET="chave=valor;…"` | Opções do `lcs.ini` só nesta execução |
 | `LCS_DIAG_BACKGROUND=a,b` | Finge que outra janela está em uso entre os segundos `a` e `b` (`game.background`) |
-| `LCS_DIAG_DISTANT=1` | Loga o trânsito e as multidões distantes: quantos vivos/desenhados, anel, coronas, custo por quadro (`[Distant]`) |
-| `LCS_DISTANT_BAND=a,b` | Põe o anel do trânsito distante entre `a` e `b` metros, para vê-lo de perto |
-| `LCS_CROWD_BAND=a,b` | O mesmo para as multidões distantes |
-| `LCS_DIAG_DISTANT_CHECK=1` | Procura, em todo quadro, o que os distantes nunca podem fazer: cópia, troca ou remoção a menos de 99 m do jogador, carro de missão ou personagem copiado, gente ou carros com densidade 0, dados do jogo alterados pelo desenho, contador de pedestres errado. Loga `[DistantBad]` e os totais em `[DistantCheck]` |
-| `LCS_DIAG_DISTANT_TEST=lista` | Com `VERIFY` + `CRUISE`: bancada dos distantes (`src/game/lcs_distant_test.cpp`): `walk`, `punch`, `shoot`, `blast`, `ram`, `scope`, `speed`, `density`, `camera`, `interior`, `teleport`, `death`, `arrest`, `load`, `missions=a-b` (missões do roteiro lançadas à força; `LCS_DIAG_MISSION_SECONDS`; `LCS_DIAG_MISSION_STAY=1` não leva o jogador aos marcadores; `LCS_DIAG_MISSION_ROUGH=1` lança sem a preparação que o jogo faz, e algumas travam). Só lê o save. Usar com `LCS_DIAG_DISTANT_CHECK=1` e as opções ligadas por `LCS_SET`; golpes com `LCS_CROWD_BAND=14,110` (`walk`: `-60,60`) |
 | `LCS_DIAG_CLONE=1` | Desenha o carro mais próximo outra vez, 4 m ao lado, em vermelho (`[Clone]`) |
 | `LCS_DIAG_FPS_TARGET=1` | Loga cada mudança do orçamento de `world.fps_target` (`[FpsTarget]`) |
 | `LCS_DIAG_DRIVEBY=1` | Loga a hora de cada tiro dado de um veículo (`[DriveBy]`; `enhance.driveby_rate`) |

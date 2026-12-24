@@ -56,9 +56,6 @@ constexpr Key kKeys[] = {
     {"world.population_distance", &RuntimeSettings::population_distance, 0, 100},
     {"world.traffic_density", &RuntimeSettings::traffic_density, 0, 100},
     {"world.ped_density", &RuntimeSettings::ped_density, 0, 100},
-    {"world.distant_traffic", &RuntimeSettings::distant_traffic, 0, 100},
-    {"world.distant_crowds", &RuntimeSettings::distant_crowds, 0, 100},
-    {"world.crowd_bands", &RuntimeSettings::crowd_bands, 0, 1},
     {"world.fps_target", &RuntimeSettings::fps_target, 0, 240},
     {"world.streaming_memory", &RuntimeSettings::streaming_memory, 64, 512},
     {"ps2.pipeline", &RuntimeSettings::ps2_pipeline, 0, 1},
@@ -130,8 +127,10 @@ const std::map<std::string, std::string>& aliases() {
 
 // Settings of the Vice City Stories launcher (this launcher began as its copy) that have another name and other units
 // here: memory.streaming, megabytes of the PS2's memory, is world.streaming_memory.
+// The world.distant_* ones and world.crowd_bands were the drawn-only cars and people of 1.0 previews, taken out.
 const std::set<std::string>& obsolete() {
-    static const std::set<std::string> k = {"memory.streaming"};
+    static const std::set<std::string> k = {"memory.streaming", "world.distant_traffic", "world.distant_crowds",
+                                            "world.crowd_bands"};
     return k;
 }
 

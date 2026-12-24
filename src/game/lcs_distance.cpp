@@ -1578,30 +1578,6 @@ void LcsDistance::frame_time(double period_ms, int limit_fps, bool playing) {
     else g_frame_budget.skip();
 }
 
-float LcsDistance::traffic_outer_radius() const {
-    if (!m_has_base_lod) return 250.0f;
-    GuestLodSettings now{};
-    std::memcpy(&now, reinterpret_cast<const void*>(m_va_scaled_lod_struct), sizeof(now));
-    static const bool s_log = std::getenv("LCS_DIAG_DISTANT") != nullptr;
-    static int s_logged = 0;
-    if (s_log && s_logged++ % 600 == 0) {
-        std::printf("[Distant] real cars: made %.0f-%.0f m, removed at %.0f (%.0f off screen, %.0f far), models %.0f / %.0f, fade %.0f; "
-                    "people drawn to %.0f, fade %.0f\n", now.PopulationAddMinRadius, now.PopulationAddMaxRadius, now.PopulationCullRange,
-                    now.PopulationCullRangeOffScr, now.PopulationCullRangeFarAway, now.VehicleDist0, now.VehicleDist1, now.VehicleFadeDist,
-                    now.PedDist, now.PedFadeDist);
-    }
-    // They are made in view between about 140 and 210 m, and not drawn past the fade distance.
-    return std::clamp(now.VehicleFadeDist - 10.0f, 120.0f, 205.0f);
-}
-
-float LcsDistance::people_outer_radius(bool made) const {
-    if (!m_has_base_lod) return 130.0f;
-    GuestLodSettings now{};
-    std::memcpy(&now, reinterpret_cast<const void*>(m_va_scaled_lod_struct), sizeof(now));
-    if (made) return std::clamp(now.PopulationAddMaxRadius + 20.0f, 80.0f, 140.0f);
-    return std::clamp(std::min(now.PopulationCullRange, now.PedFadeDist) - 10.0f, 80.0f, 250.0f);
-}
-
 float LcsDistance::frame_budget() const { return g_frame_budget.value(); }
 
 void LcsDistance::sync_settings_now() {
