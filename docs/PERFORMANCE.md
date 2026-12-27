@@ -136,7 +136,8 @@ função também tira a segunda chamada seguida de `LoadingIslandScreen`, que de
 
 A meta da auditoria (nenhum quadro acima de 50 ms) continua aberta. O que sobra, medido com
 `LCS_DIAG_AUDIT=1`: apagar a ilha antiga (~90 ms), criar a nova (~58 ms), recarregar num quadro só as
-86 células do HD World (65 a 120 ms, `first_scene_pending` em `step_streaming`) e a imagem (~37 ms).
+84 a 86 células do HD World (50 a 62 ms, `first_scene_pending` em `step_streaming`; 39 a 50 ms são a
+criação dos modelos pelo jogo em `ensure_pairs_and_models`, 8 a 10 ms a leitura) e a imagem (~37 ms).
 O quadro seguinte ainda leva 65 a 86 ms. Não medido no Windows.
 
 ## 4. Decisão em vigor: lógica e render numa thread só

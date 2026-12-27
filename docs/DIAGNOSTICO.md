@@ -47,7 +47,7 @@ Todas são lidas por `lcs.exe` (`src/core/main.cpp`, salvo indicação).
 | `LCS_DIAG_HUDTIMER_KEY=gxt` | Com `HUDTIMER`: chave GXT do rótulo do relógio do rig (TIMER é uma frase longa; `LEVEL` = "Nível") |
 | `LCS_DIAG_CFG_TAB=n`, `LCS_DIAG_CFG_DOWN=r` | Com `VERIFY_HD`: abre Configurações na sub-aba n, linha r, captura `scratch/verify_cfg_tab.bmp` e sai |
 | `LCS_RAIN_30HZ=0` | Chuva por quadro como antes (padrão: `CWeather::AddRain` no tique de 30 Hz e chance de rastro escalada pelo timestep) |
-| `LCS_STREAM_WAIT_FAST=0` | Volta a espera lenta da troca de ilha, do teletransporte e do load (A/B; `src/game/lcs_texture_loader.cpp`, PERFORMANCE.md §3.3) |
+| `LCS_STREAM_WAIT_FAST=0` | Volta a espera lenta da troca de ilha, do teletransporte e do load, e a segunda imagem da troca de ilha (A/B; `src/game/lcs_texture_loader.cpp`, PERFORMANCE.md §3.3) |
 | `LCS_WHD_SWAP_FILTER=0` | Desliga o filtro de trocas de prédio do HD World (o exterior 936/2485 volta a cobrir a janela da safehouse) |
 | `LCS_WHD_SWAP_LOG=1` | Loga cada reconstrução em que o filtro de trocas tira ids (`[WhdSwap] file= native= missing=`) |
 | `LCS_SAVE_MENU=0` | O CD de save volta a abrir a tela antiga do frontend (padrão: menu global em SALVAR) |
