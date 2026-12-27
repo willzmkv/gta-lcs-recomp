@@ -57,6 +57,7 @@
 #include "game/lcs_subtitles.h"
 #include "game/lcs_prompts.h"
 #include "game/lcs_driveby.h"
+#include "game/lcs_mission_test.h"
 #include "game/lcs_police_radio.h"
 #include "game/lcs_rain_droplets.h"
 #include "game/lcs_ps2_effects.h"
@@ -2617,6 +2618,7 @@ int main(int argc, char* argv[]) {
                     gp.set_vibration(static_cast<float>(cfg.pad_vibration) / 100.0f);
                     ds_hap.set_speaker_mode(cfg.ds_speaker);
                     lcs::game::tick_police_radio(image_game, cpu, dt, in_gp && !s_in_cutscene_ctx, in_menu_ui);
+                    lcs::game::tick_mission_test(image_game, cpu, dt);
                     const float hap_scale = (in_gp && !in_menu_ui && !s_in_cutscene_ctx)
                         ? (static_cast<float>(cfg.pad_vibration) / 100.0f) : 0.0f;
                     ds_hap.set_master_scale(hap_scale);
