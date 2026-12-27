@@ -125,15 +125,19 @@ Staunton): a maior parte do tempo era espera, não trabalho. `lglWaitForStreamer
 (0x58731c) para o jogo até as filas esvaziarem, mas o carregador de texturas dormia 1 ms depois de
 cada textura (~600 por travessia), a própria espera dormia 1 ms por volta e cada volta criava e
 apagava só o que cabe num quadro. `install_streamer_wait_fix` (`src/game/lcs_texture_loader.cpp`,
-`LCS_STREAM_WAIT_FAST=0` desliga) tira essas pausas e esses limites só durante a espera. Quadro mais
-longo, uma execução de cada:
+`LCS_STREAM_WAIT_FAST=0` desliga) tira essas pausas e esses limites só durante a espera. A mesma
+função também tira a segunda chamada seguida de `LoadingIslandScreen`, que decodificava outra imagem
+(~37 ms) e a desenhava por cima da primeira sem nada ser mostrado entre as duas. Quadro mais longo:
 
-| Travessia | Sem a correção | Com a correção |
-|---|---|---|
-| Portland → Staunton | 1.105 ms | 284 ms |
-| Staunton → Portland | 421 ms | 197 ms |
+| Travessia | Antes (1 execução) | Só a espera (1 execução) | Espera e imagem (2 execuções) |
+|---|---|---|---|
+| Portland → Staunton | 1.105 ms | 284 ms | 209 e 228 ms |
+| Staunton → Portland | 421 ms | 197 ms | 190 e 192 ms |
 
-A meta da auditoria (nenhum quadro acima de 50 ms) continua aberta. Não medido no Windows.
+A meta da auditoria (nenhum quadro acima de 50 ms) continua aberta. O que sobra, medido com
+`LCS_DIAG_AUDIT=1`: apagar a ilha antiga (~90 ms), criar a nova (~58 ms), recarregar num quadro só as
+86 células do HD World (65 a 120 ms, `first_scene_pending` em `step_streaming`) e a imagem (~37 ms).
+O quadro seguinte ainda leva 65 a 86 ms. Não medido no Windows.
 
 ## 4. Decisão em vigor: lógica e render numa thread só
 

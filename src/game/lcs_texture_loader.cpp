@@ -47,6 +47,11 @@ constexpr uint64_t kGotWaitForStreamerRva = 0x804458ULL;
 constexpr uint64_t kLoaderSleepRva = 0x596fa8ULL; // lglTextureLoader::onTick, w0 of lglSleep: waiting ? 1 : the option
 constexpr uint64_t kWaitSleepRva = 0x587404ULL;   // the wait's own lglSleep(1)
 
+// CStreaming::LoadBigBuildingsWhenNeeded calls LoadingIslandScreen twice in a row (one per buffer of the PSP). Each call
+// decodes a picture picked at random, and the second is drawn over the first before anything is shown.
+constexpr uint64_t kSecondIslandScreenRva = 0x4a8498ULL;
+constexpr uint32_t kSecondIslandScreenCall = 0x940cb8eau; // bl LoadingIslandScreen
+
 // The game's limits per frame (dvStreamer...PerFrame; the value is at +0x4c), and their slots in the GOT.
 constexpr uint64_t kFrameLimitGotRvas[] = {
     0x7fdbf8ULL, // CreateNumTextures
@@ -109,6 +114,12 @@ void install_streamer_wait_fix(const lcs::cpu::ElfImage& image_game, lcs::cpu::D
     constexpr uint32_t kWaitNoSleep = 0x52800000u;   // mov w0, #0
     write_code(cpu, base + kLoaderSleepRva, &kLoaderNoSleep, sizeof(kLoaderNoSleep));
     write_code(cpu, base + kWaitSleepRva, &kWaitNoSleep, sizeof(kWaitNoSleep));
+    if (*reinterpret_cast<const uint32_t*>(base + kSecondIslandScreenRva) == kSecondIslandScreenCall) {
+        constexpr uint32_t kNop = 0xd503201fu;
+        write_code(cpu, base + kSecondIslandScreenRva, &kNop, sizeof(kNop));
+    } else {
+        std::cerr << "  [WARN] LoadBigBuildingsWhenNeeded layout differs; the island picture is decoded twice.\n";
+    }
 
     auto& hle = lcs::cpu::HLEManager::instance();
     static constexpr uint32_t kStub[] = {
