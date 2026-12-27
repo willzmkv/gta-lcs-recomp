@@ -46,6 +46,7 @@
 #include "game/lcs_distance.h"
 #include "game/lcs_memory.h"
 #include "game/lcs_physics_timing.h"
+#include "game/lcs_radar_smooth.h"
 #include "game/lcs_shadows.h"
 #include "game/lcs_volume.h"
 #include "game/lcs_texture_loader.h"
@@ -2024,6 +2025,7 @@ int main(int argc, char* argv[]) {
     setup_save_zone_menu_hook(image_game);
     volatile uint32_t* audio_sfx_allow = setup_pc_audio_timing_hooks(image_game, cpu);
     lcs::game::install_physics_timing_hooks(image_game, cpu);
+    lcs::game::install_radar_smooth(image_game, cpu);
     lcs::game::install_volume_settings(image_game);
     lcs::game::install_shadow_quality(image_game, cpu);
     lcs::game::install_speed_camera(image_game, cpu);
@@ -4522,6 +4524,13 @@ int main(int argc, char* argv[]) {
                                               << "  [VerifyDone] Drive fly probe complete.\n" << std::flush;
                                     break;
                                 }
+                            }
+                            // LCS_DIAG_DRIVE_SHOTS=n: pictures of n frames in a row while it accelerates (scratch/shot_NN.bmp)
+                            static const int s_shots = std::getenv("LCS_DIAG_DRIVE_SHOTS") ? std::atoi(std::getenv("LCS_DIAG_DRIVE_SHOTS")) : 0;
+                            if (s_vframes >= 230 && s_vframes < 230 + s_shots) {
+                                char shot[40];
+                                std::snprintf(shot, sizeof(shot), "scratch/shot_%02d.bmp", s_vframes - 230);
+                                cap_frame(shot);
                             }
                             static const bool s_left_car = std::getenv("LCS_DIAG_LEFT_CAR") != nullptr;
                             if (s_left_car && s_vframes >= 150) {

@@ -116,6 +116,7 @@ set(SOURCES
     src/game/lcs_memory.cpp
     src/game/lcs_ps2_effects.cpp
     src/game/lcs_physics_timing.cpp
+    src/game/lcs_radar_smooth.cpp
     src/game/lcs_shadows.cpp
     src/game/lcs_volume.cpp
     src/game/lcs_texture_loader.cpp
