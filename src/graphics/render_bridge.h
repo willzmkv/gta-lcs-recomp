@@ -179,6 +179,8 @@ public:
     void apply_ps2_post_process(const Ps2PostProcessParams& params);
     void gl_flush();
     uint64_t buffer_delete_epoch() const { return m_buffer_delete_epoch; }
+    // The CPU copy of a buffer object, null when there is none. Whoever changes the data adds one to its version.
+    GLBufferObject* buffer_object(uint32_t id) { return lookup_buffer_fast(id); }
 
     // EGL Emulation API
     uint64_t egl_get_display(uint64_t native_display);

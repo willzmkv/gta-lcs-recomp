@@ -5,6 +5,7 @@
 #include "cpu/dynarmic_core.h"
 #include "cpu/elf_loader.h"
 #include "game/lcs_distance.h"
+#include "game/mesh_borders.h"
 #include "graphics/render_bridge.h"
 
 #include <algorithm>
@@ -12,6 +13,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <iostream>
 #include <mutex>
@@ -432,6 +434,46 @@ struct LcsBatchedFast::Impl {
     bool            logged_arena_overflow = false;
     flicker::Fate   probe_fate = flicker::Fate::Drawn;  // LCS_DIAG_FLICKER
     std::vector<SortEntry> sort_entries;
+
+    // Seams between the world's pieces (mesh_borders.h). LCS_WORLD_SEAMS=steps: how far their open edges go out, in
+    // 1/32767 of the piece; 0 leaves them as the game made them.
+    MeshBorders mesh_borders;
+    std::vector<uint64_t> borders_done; // by vertex buffer: the version that was widened, 0 = not yet
+    size_t borders_left = 0;            // corners still allowed this frame, so an island does not stall one
+
+    void close_seams(lcs::graphics::RenderBridge& rb, uint32_t vbo, uint32_t ibo, uint64_t shader_ptr, const float* m) {
+        static const float s_steps = [] {
+            const char* e = std::getenv("LCS_WORLD_SEAMS");
+            return e && *e ? std::clamp(static_cast<float>(std::atof(e)), 0.0f, 64.0f) : 2.0f;
+        }();
+        if (s_steps <= 0.0f || borders_left == 0 || vbo >= (1u << 20) || !m) return;
+        if (vbo >= borders_done.size()) borders_done.resize(static_cast<size_t>(vbo) + 1024u, 0ULL);
+        auto* vb = rb.buffer_object(vbo);
+        if (!vb || vb->version == borders_done[vbo]) return;
+        const auto* ib = rb.buffer_object(ibo);
+        if (!ib || vb->data.empty() || ib->data.empty()) return;
+
+        const uint32_t num_attrs = *reinterpret_cast<const uint32_t*>(shader_ptr + 0x20ULL);
+        const uint64_t attrs_ptr = *reinterpret_cast<const uint64_t*>(shader_ptr + 0x10ULL);
+        for (uint32_t a = 0; a < num_attrs; ++a) {
+            const uint8_t* ap = reinterpret_cast<const uint8_t*>(attrs_ptr + static_cast<uint64_t>(a) * 0x1CULL);
+            if (*reinterpret_cast<const uint32_t*>(ap + 0x04ULL) != 0u) continue;       // in_position
+            if (*reinterpret_cast<const int32_t*>(ap + 0x08ULL) < 3 ||
+                *reinterpret_cast<const uint32_t*>(ap + 0x0CULL) != 0x1402u) break;     // GL_SHORT
+            const float scale[3] = {std::sqrt(m[0] * m[0] + m[1] * m[1] + m[2] * m[2]),
+                                    std::sqrt(m[4] * m[4] + m[5] * m[5] + m[6] * m[6]),
+                                    std::sqrt(m[8] * m[8] + m[9] * m[9] + m[10] * m[10])};
+            const size_t corners = ib->data.size() / sizeof(uint16_t);
+            if (mesh_borders.widen(vb->data.data(), vb->data.size(), *reinterpret_cast<const uint32_t*>(ap + 0x14ULL),
+                                   *reinterpret_cast<const uint32_t*>(ap + 0x18ULL),
+                                   reinterpret_cast<const uint16_t*>(ib->data.data()), corners, scale, s_steps) != 0u) {
+                ++vb->version;
+            }
+            borders_left -= std::min(borders_left, corners);
+            break;
+        }
+        borders_done[vbo] = vb->version;
+    }
 
     ~Impl() {
 #if defined(LCS_PLATFORM_WINDOWS) || defined(LCS_PLATFORM_LINUX)
@@ -1682,6 +1724,7 @@ struct LcsBatchedFast::Impl {
                     ? *reinterpret_cast<const uint64_t*>(g_dyn_shadow_tex) : 0ULL;
                 const uint32_t env_tex_id = get_tex_gl_id(env_ctex, loading_id);
 
+                borders_left = 30000;
                 sort_entries.clear();
                 if (sort_entries.capacity() < total) sort_entries.reserve(total);
                 uint32_t matched_count = 0;
@@ -1700,6 +1743,7 @@ struct LcsBatchedFast::Impl {
                     const uint32_t vbo = *reinterpret_cast<const uint32_t*>(vb_ptr);
                     const uint32_t ibo = *reinterpret_cast<const uint32_t*>(ib_ptr);
                     if (!vbo || !ibo) continue;
+                    close_seams(rb, vbo, ibo, m.shader_ptr, *reinterpret_cast<const float* const*>(p + 0x18ULL));
 
                     const uint32_t shader_key = sort_by_gl_prog
                         ? *reinterpret_cast<const uint32_t*>(m.shader_ptr + 0xA0ULL) : 0u;
