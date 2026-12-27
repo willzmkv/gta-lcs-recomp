@@ -197,8 +197,11 @@ def check(packages, source):
             else:
                 with zipfile.ZipFile(package) as z:
                     z.extractall(folder)
-            print("[release] %s: %d files" % (os.path.basename(package), len(stage_files(folder))))
-            guard(folder, source)
+            stage = next((d for d, _, files in os.walk(folder) if "RELEASE.json" in files), None)
+            if not stage:
+                c.fail("no RELEASE.json in " + package)
+            print("[release] %s: %d files" % (os.path.basename(package), len(stage_files(stage))))
+            guard(stage, source)
 
 
 def self_test(stage):
