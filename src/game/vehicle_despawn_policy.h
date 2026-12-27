@@ -39,11 +39,4 @@ inline bool should_force_far_despawn(float dist_m, uint8_t created_by, const Veh
     return dist_m > cfg.max_onscreen_dist;
 }
 
-// The game always keeps the last two cars the player drove (CCarCtrl::apCarsToKeep), however far away. One that is
-// abandoned beyond the same distance is let go; its other rules (garages, missions, locked) still apply afterwards.
-inline constexpr uint32_t kVehicleStatusAbandoned = 4;
-inline bool should_release_kept_car(float dist_m, uint8_t created_by, uint32_t status, const VehicleDespawnConfig& cfg) {
-    return status == kVehicleStatusAbandoned && should_force_far_despawn(dist_m, created_by, cfg);
-}
-
 } // namespace lcs::game

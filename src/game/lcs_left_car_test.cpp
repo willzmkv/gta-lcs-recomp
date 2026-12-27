@@ -99,10 +99,15 @@ bool tick_left_car_test(const lcs::cpu::ElfImage& image_game, lcs::cpu::Dynarmic
     if (el >= kIdle && !s_pressed) { s_pressed = true; inp.queue_joy_button_down(0, 3); }  // Triangle: get out
     if (el >= kIdle + 200 && !s_released) { s_released = true; inp.queue_joy_button_up(0, 3); }
 
+    static const bool s_back = std::getenv("LCS_DIAG_LEFT_CAR_BACK") != nullptr;
+    static int s_in = 0;
+    if (s_back && el >= kOut && s_in == 0) { s_in = 1; inp.queue_joy_button_down(0, 3); }
+    if (s_back && el >= kOut + 200 && s_in == 1) { s_in = 2; inp.queue_joy_button_up(0, 3); }
+
     const uint64_t ped = s_ped_fn ? cpu.call_nested(s_ped_fn, {}) : 0;
     if (!ped) return false;
     float away = 0.0f;
-    if (el >= kOut) {
+    if (el >= kOut && !s_back) {
         if (s_start[0] == 0.0f) std::memcpy(s_start, reinterpret_cast<const void*>(veh + 0x40ULL), sizeof(s_start));
         away = std::min(std::fabs(s_far), static_cast<float>((el - kOut) / kStepMs + 1) * kStep);
         alignas(16) static float s_to[4] = {};

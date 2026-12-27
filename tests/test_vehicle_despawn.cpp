@@ -25,14 +25,6 @@ LCS_TEST(non_random_vehicles_are_never_forced) {
     EXPECT_FALSE(should_force_far_despawn(2000.0f, 4, cfg)); // parked
 }
 
-LCS_TEST(kept_car_is_released_only_far_and_abandoned) {
-    const auto cfg = parse_vehicle_despawn_config(nullptr);
-    EXPECT_TRUE(should_release_kept_car(381.0f, kVehicleCreatedRandom, lcs::game::kVehicleStatusAbandoned, cfg));
-    EXPECT_FALSE(should_release_kept_car(379.0f, kVehicleCreatedRandom, lcs::game::kVehicleStatusAbandoned, cfg));
-    EXPECT_FALSE(should_release_kept_car(2000.0f, kVehicleCreatedRandom, 0, cfg));                 // the player's
-    EXPECT_FALSE(should_release_kept_car(2000.0f, 2, lcs::game::kVehicleStatusAbandoned, cfg));               // a mission's
-}
-
 LCS_TEST(env_zero_disables_and_env_one_uses_default) {
     const auto off = parse_vehicle_despawn_config("0");
     EXPECT_FALSE(off.enabled);
