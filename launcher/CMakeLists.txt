@@ -82,7 +82,7 @@ else()
         pkg_get_variable(LCS_WAYLAND_PROTOCOLS_DIR wayland-protocols pkgdatadir)
     endif()
     find_program(LCS_WAYLAND_SCANNER wayland-scanner REQUIRED)
-    find_path(LCS_VULKAN_INCLUDE vulkan/vulkan_core.h HINTS "$ENV{VULKAN_SDK}/include")
+    set(LCS_VULKAN_INCLUDE "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/vulkan-headers/include")
     find_program(LCS_GLSLANG NAMES glslangValidator glslang HINTS "$ENV{VULKAN_SDK}/bin")
 
     set(LCS_WAYLAND_GEN "${CMAKE_CURRENT_BINARY_DIR}/wayland_gen")

@@ -90,7 +90,8 @@ LINUX_DEPS = [
 ]
 # only to compile the launcher itself (--launcher): a release brings it compiled
 LAUNCHER_DEPS = [("fonts", "pc:freetype2 fontconfig", ("libfreetype-dev libfontconfig-dev", "freetype-devel fontconfig-devel",
-                                                       "freetype2 fontconfig"))]
+                                                       "freetype2 fontconfig")),
+                 ("shaders", "glslangValidator", ("glslang-tools", "glslang", "glslang"))]
 
 
 def linux_missing(launcher=False):
