@@ -138,7 +138,19 @@ A meta da auditoria (nenhum quadro acima de 50 ms) continua aberta. O que sobra,
 `LCS_DIAG_AUDIT=1`: apagar a ilha antiga (~90 ms), criar a nova (~58 ms), recarregar num quadro só as
 84 a 86 células do HD World (50 a 62 ms, `first_scene_pending` em `step_streaming`; 39 a 50 ms são a
 criação dos modelos pelo jogo em `ensure_pairs_and_models`, 8 a 10 ms a leitura) e a imagem (~37 ms).
-O quadro seguinte ainda leva 65 a 86 ms. Não medido no Windows.
+O quadro seguinte ainda leva 65 a 86 ms. Não medido num Windows real.
+
+`lcs.exe` pelo Proton (27/12, 1280×720, janela oculta, D3D12 e Vulkan ao mesmo tempo, cache de shaders pronto), quadro
+mais longo com a espera antiga e com a nova, duas execuções de cada:
+
+| Travessia | API | `LCS_STREAM_WAIT_FAST=0` | Padrão |
+|---|---|---|---|
+| Portland → Staunton | D3D12 | 1.257 e 1.504 ms | 471 e 364 ms |
+| Portland → Staunton | Vulkan | 1.233 e 1.505 ms | 491 e 406 ms |
+| Staunton → Portland | D3D12 | 614 e 746 ms | 207 e 220 ms |
+| Staunton → Portland | Vulkan | 583 e 794 ms | 232 e 230 ms |
+
+Na primeira execução, sem cache de shaders, a ida ainda levou 1.177 ms (D3D12) e 1.335 ms (Vulkan).
 
 ## 4. Decisão em vigor: lógica e render numa thread só
 

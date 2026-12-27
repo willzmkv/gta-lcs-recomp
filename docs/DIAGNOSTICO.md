@@ -104,6 +104,23 @@ enquanto o usuário estiver jogando. O rig injeta teclas só na própria janela
 
 **Em jogo:** F3 abre o painel de diagnóstico (desempenho, HD World, posição, direção, armas, veículo, pools); Ctrl+F3 copia `x, y, z, direção` e grava `[F3]` no log.
 
+### 1.1 `lcs.exe` no Linux, pelo Proton
+
+Compila com o llvm-mingw (<https://github.com/mstorsjo/llvm-mingw>, testado com a 20261020) e roda no Proton, em D3D12
+e em Vulkan. Compile num clone separado: o `lcs.exe` é copiado para a raiz do projeto.
+
+```sh
+export LLVM_MINGW=/caminho/do/llvm-mingw
+cmake -S . -B build-win -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE=tools/cross/llvm-mingw.cmake
+ninja -C build-win lcs
+LCS_RENDERER=d3d12 LCS_HIDDEN_WINDOW=1 LCS_BENCHMARK=1 tools/cross/lcs-proton.sh
+```
+
+- O rig `LCS_DIAG_VERIFY` carrega um save: sem nenhum em `gtalcs/userdata`, ele espera para sempre no menu.
+- A primeira execução compila os shaders e engasga mais: para comparar, descarte-a.
+- Um `timeout` encerra o Proton, mas não o `lcs.exe`. Confira se ele fechou antes de rodar de novo.
+- Isto não testa o MSVC, que é o compilador dos jogadores, nem o driver de vídeo do Windows.
+
 ## 2. Tags úteis no log
 
 | Tag | Origem | Conteúdo |

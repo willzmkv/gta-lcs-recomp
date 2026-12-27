@@ -157,7 +157,7 @@ std::string cache_name(const std::string& source, const std::string& extension) 
     const auto date = fs::last_write_time(source, ec).time_since_epoch().count();
     if (ec) return {};
     uint64_t h = 0xcbf29ce484222325ull;
-    for (const char c : source + "|" + std::to_string(size) + "|" + std::to_string(date) + "|" + std::to_string(kCacheVersion))
+    for (const char c : source + "|" + std::to_string(size) + "|" + std::to_string(static_cast<long long>(date)) + "|" + std::to_string(kCacheVersion))
         h = (h ^ static_cast<uint8_t>(c)) * 0x100000001b3ull;
     static const char* hex = "0123456789abcdef";
     std::string name;

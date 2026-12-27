@@ -182,6 +182,11 @@ endif()
 
 # Executable target
 add_executable(lcs ${SOURCES})
+# llvm-mingw (tools/cross/llvm-mingw.cmake): __try, and the libraries MSVC takes from the #pragma comment lines
+if(MINGW)
+    set_source_files_properties(src/cpu/dynarmic_core.cpp PROPERTIES COMPILE_OPTIONS -fms-extensions)
+    target_link_libraries(lcs PRIVATE pdh psapi dwmapi)
+endif()
 
 target_include_directories(lcs PRIVATE
     src

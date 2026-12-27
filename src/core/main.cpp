@@ -1490,9 +1490,11 @@ int main(int argc, char* argv[]) {
     _set_invalid_parameter_handler([](const wchar_t*, const wchar_t*, const wchar_t*, unsigned int, uintptr_t) {
         // Suppress fast-fail on invalid CRT arguments (e.g. POSIX mode flags in fopen)
     });
+#if defined(_MSC_VER)
     _set_thread_local_invalid_parameter_handler([](const wchar_t*, const wchar_t*, const wchar_t*, unsigned int, uintptr_t) {
         // Suppress fast-fail on invalid CRT arguments
     });
+#endif
 #endif
 
     lcs::install_crash_handler();

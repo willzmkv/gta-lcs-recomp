@@ -1,0 +1,20 @@
+# Builds lcs.exe on Linux, to try the Windows version through Proton (docs/DIAGNOSTICO.md, section 1.1).
+# LLVM_MINGW is the folder of https://github.com/mstorsjo/llvm-mingw. Players build with MSVC, not with this.
+if(NOT DEFINED ENV{LLVM_MINGW})
+    message(FATAL_ERROR "Set LLVM_MINGW to the folder of llvm-mingw.")
+endif()
+set(_root "$ENV{LLVM_MINGW}")
+set(CMAKE_SYSTEM_NAME Windows)
+set(CMAKE_SYSTEM_PROCESSOR AMD64)
+set(CMAKE_SYSTEM_VERSION 10.0)
+set(CMAKE_C_COMPILER "${_root}/bin/x86_64-w64-mingw32-clang")
+set(CMAKE_CXX_COMPILER "${_root}/bin/x86_64-w64-mingw32-clang++")
+set(CMAKE_RC_COMPILER "${_root}/bin/x86_64-w64-mingw32-windres")
+set(CMAKE_EXE_LINKER_FLAGS_INIT "-static")
+# Headers that Dynarmic and fmt use without including them
+set(CMAKE_CXX_FLAGS_INIT "-include cstdlib -include vector")
+set(CMAKE_FIND_ROOT_PATH "${_root}/x86_64-w64-mingw32")
+set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
+set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
+set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
+set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)
