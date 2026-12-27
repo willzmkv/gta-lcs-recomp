@@ -1,4 +1,5 @@
 #include "pc_controls.h"
+#include "opposed_keys.h"
 #include "mouse_aim.h"
 #include "input_system.h"
 #include "game/lcs_prompts.h"
@@ -377,10 +378,8 @@ void PCControls::sync_continuous() {
     const bool left  = is_bind_held(m_binds.move_left, m_binds.move_left_alt);
     const bool right = is_bind_held(m_binds.move_right, m_binds.move_right_alt);
 
-    float sx = 0.0f;
+    float sx = opposed_keys_axis(left, right, m_last_side_key);
     float sy = 0.0f;
-    if (right) sx += 1.0f;
-    if (left)  sx -= 1.0f;
 
     if (!m_in_menu && m_in_vehicle) {
         // In a vehicle the lean keys (arrows up / down by default) lean the bike instead of doubling
@@ -492,6 +491,11 @@ void PCControls::on_key_event(int vk, bool down) {
     }
     if (m_vk_held[vk] == down) return;
     m_vk_held[vk] = down;
+
+    if (down) {
+        if (matches_bind(vk, m_binds.move_left, m_binds.move_left_alt)) m_last_side_key = -1;
+        else if (matches_bind(vk, m_binds.move_right, m_binds.move_right_alt)) m_last_side_key = 1;
+    }
 
     if (down && !m_in_menu && !m_in_vehicle && m_options.modern_kb_controls) {
         if (m_options.walk_toggle && matches_bind(vk, m_binds.walk)) {

@@ -143,6 +143,7 @@ private:
     std::array<int, 16> m_pulse_frames{};
     std::array<uint64_t, 16> m_pulse_until_ms{};  // 0 = no timed pulse on that button
 
+    int m_last_side_key = 0;  // Movement left (-1) / right (+1), whichever was pressed last
     bool m_scope_zoom = false;
     bool m_walk_toggled = false;
     bool m_map_requested = false;

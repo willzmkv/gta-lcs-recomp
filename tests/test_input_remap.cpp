@@ -1,4 +1,5 @@
 #include "test_harness.h"
+#include "input/opposed_keys.h"
 #include "input/pad_remap.h"
 
 using namespace lcs::input;
@@ -9,6 +10,14 @@ static constexpr PadRemapContext kClassicVeh{.in_menu = false, .in_cutscene = fa
 static constexpr PadRemapContext kModernFoot{.in_menu = false, .in_cutscene = false, .in_vehicle = false, .modern_layout = true};
 static constexpr PadRemapContext kMenuVeh{.in_menu = true, .in_cutscene = false, .in_vehicle = true, .modern_layout = true};
 static constexpr PadRemapContext kCutsceneVeh{.in_menu = false, .in_cutscene = true, .in_vehicle = true, .modern_layout = true};
+
+LCS_TEST(opposed_keys_last_pressed_wins) {
+    EXPECT_EQ(opposed_keys_axis(false, false, -1), 0.0f);
+    EXPECT_EQ(opposed_keys_axis(true, false, 1), -1.0f);
+    EXPECT_EQ(opposed_keys_axis(false, true, -1), 1.0f);
+    EXPECT_EQ(opposed_keys_axis(true, true, -1), -1.0f);
+    EXPECT_EQ(opposed_keys_axis(true, true, 1), 1.0f);
+}
 
 LCS_TEST(modern_vehicle_l1_r1_look_left_and_right) {
     auto left = remap_physical_pad_mask(kL1, kModernVeh);
