@@ -1,4 +1,15 @@
-# Handoff — estado do projeto em 2026-11-25
+# Handoff — estado do projeto em 2026-12-27
+
+> **2026-12-27, rumo à 1.0.0 (31/12):** o desenvolvimento passou para o Linux (CachyOS); não há mais PC com Windows.
+>
+> - **Windows:** o `lcs.exe` é compilado no Linux e testado pelo Proton, em D3D12 e Vulkan ([DIAGNOSTICO.md §1.1](DIAGNOSTICO.md)).
+> - **GitHub Actions** (`.github/workflows/build.yml`): compila com o MSVC e no Ubuntu, roda os testes unitários e gera os
+>   pacotes. Antes de publicar, baixe-os e rode `python tools/release.py --check ARQUIVOS --game-files PASTA`.
+> - **Compile num clone separado** da pasta do jogo: a compilação copia o executável para a raiz.
+> - **Aberto:** engasgo na troca de ilha (linha 2 da §4), fechamentos de 18/12 (sem dump guardado e sem causa), missões
+>   jogadas do começo ao fim e o teste num PC com Windows real.
+>
+> As §§1 a 3 e 5 são de novembro: os caminhos `D:\` e as regras das junctions valem para aquele PC.
 
 Leia este arquivo antes de qualquer outra coisa. Ele registra onde o trabalho parou,
 o que está compilado agora, o que está aberto e a ordem recomendada para continuar.
@@ -247,15 +258,15 @@ código foi feita depois do `audit4`.** A sessão parou sem resposta final ao us
 | 1 | Stutters ao dirigir (30..175 ms) | **Resolvido no rig (P1, 2026-11-24)** — pior quadro 92..270 → 44 ms, zero > 50 ms; falta confirmação do usuário em jogo | Decode PVRTC síncrono (~14 ms por Mpx, 1 thread) + `CreateCommittedResource` por textura (~0,75 ms cada) na RenderThread | PERFORMANCE.md §3.1 e §5 P1 |
 | 2 | Hitch ao trocar de ilha (400..2300 ms) | **Reduzido 2026-12-27** no Linux (1.105 → 209 a 228 ms na ida, 421 → 190 a 192 ms na volta); meta de 50 ms aberta | `LoadBigBuildingsWhenNeeded` → `LoadLevel` + `LoadAllRequestedModels` síncronos + rajada de 224..850 texturas | PERFORMANCE.md §3.3 |
 | 3 | FPS médio abaixo de 100 com tudo no máximo | **Aberto** | ~11 ms de código guest por quadro em uma única thread (lógica + render serializados) | PERFORMANCE.md §2 e §4 |
-| 4 | Picos do HD World (`step` 68..79 ms; `rebuild` 2..7 ms) | **Aberto** | Leitura/inflate/Fixup de células e reconstrução total do chunk combinado na thread do jogo | HD_WORLD.md §5 |
-| 5 | Carros distantes presos em Shoreside (31 carros a 539..2129 m) | **Aberto** | `PossiblyRemoveVehicle` (0x3b4eb0) não apaga veículo "na tela" — com frustum estendido a 3200 m, quase tudo está na tela | HD_WORLD.md §6 |
+| 4 | Picos do HD World (`step` 68..79 ms; `rebuild` 2..7 ms) | **Tratado em 2026-12-16** (`4a0f578`): leitura em worker e uma reconstrução por quadro | Leitura/inflate/Fixup de células e reconstrução total do chunk combinado na thread do jogo | HD_WORLD.md §5 |
+| 5 | Carros distantes presos em Shoreside (31 carros a 539..2129 m) | **Corrigido em 2026-12-16** (`6c07834`): remoção forçada além de 380 m, mesmo na tela | `PossiblyRemoveVehicle` (0x3b4eb0) não apaga veículo "na tela" — com frustum estendido a 3200 m, quase tudo está na tela | HD_WORLD.md §6 |
 | 6 | LQ de célula vizinha por cima do detalhe perto do jogador (carros "afundados" no chão, Harwood 1147,41) | **Corrigido 2026-11-24** — `LCS_WHD_LQ_RULE=1` (padrão): o LQ que a lista da célula atual omite e cobre com o próprio detalhe sai também das listas vizinhas | O LQ 4756 (r 116 m) estava em 66 listas vizinhas e não na atual | A regra com todas as listas (`=2`) abriu buracos na Red Light District; LQ vizinho × detalhe vizinho ao longe continua sobreposto |
 | 7 | Spawn de carro | Janela de spawn mais larga esvaziou as ruas: **revertida** aos valores do jogo (185/380) | Janela de aceitação de `GenerateOneRandomCar` [130,190]×f | Confirmar com o usuário em jogo |
 | 8 | Nuvens e letreiros de LED acelerados em FPS alto | **Corrigido 2026-11-24** — `CClouds::Update` reescrito com timestep (medido com `LCS_DIAG_CLOUDS`); `CScrollBar::Update` a 30 Hz | Termos por quadro calibrados para 30 FPS | `src/game/lcs_physics_timing.cpp` |
 | 10 | Repetição visível das texturas de chão | **Feito 2026-11-24** — texturas estocásticas (opção `graphics.stochastic_textures`, padrão 1) | — | Falta o usuário avaliar em jogo os modos 1 (SkyGfx) e 2 (contraste preservado) |
 | 11 | Sirene não liga com toque rápido em FPS alto | **Corrigido 2026-11-24** — toque < 233 ms alterna, segurar toca a buzina | Histórico de 8 quadros em `CAutomobile::ProcessControl` | Falta teste do usuário num carro de polícia |
 | 12 | Texturas de chão cintilam ao longe | **Corrigido 2026-11-25** — mipmaps + filtro anisotrópico (`display.aniso`, padrão 16) | Backend D3D12 sem mipmaps e sampler com `MaxAnisotropy = 1` (a opção do menu não fazia nada) | Cadeia gerada no worker a partir do nível 0 só nas texturas que o jogo amostra com filtro `*_MIPMAP_*` (~⅓); `LCS_MIPMAPS=0` / `LCS_ANISO=n` para A/B |
-| 13 | Tarefas "a cada N quadros" rodam FPS/30 vezes mais (spawn, IA, garagens, canhão d'água, lança-chamas, partículas) | **Aberto** | 66 leituras de `CTimer::m_FrameCounter` | [AUDITORIA_30HZ.md](AUDITORIA_30HZ.md): stub por site com gate no tique de 30 Hz |
+| 13 | Tarefas "a cada N quadros" rodam FPS/30 vezes mais (spawn, IA, garagens, canhão d'água, lança-chamas, partículas) | **Feito em 2026-12-16** (`85524cd`, `d17537f`): 54 de 54 pontos; os scripts das missões a 30 Hz são opcionais (`LCS_SCRIPTS_30HZ=1`) | 66 leituras de `CTimer::m_FrameCounter` | [AUDITORIA_30HZ.md](AUDITORIA_30HZ.md): stub por site com gate no tique de 30 Hz |
 | 14 | Save pelo CD trava ("Ver o Mapa" + EULA, lista sem navegação) e abre a tela antiga | **Corrigido 2026-11-25** — o CD abre o menu global em SALVAR (`LCS_SAVE_MENU=0` = tela antiga) | `shownLegalScreen` = 0 (menu ImGui pula a tela legal) bloqueia ↑/↓ no frontend | Falta o usuário gravar um slot de verdade pelo CD |
 | 15 | Câmera do mouse puxa ao centro / trava | **Corrigido 2026-11-25** (mola e giro automático) | `Process_FollowPed_SA` é a câmera de console | "Travando no chão/paredes": reavaliar com o usuário |
 | 16 | Toni empurra carros | **Corrigido 2026-11-25** (medido) | Correção antiga invertida | `LCS_DIAG_PUSH` |
@@ -267,9 +278,9 @@ código foi feita depois do `audit4`.** A sessão parou sem resposta final ao us
 | 22 | Sem efeito de alta velocidade (SA/VCS) | **Feito 2026-11-25, refeito após retorno** | Blur PS2 lia o campo errado; o LCS não tem FOV/tremor por velocidade | `camera.speed_fx`; usuário avaliar o tremor em espaço de tela |
 | 23 | Timers/contadores (Oswald) mal posicionados em 21:9 | **Corrigido 2026-11-25** | Posição do layout mobile (botão 48 ao lado do 25) | `LCS_HUD_TIMERS=0` volta ao mobile |
 | 24 | Mundo e carro do jogador somem em alta velocidade em telas 21:9 | **Corrigido 2026-12-24** (reproduzido e conferido em 3818×1492 e 1920×810, janela oculta, D3D12 e Vulkan; tela cheia real em 3840×1620 não testada) | `Display::C_Frustum::Configure` calcula o ângulo horizontal como ângulo vertical × proporção; passando de 90° o cosseno fica negativo e o teste de esfera descarta tudo que está perto. Em 21:9 basta FOV de 76°, que o efeito de velocidade ultrapassa; em 16:9 seriam 101° | Correção em `lcs_distance.cpp` (`kPatchFrustumSideRva`); reproduzir sempre em 21:9, nunca só em 16:9 |
-| 25 | Costura nas rodas dos carros (alguns pixels onde a textura repete) | **Aberto** (legado) | Texturas ETC1 com REPEAT pedido pelo jogo; decoder ETC1 ok | Pedir print de perto ao usuário (`LCS_DIAG_DRIVE_SIDESHOT` + 4K para comparar) |
-| 27 | Moto desliza/gira ao frear em FPS alto | **Aberto** | Frenagem reta ok; em curva gira ~3× mais | `LCS_DIAG_DRIVE_BIKE` + `_STEER`; próximos candidatos: termos de `CVehicle::ProcessBikeWheel` e as forças sem timestep em 0x4db888 / 0x4dec9c / 0x4ded34 / 0x4deeb8 |
-| 28 | Gotas de chuva na tela não aparecem | **Aberto** | — | `CWeather::AddRain` / partículas 2D; investigar se o render as recebe |
+| 25 | Costura nas rodas dos carros (alguns pixels onde a textura repete) | **Corrigido em 2026-12-01** (`c22f3c6`, `82f554c`) e 2026-12-24 (`ae259ab`, `044fb80`) | Texturas ETC1 com REPEAT pedido pelo jogo; decoder ETC1 ok | Pedir print de perto ao usuário (`LCS_DIAG_DRIVE_SIDESHOT` + 4K para comparar) |
+| 27 | Moto desliza/gira ao frear em FPS alto | **Encerrado**: a aderência e o giro foram corrigidos em 2026-12-01 (`45cdd89`), e o usuário não percebeu mais o defeito | Frenagem reta ok; em curva gira ~3× mais | `LCS_DIAG_DRIVE_BIKE` + `_STEER`; próximos candidatos: termos de `CVehicle::ProcessBikeWheel` e as forças sem timestep em 0x4db888 / 0x4dec9c / 0x4ded34 / 0x4deeb8 |
+| 28 | Gotas de chuva na tela não aparecem | **Feito em 2026-12-16** (`5d1315c`) | — | `CWeather::AddRain` / partículas 2D; investigar se o render as recebe |
 | 29 | Estrada com tracejados amarelos espalhados | **Corrigido 2026-11-25** | `tar_mix*` no estocástico | — |
 | 30 | Modelos piscam em alta velocidade (postes, hidrantes, grevistas do porto) | **Corrigido 2026-12-24** (3840×1620, janela oculta, quatro ruas a 45 m/s, D3D12 e Vulkan: nenhum objeto, carro, pedestre ou prédio ausente até 250 m, fora o que as zonas de visibilidade do jogo escondem; acima de 600 m, uma perda de 3 quadros) | Esferas de visibilidade das células vizinhas deslocadas por engano; lista de entidades visíveis montada para uma tela mais estreita que 21:9; célula recarregada saía da lista; na divisa entre células, as versões de baixo detalhe dos prédios ligavam e desligavam a cada quadro | `LCS_DIAG_FLICKER=1` com `LCS_DIAG_DRIVE_FLY_ROAD`; `LCS_WHD_SPHERE_SHIFT=1` volta ao antigo |
 | 26 | "Brilho estranho" nas docas (825.96,-1105.81) | **Analisado** | Tom laranja/brilho vem do pipeline PS2 (cor + radiosidade da manhã) | Usuário comparar com o pipeline PS2 desligado |
