@@ -3905,9 +3905,9 @@ namespace ui
         g_trainerRow = 0;
         g_mapInit = false;
         triggerViewTransition(1.0f);
+        lcs::game::LCSTrainer::instance().set_user_pause(inGameplay);  // before the menu's sound: it holds what plays now
         if (!wasOpen)
             playMenuSfx(lcs::game::MenuSfx::Confirm);
-        lcs::game::LCSTrainer::instance().set_user_pause(inGameplay);
     }
 
     void debugShowConfigSubTab(int sub_tab, int row)

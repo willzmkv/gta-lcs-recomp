@@ -1,5 +1,6 @@
 #include "game/lcs_trainer.h"
 
+#include "audio/openal_bridge.h"
 #include "cpu/callbacks.h"
 #include "cpu/dynarmic_core.h"
 #include "cpu/elf_loader.h"
@@ -561,6 +562,7 @@ void LCSTrainer::set_user_pause(bool paused) {
     if (m_user_pause_addr) {
         *reinterpret_cast<uint8_t*>(m_user_pause_addr) = paused ? 1 : 0;
     }
+    lcs::audio::OpenALBridge::instance().hold_sources(paused); // the radio, and whatever else is still heard
     // A cutscene's music and dialogue is an MP3 stream that CTimer's user pause does not stop (the
     // game's own pause menu changed the music mode first). It kept playing under the menu, so after
     // a long pause the scene ran on with the audio far ahead or already over. Hold the streams with

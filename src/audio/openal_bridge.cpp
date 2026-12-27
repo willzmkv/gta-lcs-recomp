@@ -421,6 +421,7 @@ void OpenALBridge::al_source_play(uint32_t source) {
         src.total_frames_played = 0;
     }
     src.underran = false;
+    src.held = false;
     src.state = AL_PLAYING;
     static size_t s_play_count = 0;
     if (s_play_count++ < 10) {
@@ -444,11 +445,26 @@ void OpenALBridge::al_source_pause(uint32_t source) {
     it->second.state = AL_PAUSED;
 }
 
+void OpenALBridge::hold_sources(bool hold) {
+    std::lock_guard<std::recursive_mutex> lock(m_mutex);
+    constexpr size_t kFadeInFrames = 441;
+    for (auto& [id, src] : m_sources) {
+        if (hold && src.state == AL_PLAYING && !src.held) {
+            enqueue_fade_tail(src);
+            src.held = true;
+        } else if (!hold && src.held) {
+            src.held = false;
+            src.fade_in_total = src.fade_in_remaining = kFadeInFrames;
+        }
+    }
+}
+
 void OpenALBridge::al_source_stop(uint32_t source) {
     std::lock_guard<std::recursive_mutex> lock(m_mutex);
     auto it = m_sources.find(source);
     if (it == m_sources.end()) return;
-    enqueue_fade_tail(it->second);
+    if (!it->second.held) enqueue_fade_tail(it->second);
+    it->second.held = false;
     it->second.underran = false;
     it->second.state = AL_STOPPED;
     it->second.sample_pos = 0.0;
@@ -586,7 +602,7 @@ void OpenALBridge::mix_samples(int16_t* out_interleaved, size_t frame_count, uin
     }
 
     for (auto& [id, src] : m_sources) {
-        if (src.state != AL_PLAYING || src.queue.empty()) {
+        if (src.state != AL_PLAYING || src.held || src.queue.empty()) {
             continue;
         }
 
@@ -939,6 +955,18 @@ void OpenALBridge::mix_samples(int16_t* out_interleaved, size_t frame_count, uin
         max_pre_limit = std::max(max_pre_limit, std::max(std::abs(fl), std::abs(fr)));
         out_interleaved[i * 2]     = soft_limit(fl);
         out_interleaved[i * 2 + 1] = soft_limit(fr);
+    }
+    // LCS_DIAG_AUDIO_LEVEL=1: level of the mixed sound, twice a second
+    static const bool s_level = std::getenv("LCS_DIAG_AUDIO_LEVEL") != nullptr;
+    if (s_level) {
+        static double s_sum = 0.0;
+        static size_t s_count = 0;
+        for (size_t i = 0; i < frame_count * 2; ++i) s_sum += static_cast<double>(out_interleaved[i]) * out_interleaved[i];
+        if ((s_count += frame_count) >= out_rate / 2) {
+            std::printf("  [AudioLevel] rms=%.0f\n", std::sqrt(s_sum / static_cast<double>(s_count * 2)));
+            s_sum = 0.0;
+            s_count = 0;
+        }
     }
     static const bool s_haptics_log = std::getenv("LCS_DIAG_HAPTICS") != nullptr;
     if (DualSenseHaptics::instance().is_playing() || s_haptics_log) {

@@ -91,6 +91,7 @@ struct ALSource {
     double sample_pos = 0.0;
     bool is_streaming = false;
     bool underran = false;
+    bool held = false; // by hold_sources: still playing for the game, but silent and not advancing
 
     // Smoothing & anti-click envelope state for mixer
     double smoothed_gain_l = -1.0;
@@ -155,6 +156,9 @@ public:
     void al_source_3f(uint32_t source, int param, float v1, float v2, float v3);
     void al_source_play(uint32_t source);
     void al_source_pause(uint32_t source);
+    // While the game is paused under our menu: what plays now goes silent and stays where it is, until hold is
+    // false. Sounds started meanwhile (the menu's) play. The game is not told, so its radio does not skip a track.
+    void hold_sources(bool hold);
     void al_source_stop(uint32_t source);
     void al_source_queue_buffers(uint32_t source, int nb, const uint32_t* buffers);
     void al_source_unqueue_buffers(uint32_t source, int nb, uint32_t* buffers);
