@@ -37,6 +37,10 @@ add_executable(test_mesh_borders test_mesh_borders.cpp)
 target_include_directories(test_mesh_borders PRIVATE "${LCS_SRC_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}")
 add_test(NAME mesh_borders COMMAND test_mesh_borders)
 
+add_executable(test_camera_boom test_camera_boom.cpp)
+target_include_directories(test_camera_boom PRIVATE "${LCS_SRC_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}")
+add_test(NAME camera_boom COMMAND test_camera_boom)
+
 add_executable(test_fixed_rate_30hz test_fixed_rate_30hz.cpp)
 target_include_directories(test_fixed_rate_30hz PRIVATE "${LCS_SRC_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}")
 add_test(NAME fixed_rate_30hz COMMAND test_fixed_rate_30hz)

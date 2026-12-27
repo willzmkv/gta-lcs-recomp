@@ -58,6 +58,7 @@
 #include "game/lcs_subtitles.h"
 #include "game/lcs_prompts.h"
 #include "game/lcs_driveby.h"
+#include "game/lcs_camera_test.h"
 #include "game/lcs_left_car_test.h"
 #include "game/lcs_mission_test.h"
 #include "game/lcs_police_radio.h"
@@ -4806,6 +4807,10 @@ int main(int argc, char* argv[]) {
                                     break;
                                 }
                             }
+                        } else if (s_vstage == 102 && std::getenv("LCS_DIAG_CAMERA")) {
+                            s_vstage = 640; s_vframes = 0;
+                        } else if (s_vstage == 640) {
+                            if (lcs::game::tick_camera_test(image_game, cpu, s_vframes, set_hold_vk, cap_frame)) break;
                         } else if (s_vstage == 102 && std::getenv("LCS_DIAG_MOUSECAM")) {
                             s_vstage = 650; s_vframes = 0;
                         } else if (s_vstage == 650) {

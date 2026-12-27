@@ -3,6 +3,8 @@
 #include "cpu/callbacks.h"
 #include "cpu/dynarmic_core.h"
 #include "cpu/elf_loader.h"
+#include "game/fixed_rate_30hz.h"
+#include "game/near_stub_page.h"
 #include "input/input_system.h"
 #include "settings/settings.h"
 
@@ -11,6 +13,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
+#include <utility>
 
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -39,6 +42,7 @@ constexpr uint64_t kGotProcessLineOfSight = 0x801530ULL;
 constexpr uint64_t kGotCameraProcess      = 0x801978ULL;
 constexpr uint64_t kGotCycleCamUp         = 0x801cc8ULL;
 constexpr uint64_t kGotCycleCamDown       = 0x801cd0ULL;
+constexpr uint64_t kCameraSettled = 0xff;                  // __aim_geom_avoid: the camera is placed, skip the game's
 constexpr uint64_t kGotDoGeometryAvoidance = 0x801bf0ULL;
 constexpr uint64_t kGotEnterFreeAim       = 0x803068ULL;
 constexpr uint64_t kGotSetLockOnTarget    = 0x805230ULL;
@@ -130,6 +134,126 @@ bool LCSFreeAim::is_player_on_foot_with_gun(uint64_t ped) const {
     const uint32_t wtype = *reinterpret_cast<const uint32_t*>(
         ped + kPedWeaponsOffset + static_cast<uint64_t>(slot) * kPedWeaponStride);
     return wtype != 0;
+}
+
+// CWorld::ProcessLineOfSight(from, to, point, entity, buildings, vehicles, peds, objects, dummies, see_through,
+// ignore_some_objects, ...): people do not push the camera. reached: metres until the first thing hit; hit_out: the
+// CColPoint's place (0-2) and normal (5-7).
+bool LCSFreeAim::line_free(const float* from, const float* to, bool vehicles, float& reached, float* hit_out) {
+    alignas(16) float a[4] = {from[0], from[1], from[2], 1.0f}, b[4] = {to[0], to[1], to[2], 1.0f};
+    alignas(16) float hit[24]{};
+    uint64_t entity = 0;
+    // call_nested gives the callee the 64 bytes under the caller's stack; its last five arguments go at their start.
+    auto* stack = reinterpret_cast<uint64_t*>((m_cpu->get_sp() - 64ULL) & ~15ULL);
+    stack[0] = 0;
+    stack[1] = 0;
+    stack[2] = 1;
+    stack[3] = 0;
+    stack[4] = 0;
+    const uint64_t blocked = m_cpu->call_nested(m_fn_line_of_sight,
+        {reinterpret_cast<uint64_t>(a), reinterpret_cast<uint64_t>(b), reinterpret_cast<uint64_t>(hit),
+         reinterpret_cast<uint64_t>(&entity), 1, vehicles ? 1ULL : 0ULL, 0, 1});
+    if ((blocked & 1u) == 0) return true;
+    if (hit_out) std::memcpy(hit_out, hit, 8 * sizeof(float));
+    reached = std::sqrt((hit[0] - a[0]) * (hit[0] - a[0]) + (hit[1] - a[1]) * (hit[1] - a[1]) + (hit[2] - a[2]) * (hit[2] - a[2]));
+    return false;
+}
+
+bool LCSFreeAim::settle_camera(uint64_t cam) {
+    // LCS_CAMERA_BOOM=0: the game's own camera against walls
+    static const bool s_on = [] {
+        const char* e = std::getenv("LCS_CAMERA_BOOM");
+        return !(e && e[0] == '0');
+    }();
+    if (!s_on || !m_cpu || !m_fn_line_of_sight || !m_fn_sphere_test || !m_fn_set_near) return false;
+    if (!cam || cam != get_active_cam()) return false;
+    const uint64_t entity = *reinterpret_cast<const uint64_t*>(cam + 0x250ULL);
+    const bool on_foot = *reinterpret_cast<const int16_t*>(cam + kCamModeOffset) == 4;
+
+    const auto* target = reinterpret_cast<const float*>(cam + 0x13cULL);
+    const auto* wanted = reinterpret_cast<const float*>(cam + 0x20cULL); // the full distance, nothing in the way
+    const float full = std::hypot(wanted[0] - target[0], wanted[1] - target[1], wanted[2] - target[2]);
+    if (!(full > 0.3f) || full > 60.0f) return false;
+    const float beta = *reinterpret_cast<const float*>(cam + kCamBetaOffset);
+    const float alpha = *reinterpret_cast<const float*>(cam + kCamVertAngleOffset);
+    float back[3] = {std::cos(beta) * std::cos(alpha), std::sin(beta) * std::cos(alpha), -std::sin(alpha)};
+    alignas(16) float full_at[4] = {target[0] + back[0] * full, target[1] + back[1] * full, target[2] + back[2] * full, 1.0f};
+
+    // Another camera or a jump: no memory of the last place.
+    const float jump = std::abs(target[0] - m_boom_target[0]) + std::abs(target[1] - m_boom_target[1]) +
+                       std::abs(target[2] - m_boom_target[2]);
+    if (cam != m_boom_cam || entity != m_boom_entity || jump > 8.0f) m_boom.reset();
+    m_boom_cam = cam;
+    m_boom_entity = entity;
+    std::memcpy(m_boom_target, target, sizeof(m_boom_target));
+
+    auto* ignore = reinterpret_cast<uint64_t*>(*reinterpret_cast<const uint64_t*>(m_load_bias + 0x7f9370ULL)); // CWorld::pIgnoreEntity
+    const uint64_t old_ignore = *ignore;
+    *ignore = entity;
+    constexpr float kRoom = 0.32f;
+    const bool vehicles = on_foot;
+    float centre = full, sides = full, at = 0.0f, hit[8]{};
+    bool blocked = !line_free(target, full_at, vehicles, at, hit);
+    if (blocked && !on_foot && hit[7] > 0.7f) {
+        // Looking up from behind a vehicle: along the ground at the usual distance, not through it into the car.
+        const float ground = hit[2] - (hit[5] * (full_at[0] - hit[0]) + hit[6] * (full_at[1] - hit[1])) / hit[7];
+        const float rise = std::clamp((ground + kRoom / hit[7] - target[2]) / full, -0.99f, 0.99f);
+        if (rise > back[2]) {
+            const float flat = std::sqrt(1.0f - rise * rise);
+            back[0] = std::cos(beta) * flat;
+            back[1] = std::sin(beta) * flat;
+            back[2] = rise;
+            for (int k = 0; k < 3; ++k) full_at[k] = target[k] + back[k] * full;
+            // The mouse goes on from here, so moving it back down answers at once.
+            if (m_car_cam_hold_timer > 0.0f) m_car_cam_vert = std::min(m_car_cam_vert, -std::asin(rise) + 0.01f);
+            blocked = !line_free(target, full_at, vehicles, at);
+        }
+    }
+    // Straight behind, and to the four corners of what the camera needs around it.
+    const float side[3] = {-std::sin(beta), std::cos(beta), 0.0f};
+    const float up[3] = {-back[2] * side[1], back[2] * side[0], back[0] * side[1] - back[1] * side[0]};
+    if (blocked) centre = std::max(0.0f, at - kRoom);
+    for (const auto& c : {std::pair{1.0f, 0.6f}, {-1.0f, 0.6f}, {1.0f, -0.6f}, {-1.0f, -0.6f}}) {
+        float to[3];
+        for (int k = 0; k < 3; ++k) to[k] = full_at[k] + (side[k] * c.first + up[k] * c.second) * kRoom;
+        if (!line_free(target, to, vehicles, at)) sides = std::min(sides, std::max(0.0f, at - kRoom));
+    }
+    *ignore = old_ignore;
+    const float length = m_boom.step(full, centre, sides, m_dt_sec);
+
+    auto* source = reinterpret_cast<float*>(cam + kCamSourceOffset);
+    auto* front = reinterpret_cast<float*>(cam + kCamFrontOffset);
+    for (int k = 0; k < 3; ++k) source[k] = target[k] + back[k] * length;
+    // Two rules of the game's own camera: the roof at its fixed place, and never under the water.
+    if (source[0] > 11.0f && source[0] < 91.0f && source[1] > -42.0f && source[1] < -37.5f) source[2] = std::max(source[2], 24.4f);
+    if (m_fn_water_level && target[2] >= -2.0f) {
+        alignas(16) float level[4] = {-6000.0f};
+        if ((m_cpu->call_nested_f(m_fn_water_level, {reinterpret_cast<uint64_t>(level)}, {source[0], source[1], source[2]}) & 1u) != 0) {
+            source[2] = std::max(source[2], level[0]);
+        }
+    }
+    float len = 0.0f;
+    for (int k = 0; k < 3; ++k) {
+        front[k] = target[k] - source[k];
+        len += front[k] * front[k];
+    }
+    len = std::sqrt(std::max(len, 1e-6f));
+    for (int k = 0; k < 3; ++k) front[k] /= len;
+
+    // The near plane (0.9 m) must not cut into what is beside the camera.
+    const uint64_t scene = *reinterpret_cast<const uint64_t*>(m_load_bias + 0x7f9330ULL);
+    const uint64_t rsl_cam = scene ? *reinterpret_cast<const uint64_t*>(scene) : 0;
+    if (rsl_cam) {
+        bool close = length < full - 0.02f;
+        if (!close) {
+            alignas(16) const float at_near[4] = {source[0] + front[0] * 0.9f, source[1] + front[1] * 0.9f, source[2] + front[2] * 0.9f, 1.0f};
+            auto* stack = reinterpret_cast<uint64_t*>((m_cpu->get_sp() - 64ULL) & ~15ULL);
+            stack[0] = stack[1] = 0;
+            close = m_cpu->call_nested_f(m_fn_sphere_test, {reinterpret_cast<uint64_t>(at_near), entity, 1, 0, 0, 0, 0, 0}, {0.75f}) != 0;
+        }
+        m_cpu->call_nested_f(m_fn_set_near, {rsl_cam}, {close ? 0.22f : 0.9f});
+    }
+    return true;
 }
 
 void LCSFreeAim::update_frame_input(bool enabled,
@@ -988,8 +1112,12 @@ bool LCSFreeAim::install(const lcs::cpu::ElfImage& image_game, lcs::cpu::Dynarmi
                     return !(e && e[0] == '0');
                 }();
                 const uint64_t resolve = args[2];
-                if (!s_foot_wall_fix || resolve != 1) return resolve;
                 const uint64_t cam = args[0];
+                if (settle_camera(cam)) {
+                    m_cpu->call_nested(m_load_bias + 0x31393cULL, {cam}); // CCam::GetVectorsReadyForRsl
+                    return kCameraSettled;
+                }
+                if (!s_foot_wall_fix || resolve != 1) return resolve;
                 if (cam && cam == get_active_cam() &&
                     *reinterpret_cast<const int16_t*>(cam + kCamModeOffset) == 4) {
                     return 2; // EFrontResolve::LookAtTargetFromOriginal (stick path)
@@ -1013,11 +1141,11 @@ bool LCSFreeAim::install(const lcs::cpu::ElfImage& image_game, lcs::cpu::Dynarmi
             0xa94107e0u, // 0x20: ldp x0, x1, [sp, #0x10]
             0xa9407bfdu, // 0x24: ldp x29, x30, [sp]
             0x9100c3ffu, // 0x28: add sp, sp, #0x30
-            ldr_x16_rel(0x2c, 0x40),
-            0xd61f0200u, // 0x30: br x16 (orig_DoGeometryAvoidance)
-            0xd503201fu, // 0x34: nop
-            0xd503201fu, // 0x38: nop
-            0xd503201fu, // 0x3c: nop
+            0x7103fc5fu, // 0x2c: cmp w2, #0xff (kCameraSettled)
+            0x54000060u, // 0x30: b.eq +0xc (0x3c)
+            ldr_x16_rel(0x34, 0x40),
+            0xd61f0200u, // 0x38: br x16 (orig_DoGeometryAvoidance)
+            0xd65f03c0u, // 0x3c: ret
         };
         std::memcpy(code, words, sizeof(words));
         auto* lits = reinterpret_cast<uint64_t*>(code + 16);
@@ -1025,6 +1153,48 @@ bool LCSFreeAim::install(const lcs::cpu::ElfImage& image_game, lcs::cpu::Dynarmi
         lits[1] = cb_va;
         cursor += sizeof(words) + 16;
         cursor = (cursor + 15) & ~size_t(15);
+    }
+
+    // 7c. The last step (the CCam::GetVectorsReadyForRsl call) of the vehicle camera, for the same rule against walls.
+    {
+        m_fn_line_of_sight = image_game.find_symbol("_ZN6CWorld18ProcessLineOfSightERK7CVectorS2_R9CColPointRP7CEntitybbbbbbbbb");
+        m_fn_sphere_test = image_game.find_symbol("_ZN6CWorld22TestSphereAgainstWorldE7CVectorfP7CEntitybbbbbbbb");
+        m_fn_set_near = image_game.find_symbol("_Z25RslCameraSetNearClipPlaneP9RslCameraf");
+        m_fn_water_level = image_game.find_symbol("_ZN11CWaterLevel20GetWaterLevelNoWavesEfffPf");
+        const struct { uint64_t site, callback; const char* what; } kSites[] = {
+            {0x318b3cULL, hle.register_function("__cam_car_settle", [this](const uint64_t* args) -> uint64_t {
+                settle_camera(args[0]);
+                return 0;
+            }), "The vehicle camera keeps the game's own wall handling."},
+        };
+        uint8_t* page = alloc_near_stub_page(m_load_bias);
+        for (const auto& s : kSites) {
+            const uint64_t site = m_load_bias + s.site, stub_va = reinterpret_cast<uint64_t>(page);
+            const bool is_call = (*reinterpret_cast<const uint32_t*>(site) >> 26) == 0x25u;
+            const auto branch = page && is_call ? encode_arm64_b(site, stub_va) : std::nullopt;
+            if (!branch) {
+                std::cerr << "  [FreeAim] " << s.what << "\n";
+                continue;
+            }
+            const uint32_t words[10] = {
+                0xa9be7bfdu, // 0x00: stp x29, x30, [sp, #-0x20]!
+                0xf9000be0u, // 0x04: str x0, [sp, #0x10]
+                ldr_x16_rel(0x08, 0x28),
+                0xd63f0200u, // 0x0c: blr x16 (the callback)
+                0xf9400be0u, // 0x10: ldr x0, [sp, #0x10]
+                0xa8c27bfdu, // 0x14: ldp x29, x30, [sp], #0x20
+                ldr_x16_rel(0x18, 0x30),
+                0xd61f0200u, // 0x1c: br x16 (CCam::GetVectorsReadyForRsl)
+                0xd503201fu, 0xd503201fu,
+            };
+            const uint64_t lits[2] = {s.callback, m_load_bias + 0x31393cULL};
+            std::memcpy(page, words, sizeof(words));
+            std::memcpy(page + sizeof(words), lits, sizeof(lits));
+            cpu.invalidate_cache(stub_va, sizeof(words) + sizeof(lits));
+            const uint32_t bl = *branch | 0x80000000u;
+            patch_bytes(site, &bl, sizeof(bl));
+            page += 0x40;
+        }
     }
 
     // 8. CCam::Process_FollowCar_SA(): inject held mouse Beta/VertAngle right at 0x318464

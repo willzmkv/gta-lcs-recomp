@@ -1,5 +1,7 @@
 #pragma once
 
+#include "game/camera_boom.h"
+
 #include <cstdint>
 
 namespace lcs::cpu {
@@ -115,6 +117,14 @@ private:
     uint64_t get_active_cam() const;
     bool is_player_on_foot_with_gun(uint64_t ped) const;
     void react_aimed_ped(uint64_t player);
+
+    // The camera behind Toni or his vehicle, kept clear of walls (camera_boom.h). False when it is not one of those.
+    CameraBoom m_boom;
+    uint64_t m_boom_cam = 0, m_boom_entity = 0;
+    float m_boom_target[3] = {};
+    uint64_t m_fn_line_of_sight = 0, m_fn_sphere_test = 0, m_fn_set_near = 0, m_fn_water_level = 0;
+    bool line_free(const float* from, const float* to, bool vehicles, float& reached, float* hit_out = nullptr);
+    bool settle_camera(uint64_t cam);
 };
 
 } // namespace lcs::game
