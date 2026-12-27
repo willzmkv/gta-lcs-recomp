@@ -1604,6 +1604,9 @@ void LcsDistance::on_pools_initialise_post() {
         apply({
             {0x4f9a64ULL, 0xf101191fu, cars},             // IsVehiclePointerValid: slot > 70 invalid
             {0x4f9ac8ULL, 0xf1011d1fu, cars + 1},         // IsVehiclePointerValid_NotInWorld: slot < 71
+            // DOES_VEHICLE_EXIST (script command 0x573): slot / 2 < 35, inlined. In mission VIC4
+            // JD's car "did not exist" from slot 70 up, and the mission failed as the talk with him ended.
+            {0x40036cULL, 0x71008d1fu, (cars + 1) >> 1},
         });
     }
     if (wanted) {
