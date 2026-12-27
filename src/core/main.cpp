@@ -1811,6 +1811,10 @@ int main(int argc, char* argv[]) {
     if (const char* diag_sub = std::getenv("LCS_DIAG_SUB_LANG"); diag_sub && *diag_sub) {
         lcs::settings::get().game_language = std::clamp(std::atoi(diag_sub), 0, 7);
     }
+    // before the diagnostic timers of LCS_DIAG_AUDIT, which wrap the same calls
+    lcs::game::install_texture_loader_fix(image_game, cpu);
+    lcs::game::install_streamer_wait_fix(image_game, cpu);
+
     // LCS_DIAG_SKIP=distance,memory,worldhd: leave modules out entirely (bisecting render bugs)
     const std::string diag_skip = std::getenv("LCS_DIAG_SKIP") ? std::getenv("LCS_DIAG_SKIP") : "";
     if (diag_skip.find("distance") == std::string::npos) lcs::game::LcsDistance::instance().install(image_game, cpu);
@@ -2017,7 +2021,6 @@ int main(int argc, char* argv[]) {
     volatile uint32_t* audio_sfx_allow = setup_pc_audio_timing_hooks(image_game, cpu);
     lcs::game::install_physics_timing_hooks(image_game, cpu);
     lcs::game::install_volume_settings(image_game);
-    lcs::game::install_texture_loader_fix(image_game, cpu);
     lcs::game::install_shadow_quality(image_game, cpu);
     lcs::game::install_speed_camera(image_game, cpu);
     lcs::game::free_camera::install(image_game, cpu);
@@ -4482,6 +4485,15 @@ int main(int argc, char* argv[]) {
                                     vel[0] = -sn * speed / 50.0f; vel[1] = cs * speed / 50.0f; vel[2] = 0.0f;
                                 });
                                 if (t > 1.0f) s_fl_min_draws = std::min<uint64_t>(s_fl_min_draws, s_last_frame_draws);
+                                static auto s_fl_clock = std::chrono::steady_clock::now();
+                                static double s_fl_worst = 0.0;
+                                const auto fl_now = std::chrono::steady_clock::now();
+                                const double fl_ms = std::chrono::duration<double, std::milli>(fl_now - s_fl_clock).count();
+                                s_fl_clock = fl_now;
+                                if (t > 1.0f) s_fl_worst = std::max(s_fl_worst, fl_ms);
+                                if (t > 0.0f && fl_ms > 40.0) {
+                                    std::cout << "  [DriveFlyHitch] t=" << t << " x=" << px << " y=" << py << " ms=" << fl_ms << "\n";
+                                }
                                 const int q = static_cast<int>(t * 4.0f);
                                 if (q != s_fl_q) {
                                     s_fl_q = q;
@@ -4500,7 +4512,8 @@ int main(int argc, char* argv[]) {
                                 }
                                 s_fl_prev = now_ms;
                                 if (t >= line.seconds) {
-                                    std::cout << "  [DriveFlyResult] speed=" << speed << " min_draws=" << s_fl_min_draws << "\n"
+                                    std::cout << "  [DriveFlyResult] speed=" << speed << " min_draws=" << s_fl_min_draws
+                                              << " worst_ms=" << s_fl_worst << "\n"
                                               << "  [VerifyDone] Drive fly probe complete.\n" << std::flush;
                                     break;
                                 }

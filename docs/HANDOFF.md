@@ -245,7 +245,7 @@ código foi feita depois do `audit4`.** A sessão parou sem resposta final ao us
 | # | Problema | Situação | Causa medida | Detalhe |
 |---|---|---|---|---|
 | 1 | Stutters ao dirigir (30..175 ms) | **Resolvido no rig (P1, 2026-11-24)** — pior quadro 92..270 → 44 ms, zero > 50 ms; falta confirmação do usuário em jogo | Decode PVRTC síncrono (~14 ms por Mpx, 1 thread) + `CreateCommittedResource` por textura (~0,75 ms cada) na RenderThread | PERFORMANCE.md §3.1 e §5 P1 |
-| 2 | Hitch ao trocar de ilha (400..2300 ms) | **Aberto** | `LoadBigBuildingsWhenNeeded` → `LoadLevel` + `LoadAllRequestedModels` síncronos + rajada de 224..850 texturas | PERFORMANCE.md §3.3 |
+| 2 | Hitch ao trocar de ilha (400..2300 ms) | **Reduzido 2026-12-27** no Linux (1.105 → 284 ms na ida, 421 → 197 ms na volta); meta de 50 ms aberta | `LoadBigBuildingsWhenNeeded` → `LoadLevel` + `LoadAllRequestedModels` síncronos + rajada de 224..850 texturas | PERFORMANCE.md §3.3 |
 | 3 | FPS médio abaixo de 100 com tudo no máximo | **Aberto** | ~11 ms de código guest por quadro em uma única thread (lógica + render serializados) | PERFORMANCE.md §2 e §4 |
 | 4 | Picos do HD World (`step` 68..79 ms; `rebuild` 2..7 ms) | **Aberto** | Leitura/inflate/Fixup de células e reconstrução total do chunk combinado na thread do jogo | HD_WORLD.md §5 |
 | 5 | Carros distantes presos em Shoreside (31 carros a 539..2129 m) | **Aberto** | `PossiblyRemoveVehicle` (0x3b4eb0) não apaga veículo "na tela" — com frustum estendido a 3200 m, quase tudo está na tela | HD_WORLD.md §6 |

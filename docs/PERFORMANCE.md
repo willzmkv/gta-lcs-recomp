@@ -120,6 +120,21 @@ modelos/TXDs num quadro), seguido de 224..850 texturas novas (decode + criação
 original mostra tela de carregamento nesse ponto; parte do custo é inerente, mas decode e
 criação de textura são a maior fatia e são paralelizáveis.
 
+**Medido em 2026-12-27** (Linux, Vulkan, 1280×720, janela oculta, carro a 45 m/s entre Portland e
+Staunton): a maior parte do tempo era espera, não trabalho. `lglWaitForStreamerToFinishTasks`
+(0x58731c) para o jogo até as filas esvaziarem, mas o carregador de texturas dormia 1 ms depois de
+cada textura (~600 por travessia), a própria espera dormia 1 ms por volta e cada volta criava e
+apagava só o que cabe num quadro. `install_streamer_wait_fix` (`src/game/lcs_texture_loader.cpp`,
+`LCS_STREAM_WAIT_FAST=0` desliga) tira essas pausas e esses limites só durante a espera. Quadro mais
+longo, uma execução de cada:
+
+| Travessia | Sem a correção | Com a correção |
+|---|---|---|
+| Portland → Staunton | 1.105 ms | 284 ms |
+| Staunton → Portland | 421 ms | 197 ms |
+
+A meta da auditoria (nenhum quadro acima de 50 ms) continua aberta. Não medido no Windows.
+
 ## 4. Decisão em vigor: lógica e render numa thread só
 
 O `libGame.so` móvel tem duas threads: **gGameTickThread** (lógica + gravação de comandos GL
