@@ -113,7 +113,12 @@ uint8_t* alloc_near_stub_page(uint64_t near_va) {
     auto try_alloc = [](uint64_t addr) -> uint8_t* {
         void* p = VirtualAlloc(reinterpret_cast<void*>(addr), 0x1000,
                                MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE);
-        if (p) std::memset(p, 0, 0x1000);
+        if (!p) return nullptr;
+        if (reinterpret_cast<uint64_t>(p) != addr) {  // Linux: a taken address gives a page elsewhere, out of `b`'s reach
+            VirtualFree(p, 0, MEM_RELEASE);
+            return nullptr;
+        }
+        std::memset(p, 0, 0x1000);
         return static_cast<uint8_t*>(p);
     };
     const uint64_t base_aligned = (near_va + 0x1000000ULL) & ~0xffffULL;

@@ -1236,6 +1236,10 @@ void LCSTrainer::install_unlimited_ammo_patch(const lcs::cpu::ElfImage& image_ga
     for (uint64_t probe = (fire + 0x1000000ULL) & ~0xFFFFULL; probe < fire + 0x7000000ULL && !page; probe += 0x10000ULL) {
         page = static_cast<uint8_t*>(VirtualAlloc(reinterpret_cast<void*>(probe), 0x1000,
                                                   MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE));
+        if (page && reinterpret_cast<uint64_t>(page) != probe) {  // Linux: a taken address gives a page elsewhere
+            VirtualFree(page, 0, MEM_RELEASE);
+            page = nullptr;
+        }
     }
     if (!page) {
         std::cerr << "[LCSTrainer] No stub page near libGame; unlimited ammo uses the per-frame fallback.\n";
