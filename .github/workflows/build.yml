@@ -72,6 +72,7 @@ jobs:
       - name: Packages of the system
         run: |
           sudo apt-get update
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers  # Vulkan by software: the launcher's self-test
           python3 - <<'EOF'
           import subprocess, sys
           sys.path.insert(0, "tools")
