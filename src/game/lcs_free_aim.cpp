@@ -174,6 +174,13 @@ bool LCSFreeAim::settle_camera(uint64_t cam) {
     const auto* wanted = reinterpret_cast<const float*>(cam + 0x20cULL); // the full distance, nothing in the way
     const float full = std::hypot(wanted[0] - target[0], wanted[1] - target[1], wanted[2] - target[2]);
     if (!(full > 0.3f) || full > 60.0f) return false;
+    if (on_foot && (m_handback_frames > 0 || (m_active && m_last_view_mode == 11))) {
+        // The first pictures after aiming: the game starts this camera level, the player goes on looking where he was.
+        const float yaw = m_active ? wrap_2pi(m_yaw + kPi) : m_handback_yaw, pitch = m_active ? m_pitch : m_handback_pitch;
+        *reinterpret_cast<float*>(cam + kCamBetaOffset) = *reinterpret_cast<float*>(m_load_bias + 0x811904ULL) = yaw;
+        *reinterpret_cast<float*>(cam + kCamVertAngleOffset) = *reinterpret_cast<float*>(m_load_bias + 0x811900ULL) = pitch;
+        *reinterpret_cast<float*>(cam + kCamVertSpeedOffset) = 0.0f;
+    }
     const float beta = *reinterpret_cast<const float*>(cam + kCamBetaOffset);
     const float alpha = *reinterpret_cast<const float*>(cam + kCamVertAngleOffset);
     float back[3] = {std::cos(beta) * std::cos(alpha), std::sin(beta) * std::cos(alpha), -std::sin(alpha)};
@@ -240,6 +247,8 @@ bool LCSFreeAim::settle_camera(uint64_t cam) {
     len = std::sqrt(std::max(len, 1e-6f));
     for (int k = 0; k < 3; ++k) front[k] /= len;
 
+    if (on_foot) blend_cameras(cam, 11);
+
     // The near plane (0.9 m) must not cut into what is beside the camera.
     const uint64_t scene = *reinterpret_cast<const uint64_t*>(m_load_bias + 0x7f9330ULL);
     const uint64_t rsl_cam = scene ? *reinterpret_cast<const uint64_t*>(scene) : 0;
@@ -254,6 +263,53 @@ bool LCSFreeAim::settle_camera(uint64_t cam) {
         m_cpu->call_nested_f(m_fn_set_near, {rsl_cam}, {close ? 0.22f : 0.9f});
     }
     return true;
+}
+
+// Where the last picture was taken from (TheCamera's matrix), from Toni's place.
+bool LCSFreeAim::drawn_view(uint64_t ped, CameraBlend::View& out) const {
+    if (!ped || !m_the_camera) return false;
+    const auto* m = reinterpret_cast<const float*>(m_the_camera);
+    const auto* p = reinterpret_cast<const float*>(ped + kPedPosOffset);
+    for (int k = 0; k < 3; ++k) out.pos[k] = m[12 + k] - p[k];
+    out.yaw = std::atan2(m[5], m[4]);
+    out.pitch = std::asin(std::clamp(m[6], -1.0f, 1.0f));
+    return true;
+}
+
+// The last step of the new camera, with its place in Source and Front. from_mode: the camera it takes over from.
+void LCSFreeAim::blend_cameras(uint64_t cam, int16_t from_mode) {
+    // LCS_AIM_BLEND=0: the game's own cut
+    static const bool s_on = [] {
+        const char* e = std::getenv("LCS_AIM_BLEND");
+        return !(e && e[0] == '0');
+    }();
+    const uint64_t ped = get_player_ped();
+    if (!s_on || !cam || cam != get_active_cam() || !ped) return;
+    auto* source = reinterpret_cast<float*>(cam + kCamSourceOffset);
+    auto* front = reinterpret_cast<float*>(cam + kCamFrontOffset);
+    const auto* p = reinterpret_cast<const float*>(ped + kPedPosOffset);
+    CameraBlend::View to{{source[0] - p[0], source[1] - p[1], source[2] - p[2]},
+                         std::atan2(front[1], front[0]), 0.0f};
+    to.pitch = std::atan2(front[2], std::hypot(front[0], front[1]));
+    if (m_last_view_mode == from_mode) {
+        // Not across a cut or a teleport.
+        const auto& f = m_last_view.pos;
+        if (std::hypot(f[0] - to.pos[0], f[1] - to.pos[1], f[2] - to.pos[2]) < 6.0f) m_aim_blend.start(m_last_view, to);
+        m_last_view_mode = -1;
+        // CCamera::Process, right after this, moves between the cameras itself for 0.35 s on the way out, without looking
+        // at walls: as if that time were over (start +0xb0, duration +0xb4, CTimer::m_snTimeInMilliseconds).
+        if (*reinterpret_cast<const uint8_t*>(m_the_camera + 0xa1ULL) != 0) {
+            const uint64_t clock = *reinterpret_cast<const uint64_t*>(m_load_bias + 0x7f9208ULL);
+            *reinterpret_cast<uint32_t*>(m_the_camera + 0xb0ULL) = *reinterpret_cast<const uint32_t*>(clock) -
+                *reinterpret_cast<const uint32_t*>(m_the_camera + 0xb4ULL) - 1u;
+        }
+    }
+    if (!m_aim_blend.active()) return;
+    const auto v = m_aim_blend.step(to, m_dt_sec);
+    for (int k = 0; k < 3; ++k) source[k] = p[k] + v.pos[k];
+    front[0] = std::cos(v.pitch) * std::cos(v.yaw);
+    front[1] = std::cos(v.pitch) * std::sin(v.yaw);
+    front[2] = std::sin(v.pitch);
 }
 
 void LCSFreeAim::update_frame_input(bool enabled,
@@ -508,6 +564,7 @@ bool LCSFreeAim::install(const lcs::cpu::ElfImage& image_game, lcs::cpu::Dynarmi
         if (m_active) {
             // FollowPed_SA uses Front = -cos/sin(Beta), which is pi radians opposite AimWeapon m_yaw.
             m_handback_yaw = wrap_2pi(m_yaw + kPi);
+            m_handback_pitch = m_pitch;
             m_handback_frames = 4;
             m_active = false;
         }
@@ -586,7 +643,9 @@ bool LCSFreeAim::install(const lcs::cpu::ElfImage& image_game, lcs::cpu::Dynarmi
         *reinterpret_cast<uint32_t*>(ch + 0x20ULL) = 0xffffffffu;
         *reinterpret_cast<uint64_t*>(ch + 0x28ULL) = dummy;
 
-        if (cam) {
+        // Only the aiming camera takes these angles. For a frame the one behind Toni is still the active camera: given
+        // them, with its memory cleared, it looked level for that frame before the aiming camera came in.
+        if (cam && *reinterpret_cast<const int16_t*>(cam + kCamModeOffset) != 4) {
             *reinterpret_cast<uint8_t*>(cam + kCamResetStaticsOffset) = 1;
             *reinterpret_cast<float*>(cam + kCamVertAngleOffset) = m_pitch;
             *reinterpret_cast<float*>(cam + kCamBetaOffset) = wrap_2pi(m_yaw);
@@ -853,9 +912,16 @@ bool LCSFreeAim::install(const lcs::cpu::ElfImage& image_game, lcs::cpu::Dynarmi
                             *reinterpret_cast<uint64_t*>(ped + kPedTargetEntity) = dummy;
                         }
                     }
-                    *reinterpret_cast<uint8_t*>(cam + kCamResetStaticsOffset) = 1;
-                    *reinterpret_cast<float*>(cam + kCamVertAngleOffset) = m_pitch;
-                    *reinterpret_cast<float*>(cam + kCamBetaOffset) = wrap_2pi(m_yaw);
+                    if (*reinterpret_cast<const int16_t*>(cam + kCamModeOffset) != 4) {
+                        *reinterpret_cast<uint8_t*>(cam + kCamResetStaticsOffset) = 1;
+                        *reinterpret_cast<float*>(cam + kCamVertAngleOffset) = m_pitch;
+                        *reinterpret_cast<float*>(cam + kCamBetaOffset) = wrap_2pi(m_yaw);
+                    } else if (m_mouse_look_mode) {
+                        // The one frame before the aiming camera: still the mouse's, so the console's springs stay off.
+                        *reinterpret_cast<uint8_t*>(m_load_bias + kCamUseMouse3rdRva) = 1;
+                        m_forced_mouse_3rd = true;
+                        if (m_ped_mouse_flag_va) *reinterpret_cast<uint8_t*>(m_ped_mouse_flag_va) = 1;
+                    }
                     return 0;
                 }
             } else if (ped && (!m_enabled || !m_want_aim) &&
@@ -988,6 +1054,8 @@ bool LCSFreeAim::install(const lcs::cpu::ElfImage& image_game, lcs::cpu::Dynarmi
             if (m_ped_mouse_flag_va) *reinterpret_cast<uint8_t*>(m_ped_mouse_flag_va) = 0;
             const uint64_t cam = get_active_cam();
             if (!cam) return 0;
+            m_last_view_mode = drawn_view(get_player_ped(), m_last_view) ? *reinterpret_cast<const int16_t*>(cam + kCamModeOffset) : int16_t{-1};
+            if (m_last_view_mode != 11 && m_last_view_mode != 4) m_aim_blend.stop();
 
             // Keep CTimeCycle's indoor CamNoRain/PlayerNoRain FarClip ramp (+0x2bdc) and
             // ExtraColour state consistent between FollowPed and AimWeapon inside interiors/safehouses.
@@ -1155,7 +1223,8 @@ bool LCSFreeAim::install(const lcs::cpu::ElfImage& image_game, lcs::cpu::Dynarmi
         cursor = (cursor + 15) & ~size_t(15);
     }
 
-    // 7c. The last step (the CCam::GetVectorsReadyForRsl call) of the vehicle camera, for the same rule against walls.
+    // 7c. The last step (the CCam::GetVectorsReadyForRsl call) of the vehicle camera, for the same rule against walls,
+    //     and of the aiming camera, for the way into it.
     {
         m_fn_line_of_sight = image_game.find_symbol("_ZN6CWorld18ProcessLineOfSightERK7CVectorS2_R9CColPointRP7CEntitybbbbbbbbb");
         m_fn_sphere_test = image_game.find_symbol("_ZN6CWorld22TestSphereAgainstWorldE7CVectorfP7CEntitybbbbbbbb");
@@ -1166,6 +1235,10 @@ bool LCSFreeAim::install(const lcs::cpu::ElfImage& image_game, lcs::cpu::Dynarmi
                 settle_camera(args[0]);
                 return 0;
             }), "The vehicle camera keeps the game's own wall handling."},
+            {0x3172c8ULL, hle.register_function("__cam_aim_blend", [this](const uint64_t* args) -> uint64_t {
+                blend_cameras(args[0], 4);
+                return 0;
+            }), "The aiming camera keeps the game's own cut."},
         };
         uint8_t* page = alloc_near_stub_page(m_load_bias);
         for (const auto& s : kSites) {

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "game/camera_blend.h"
 #include "game/camera_boom.h"
 
 #include <cstdint>
@@ -91,6 +92,7 @@ private:
 
     int m_handback_frames = 0;
     float m_handback_yaw = 0.0f;
+    float m_handback_pitch = 0.0f;
     float m_car_cam_beta = 0.0f;
     float m_car_cam_vert = 0.0f;
     float m_car_cam_hold_timer = 0.0f;
@@ -125,6 +127,13 @@ private:
     uint64_t m_fn_line_of_sight = 0, m_fn_sphere_test = 0, m_fn_set_near = 0, m_fn_water_level = 0;
     bool line_free(const float* from, const float* to, bool vehicles, float& reached, float* hit_out = nullptr);
     bool settle_camera(uint64_t cam);
+
+    // Between the camera behind Toni and the aiming one, both ways (camera_blend.h).
+    CameraBlend m_aim_blend;
+    CameraBlend::View m_last_view{};   // of the last picture
+    int16_t m_last_view_mode = -1;
+    bool drawn_view(uint64_t ped, CameraBlend::View& out) const;
+    void blend_cameras(uint64_t cam, int16_t from_mode);
 };
 
 } // namespace lcs::game
