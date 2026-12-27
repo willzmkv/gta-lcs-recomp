@@ -1,0 +1,100 @@
+# Builds what a player's PC builds, with the compilers players have, and makes the packages of a release.
+#
+# The game's files are not here, so nothing is played and release.py runs with --unchecked: before publishing, download the
+# packages and run `python tools/release.py --check FILES --game-files DIR` on a PC that has the .apk and the .ipa.
+# The built game is never uploaded: players build it from their own copies.
+name: build
+
+on:
+  push:
+    branches: [main, "feature/**"]
+    paths: ["src/**", "launcher/**", "third_party/**", "tests/**", "tools/**", "CMakeLists.txt", "VERSION", ".github/workflows/build.yml"]
+  pull_request:
+    paths: ["src/**", "launcher/**", "third_party/**", "tests/**", "tools/**", "CMakeLists.txt", "VERSION", ".github/workflows/build.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Visual Studio 2022 and the newest one: tools/setup_vs.py and players' PCs may have either
+  windows-game:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - name: The game, as the launcher builds it
+        run: python tools/build.py
+      - name: What it loads
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
+          $dumpbin = Get-ChildItem "$vs\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" | Select-Object -Last 1
+          $dlls = & $dumpbin /dependents lcs.exe
+          $dlls
+          if ($dlls -match 'vcruntime|msvcp|api-ms-win-crt') { "::error::lcs.exe needs the Visual C++ runtime"; exit 1 }
+
+  windows-package:
+    runs-on: windows-2022
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - name: Unit tests
+        shell: pwsh
+        run: |
+          cmake -S tests -B build/tests
+          if ($LASTEXITCODE) { exit 1 }
+          cmake --build build/tests --config Release --parallel
+          if ($LASTEXITCODE) { exit 1 }
+          ctest --test-dir build/tests -C Release --output-on-failure
+      - name: Packages
+        run: python tools/release.py --unchecked
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages-windows
+          path: |
+            build/dist/LCS-Recomp-*
+          if-no-files-found: error
+
+  # 24.04: the AppImage runs on systems with its glibc (2.39) or a newer one
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Packages of the system
+        run: |
+          sudo apt-get update
+          python3 - <<'EOF'
+          import subprocess, sys
+          sys.path.insert(0, "tools")
+          import build
+          missing = build.linux_missing(launcher=True)
+          print(missing, flush=True)
+          if missing:
+              sys.exit(subprocess.call(build.packages_command(missing, "sudo")))
+          EOF
+      - name: The game, as the launcher builds it
+        run: python3 tools/build.py
+      - name: Unit tests
+        run: |
+          cmake -S tests -B build/tests -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/tests
+          ctest --test-dir build/tests --output-on-failure
+      - name: Packages
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: python3 tools/release.py --unchecked
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages-linux
+          path: |
+            build/dist/LCS-Recomp-*
+          if-no-files-found: error

@@ -2,6 +2,7 @@
 """Makes the download players get: the launcher, this port's source and a small Python - never a file of the game.
 
     python tools/release.py [--ref HEAD] [--out DIR] [--no-single-exe]
+    python tools/release.py --check FILE... [--game-files DIR]    compares finished packages with the game's files
 
 The launcher builds the game on the player's PC from their own Android and iPad copies, so there is no lcs.exe in it.
 Writes to build/dist/:
@@ -15,6 +16,8 @@ On Linux, with the launcher built on this system (it uses the system's Python):
 The files come from git (--ref), not from the working folder, and only those in INCLUDE. The launcher is compiled from
 them. Everything is compared with the .ipa and the .apk on this PC (--game-files: the folder that has them, or
 the list of their files that --list-game-files wrote on another PC): one identical file stops the release.
+GitHub's machines don't have those files (.github/workflows/build.yml): --unchecked makes the packages without the
+comparison, and --check does it afterwards, on a PC that has them. Never publish a package that didn't pass it.
 Standard library only.
 """
 import argparse
@@ -27,6 +30,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import tempfile
 import time
 import zipfile
 import zlib
@@ -158,8 +162,8 @@ def game_files(source):
 
 def guard(stage, source):
     """No file of the game: not by name, not a program for another processor, not the same bytes as one in the .ipa / .apk."""
-    game = game_files(source)
-    if len(game) < 100:
+    game = game_files(source) if source else {}
+    if source and len(game) < 100:
         c.fail("not a list of the game's files: " + source)
     problems = []
     for rel in stage_files(stage):
@@ -176,7 +180,25 @@ def guard(stage, source):
             problems.append(rel + ": the built game")
     if problems:
         c.fail("refused:\n  " + "\n  ".join(problems))
-    print("[release] compared with %d files of the game: none in the package" % len(game))
+    print("[release] compared with %d files of the game: none in the package" % len(game) if source else
+          "[release] NOT compared with the game's files: run --check on the packages before publishing them")
+
+
+def check(packages, source):
+    """guard() on finished packages: the .zip, the single .exe (a zip after the launcher) and the .AppImage."""
+    for package in packages:
+        with tempfile.TemporaryDirectory() as folder:
+            if package.endswith(".AppImage"):
+                image = os.path.join(folder, "package.AppImage")
+                shutil.copyfile(package, image)
+                os.chmod(image, 0o755)
+                subprocess.run([image, "--appimage-extract"], cwd=folder, check=True, stdout=subprocess.DEVNULL)
+                os.remove(image)
+            else:
+                with zipfile.ZipFile(package) as z:
+                    z.extractall(folder)
+            print("[release] %s: %d files" % (os.path.basename(package), len(stage_files(folder))))
+            guard(folder, source)
 
 
 def self_test(stage):
@@ -218,7 +240,12 @@ def main():
     ap.add_argument("--no-single-exe", action="store_true")
     ap.add_argument("--game-files", default=c.ROOT, metavar="DIR_OR_LIST")
     ap.add_argument("--list-game-files", metavar="FILE", help="only writes the list for --game-files on another PC")
+    ap.add_argument("--unchecked", action="store_true", help="without the game's files; --check must follow")
+    ap.add_argument("--check", nargs="+", metavar="PACKAGE", help="only compares finished packages with the game's files")
     a = ap.parse_args()
+    if a.check:
+        check(a.check, os.path.abspath(a.game_files))
+        return
     if a.list_game_files:
         with open(a.list_game_files, "w", encoding="utf-8") as f:
             json.dump([[size, crc, name] for (size, crc), name in game_files(os.path.abspath(a.game_files)).items()], f)
@@ -240,7 +267,7 @@ def main():
     listed = sorted(stage_files(stage) + ["RELEASE.json"])
     with open(os.path.join(stage, "RELEASE.json"), "w", encoding="utf-8") as f:
         json.dump({"version": version, "repository": REPOSITORY, "commit": commit, "files": listed}, f, indent=0)
-    guard(stage, os.path.abspath(a.game_files))
+    guard(stage, "" if a.unchecked else os.path.abspath(a.game_files))
     self_test(stage)
     files = stage_files(stage)
     # one date for every file, a day before the commit's: in the past in every time zone, or the build would start over
