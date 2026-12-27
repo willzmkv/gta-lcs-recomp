@@ -1383,6 +1383,36 @@ void install_physics_timing_hooks(const lcs::cpu::ElfImage& image_game, lcs::cpu
                 ++slot; ++installed;
             }
             std::cout << "  - Applied 30 Hz particle animation & exhaust smoke sites: " << installed << "/6.\n";
+
+            // 12d. No exhaust smoke from a vehicle nobody drives (status 4, abandoned): the game never clears the
+            //      engine flag when its driver gets out. Runs before the 30 Hz gate; x19 = vehicle at both sites.
+            size_t parked = 0;
+            for (const auto& gs : {kGateSites[1], kGateSites[3]}) {
+                const uint64_t site_va = load_bias + gs.site_rva;
+                const uint64_t stub_va = page_va + slot * 32ULL;
+                const uint32_t cur = *reinterpret_cast<const uint32_t*>(site_va);
+                if ((cur >> 26) != 0x05u) continue;  // the gate above is not in place
+                const int64_t gate_off = static_cast<int64_t>(static_cast<int32_t>(cur << 6) >> 6) * 4;
+                const auto b_stub = encode_arm64_b(site_va, stub_va);
+                const auto b_gate = encode_arm64_b(stub_va + 0x10ULL, site_va + static_cast<uint64_t>(gate_off));
+                const auto b_skip = encode_arm64_b(stub_va + 0x14ULL, load_bias + gs.skip_rva);
+                if (!b_stub || !b_gate || !b_skip) continue;
+                const uint32_t w[8] = {
+                    0xb9405a68u, // 0x00: ldr  w8, [x19, #0x58]
+                    0x53042108u, // 0x04: ubfx w8, w8, #4, #5 (status)
+                    0x7100111fu, // 0x08: cmp  w8, #4
+                    0x54000040u, // 0x0c: b.eq 0x14
+                    *b_gate,     // 0x10: b    30 Hz gate
+                    *b_skip,     // 0x14: b    skip_va
+                    0xd503201fu, 0xd503201fu,
+                };
+                std::memcpy(ppage + slot * 32ULL, w, sizeof(w));
+                cpu.invalidate_cache(stub_va, sizeof(w));
+                const uint32_t pw = *b_stub;
+                patch_bytes(cpu, site_va, &pw, sizeof(pw));
+                ++slot; ++parked;
+            }
+            std::cout << "  - Applied no exhaust smoke from abandoned vehicles: " << parked << "/2.\n";
         }
     }
 #else

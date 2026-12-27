@@ -1903,9 +1903,31 @@ uint64_t LcsDistance::on_get_largest_lod_post(uint64_t model_info, uint32_t orig
     return static_cast<uint64_t>(out_bits);
 }
 
+// Lets go of the player's last two cars once they are far away (vehicle_despawn_policy.h).
+static void release_far_kept_cars(uint64_t bias) {
+    static const VehicleDespawnConfig s_cfg = parse_vehicle_despawn_config(std::getenv("LCS_FAR_VEH_DESPAWN"));
+    constexpr uint64_t kCarsToKeepRva = 0x87a0f8ULL;  // apCarsToKeep[2]
+    constexpr uint64_t kCurrAreaRva = 0x855024ULL;    // CGame::currArea: interiors lie far from the street outside
+    constexpr uint64_t kPlayersRva = 0x872630ULL, kPlayerInFocusRva = 0x8727d0ULL;
+    if (!s_cfg.enabled || *reinterpret_cast<const uint32_t*>(bias + kCurrAreaRva) != 0) return;
+    const uint64_t player = bias + kPlayersRva + *reinterpret_cast<const uint8_t*>(bias + kPlayerInFocusRva) * 0x1a0ULL;
+    const uint64_t ped = *reinterpret_cast<const uint64_t*>(player);
+    if (!ped) return;
+    const float* p = reinterpret_cast<const float*>(ped + 0x40ULL);
+    auto* kept = reinterpret_cast<uint64_t*>(bias + kCarsToKeepRva);
+    for (int i = 0; i < 2; ++i) {
+        if (!kept[i]) continue;
+        const float* c = reinterpret_cast<const float*>(kept[i] + 0x40ULL);
+        const uint32_t status = (*reinterpret_cast<const uint32_t*>(kept[i] + 0x58ULL) >> 4) & 0x1fu;
+        const uint8_t created_by = *reinterpret_cast<const uint8_t*>(kept[i] + 0x2ccULL);
+        if (should_release_kept_car(std::hypot(c[0] - p[0], c[1] - p[1]), created_by, status, s_cfg)) kept[i] = 0;
+    }
+}
+
 void LcsDistance::on_scan_world_pre() {
     m_vw_patched = false;
     if (!m_load_bias) return;
+    release_far_kept_cars(m_load_bias);
     const uint64_t cam_ptr = *reinterpret_cast<const uint64_t*>(m_load_bias + kGotCameraRva);
     const uint64_t rsl_cam = cam_ptr ? *reinterpret_cast<const uint64_t*>(cam_ptr + 0xae0ULL) : 0ULL;
     if (!rsl_cam) return;

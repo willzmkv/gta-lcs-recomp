@@ -57,6 +57,7 @@
 #include "game/lcs_subtitles.h"
 #include "game/lcs_prompts.h"
 #include "game/lcs_driveby.h"
+#include "game/lcs_left_car_test.h"
 #include "game/lcs_mission_test.h"
 #include "game/lcs_police_radio.h"
 #include "game/lcs_rain_droplets.h"
@@ -4522,7 +4523,14 @@ int main(int argc, char* argv[]) {
                                     break;
                                 }
                             }
-                            if (s_vframes == 150 && !std::getenv("LCS_DIAG_DRIVE_TAXI") && !std::getenv("LCS_DIAG_DRIVE_FLY")) {
+                            static const bool s_left_car = std::getenv("LCS_DIAG_LEFT_CAR") != nullptr;
+                            if (s_left_car && s_vframes >= 150) {
+                                if (!s_veh || lcs::game::tick_left_car_test(image_game, cpu, s_veh, game_ms())) {
+                                    std::cout << "  [VerifyDone] Left car probe complete.\n" << std::flush;
+                                    break;
+                                }
+                            }
+                            if (s_vframes == 150 && !s_left_car && !std::getenv("LCS_DIAG_DRIVE_TAXI") && !std::getenv("LCS_DIAG_DRIVE_FLY")) {
                                 if (!s_veh || !s_in_vehicle_ctx) {
                                     std::cout << "  [VerifyDone] Drive probe: not in a vehicle.\n" << std::flush;
                                     break;
@@ -4645,7 +4653,7 @@ int main(int argc, char* argv[]) {
                                     {
                                         static int s_turn_q = -1;
                                         const int q = static_cast<int>(te / 50u);
-                                        if (q != s_turn_q && q <= 8) {
+                                        if (q != s_turn_q && (q <= 8 || q % 4 == 0)) {
                                             s_turn_q = q;
                                             std::cout << "  [DriveTurnSteer] t_ms=" << te << " steer_angle="
                                                       << *reinterpret_cast<const float*>(s_veh + 0x2c0ULL)
