@@ -4649,7 +4649,9 @@ int main(int argc, char* argv[]) {
                                             s_turn_q = q;
                                             std::cout << "  [DriveTurnSteer] t_ms=" << te << " steer_angle="
                                                       << *reinterpret_cast<const float*>(s_veh + 0x2c0ULL)
-                                                      << " turned_deg=" << s_turn_deg << "\n";
+                                                      << " turned_deg=" << s_turn_deg << " kmh=" << v << " sideways_kmh="
+                                                      << (m[0] * vv[0] + m[1] * vv[1] + m[2] * vv[2]) * 50.0f * 3.6f
+                                                      << " up_z=" << m[10] << (s_in_vehicle_ctx ? "" : " (fell off)") << "\n";
                                         }
                                     }
                                     static const uint32_t s_turn_ms = std::getenv("LCS_DIAG_DRIVE_TURN_MS") ? static_cast<uint32_t>(std::atoi(std::getenv("LCS_DIAG_DRIVE_TURN_MS"))) : 1500u;

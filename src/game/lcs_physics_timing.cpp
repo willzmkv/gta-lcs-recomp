@@ -229,6 +229,7 @@ void install_physics_timing_hooks(const lcs::cpu::ElfImage& image_game, lcs::cpu
         float handbrake_lim_car;
         float steer_thresh;
         float bike_lim;
+        float bike_handbrake_grip;
     };
     const uint64_t phys_state_va = base_addr + 0x1e00ULL;
     auto* phys_state = reinterpret_cast<RollResState*>(base + 0x1e00ULL);
@@ -239,6 +240,8 @@ void install_physics_timing_hooks(const lcs::cpu::ElfImage& image_game, lcs::cpu
     phys_state->handbrake_lim_car = 1.28f; // Rear R1 handbrake drift allows breaking traction smoothly
     phys_state->steer_thresh = 0.005f;
     phys_state->bike_lim = 0.82f;          // Motorcycle wheel brake lock cap (prevents rear spinout/endo flip)
+    phys_state->bike_handbrake_grip = 0.7f; // Of the rear tyre locked by the handbrake: the tail comes round before the bike stops
+    if (const char* e = std::getenv("LCS_PHYS_BIKE_HANDBRAKE")) phys_state->bike_handbrake_grip = static_cast<float>(std::atof(e));
 
     // Each fix below can be turned off on its own (=0) to A/B it in the rig.
     auto fix_on = [](const char* name) { const char* e = std::getenv(name); return !(e && e[0] == '0'); };
@@ -688,6 +691,9 @@ void install_physics_timing_hooks(const lcs::cpu::ElfImage& image_game, lcs::cpu
 
     // 4. Locked-wheel longitudinal brake clamp in CVehicle::ProcessBikeWheel (0x4f7db8):
     //    Replaces unclamped `s6 = s1 (-fwd_speed / step)` with `clamp(s1, -lim, +lim)` (`lim = min(s9, 0.82*s10)`).
+    //    The rear wheel under the handbrake keeps the game's impulse, with bike_handbrake_grip of the grip: clamped
+    //    like the rest, or with all of the grip, it stopped the bike before the tail came round.
+    //    (LCS_PHYS_BIKE_HANDBRAKE=grip, 0 = clamped as the others)
     {
         const uint64_t patch_va = load_bias + kBikeLockPatchRva;
         static constexpr uint32_t kExpected[4] = {0x1e204180u, 0x1e204026u, 0x52800068u, 0xb9000388u};
@@ -696,26 +702,34 @@ void install_physics_timing_hooks(const lcs::cpu::ElfImage& image_game, lcs::cpu
         if (std::memcmp(actual, kExpected, sizeof(kExpected)) == 0) {
             const uint64_t stub_va = base_addr + cursor;
             auto* code = reinterpret_cast<uint32_t*>(base + cursor);
-            // Inputs live: s1=-fwd_speed/step, s9=brake_imp, s10=grip_lim, s12=lat_imp, x28=&state.
+            // Inputs live: s1=-fwd_speed/step, s9=brake_imp, s10=grip_lim, s12=lat_imp, x19=bike, w20=wheel, x28=&state.
             // Scratch: x9, w8, s2, s3. Exits to kBikeLockRetRva with s0=s12, s6=clamped, [x28]=3.
-            const uint32_t bike_words[14] = {
+            const uint32_t bike_words[20] = {
                 0x1e204180u, // 0x00: fmov s0, s12
                 0x52800068u, // 0x04: mov w8, #3
                 0xb9000388u, // 0x08: str w8, [x28]
-                ldr_x_rel(9, 0x0c, 0x38), // 0x0c: ldr x9, =phys_state_va
-                0xbd401923u, // 0x10: ldr s3, [x9, #0x18] (bike_lim = 0.82f)
-                0x1e2a0863u, // 0x14: fmul s3, s3, s10 (cap = 0.82 * grip)
-                0x1e235922u, // 0x18: fmin s2, s9, s3  (lim = min(brake, cap))
-                0x1e214043u, // 0x1c: fneg s3, s2
-                0x1e225826u, // 0x20: fmin s6, s1, s2
-                0x1e2348c6u, // 0x24: fmax s6, s6, s3
-                ldr_x_rel(16, 0x28, 0x40),
-                0xd61f0200u, // 0x2c: br x16 -> kBikeLockRetRva
-                0xd503201fu, // 0x30: nop
-                0xd503201fu, // 0x34: nop
+                ldr_x_rel(9, 0x0c, 0x50), // 0x0c: ldr x9, =phys_state_va
+                0x394b3668u, // 0x10: ldrb w8, [x19, #0x2cd]
+                phys_state->bike_handbrake_grip > 0.0f
+                    ? 0x362800c8u  // 0x14: tbz w8, #5, 0x2c (not the handbrake)
+                    : 0x14000006u, //       b 0x2c
+                0x360000b4u, // 0x18: tbz w20, #0, 0x2c (front wheel)
+                0xbd401d23u, // 0x1c: ldr s3, [x9, #0x1c] (bike_handbrake_grip)
+                0x1e23094au, // 0x20: fmul s10, s10, s3
+                0x1e204026u, // 0x24: fmov s6, s1 (the game's impulse)
+                0x14000007u, // 0x28: b 0x44
+                0xbd401923u, // 0x2c: ldr s3, [x9, #0x18] (bike_lim = 0.82f)
+                0x1e2a0863u, // 0x30: fmul s3, s3, s10 (cap = 0.82 * grip)
+                0x1e235922u, // 0x34: fmin s2, s9, s3  (lim = min(brake, cap))
+                0x1e214043u, // 0x38: fneg s3, s2
+                0x1e225826u, // 0x3c: fmin s6, s1, s2
+                0x1e2348c6u, // 0x40: fmax s6, s6, s3
+                ldr_x_rel(16, 0x44, 0x58),
+                0xd61f0200u, // 0x48: br x16 -> kBikeLockRetRva
+                0xd503201fu, // 0x4c: nop
             };
             std::memcpy(code, bike_words, sizeof(bike_words));
-            auto* lits = reinterpret_cast<uint64_t*>(code + 14);
+            auto* lits = reinterpret_cast<uint64_t*>(code + 20);
             lits[0] = phys_state_va;
             lits[1] = load_bias + kBikeLockRetRva;
             cursor += sizeof(bike_words) + 16;
