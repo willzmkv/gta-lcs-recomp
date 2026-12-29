@@ -104,6 +104,9 @@ Correr, pular ou entrar num carro levanta. A tecla C deixou de olhar para trás 
   vista além disso não era atingido. Só durante os tiros do jogador ela vai a 200 m (escopetas 60); os outros personagens e a
   mira automática ficam como eram. A sniper usa um projétil próprio e não depende disso.
 - Pedestre ainda não desenhado tem os ossos longe de onde está, e nenhuma bala o atinge: isso só acontece fora da tela.
+- Classic AXIS (mod de III e VC), lido em 29/12 no Ghidra para comparar, sem copiar código: câmera livre a pé e na mira, tecla de
+  andar, agachar, reação de quem é mirado e troca suave de câmera já existem aqui. Só não temos o triângulo de vida sobre a
+  cabeça de quem está na mira livre e o ângulo de braço opcional. O mod não foi rodado lado a lado.
 - Nas execuções ninguém tem a colisão do jogo: `find_room` confere o caminho dos dois e afasta a cena da parede em até 1,2 m; sem
   espaço, sai o ataque comum do jogo.
 - Não conferido: paredes, escadas e rampas agachado, meio direcional, teclado e controle de verdade.
