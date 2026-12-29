@@ -1117,19 +1117,26 @@ inline std::vector<Cut> cuts_of(const Move& m, float side) {
 // `v0`, `a0`: the two at the cut, where the camera stands; `v`, `a`: now, where it looks. `u`: seconds since.
 inline View view_of(const Cut& c, float u, const Posed& v0, const Posed& a0, const Posed& v, const Posed& a) {
     const float s = c.side, in = 1.0f - 0.07f * std::min(u, 2.0f); // it creeps nearer
-    const Vec mid = (v.chest_at + a.chest_at) * 0.5f, mid0 = (v0.chest_at + a0.chest_at) * 0.5f;
-    const float wide = std::clamp(gore::length(v.head_at - a.head_at) - 0.45f, 0.0f, 1.2f); // one stands over the other: both in the picture
-    const auto ends = [&](Vec from, Vec to, float fov, float roll) { return View{to + (from - to) * (in * (1.0f + 0.4f * wide)), to, fov + 8.0f * wide, roll}; };
-    switch (c.what) {
-    case Shows::Struggle: return ends(v0.head_at + Vec{0.8f * s, 1.05f, -0.05f}, (v.head_at * 0.6f + a.head_at * 0.4f) - Vec{0, 0, 0.12f}, 52, -3 * s);
-    case Shows::Face: return ends(v0.head_at + Vec{0.35f * s, 0.95f, -0.12f}, v.head_at * 0.65f + a.head_at * 0.35f, 50, 4 * s);
-    case Shows::Strike: return ends(mid0 + Vec{1.45f * s, 0.35f, 0.25f}, (v.head_at + a.chest_at) * 0.5f + Vec{0, 0, 0.15f * wide}, 58, 5 * s);
-    case Shows::Over: return ends(a0.head_at + Vec{0.95f * s, -0.55f, 0.2f}, v.head_at * 0.65f + a.head_at * 0.35f, 60, -4 * s);
-    case Shows::Low: {
-        Vec from{v0.head_at.x + 0.85f * s, v0.head_at.y + 1.15f, 0.22f};
-        return ends(from, v.head_at * 0.5f + a.head_at * 0.5f - Vec{0, 0, 0.1f}, 68, 8 * s);
+    const Vec mid0 = (v0.head_at + a0.head_at) * 0.5f;
+    // Close enough that nobody's legs are in the picture.
+    const auto ends = [&](Vec from, Vec to, float fov, float roll) {
+        from.z = std::max(from.z, 0.16f);
+        return View{to + (from - to) * in, to, fov, roll};
+    };
+    const auto between = [&](float victim) { return v.head_at * victim + a.head_at * (1.0f - victim); };
+    const float falls = std::clamp((v0.head_at.z - v.head_at.z) / 0.5f, 0.0f, 1.0f); // since the cut: the look goes down with them
+    if (a0.head_at.z - v0.head_at.z > 0.42f) { // one stands over the other
+        if (c.what == Shows::Strike || c.what == Shows::Low) // beside the victim's face, up at who does it
+            return ends(v0.head_at + Vec{0.55f * s, 0.72f, -0.05f}, between(0.45f + 0.5f * falls), 66, 9 * s);
+        return ends(a.head_at + Vec{-0.44f, 0.16f, 0.18f}, v.head_at, 58, 6); // with the killer's eyes, from the side without the weapon
     }
-    default: return ends(mid0 + Vec{2.0f * s, 1.25f, 0.4f}, mid + Vec{0, 0, 0.1f}, 58, 0);
+    switch (c.what) {
+    case Shows::Struggle: return ends(v0.head_at + Vec{0.62f * s, 0.85f, -0.05f}, between(0.6f + 0.4f * falls) - Vec{0, 0, 0.08f}, 52, -4 * s);
+    case Shows::Face: return ends(v0.head_at + Vec{0.24f * s, 0.7f, -0.12f}, between(0.75f + 0.25f * falls), 50, 5 * s);
+    case Shows::Strike: return ends(mid0 + Vec{1.05f * s, 0.35f, 0.12f}, between(0.55f + 0.45f * falls) - Vec{0, 0, 0.06f}, 54, 7 * s);
+    case Shows::Over: return ends(a.head_at + Vec{-0.42f, -0.2f, 0.16f}, between(0.85f + 0.15f * falls), 56, 5);
+    case Shows::Low: return ends(v0.head_at + Vec{0.6f * s, 0.8f, -0.3f}, between(0.5f + 0.5f * falls), 60, 10 * s);
+    default: return ends(mid0 + Vec{1.1f * s, 0.55f, -0.04f}, between(0.5f + 0.5f * falls) - Vec{0, 0, 0.1f}, 56, 2 * s);
     }
 }
 
