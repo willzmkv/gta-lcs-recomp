@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 struct ImDrawList;
 
@@ -36,6 +37,11 @@ void draw_overlay(ImDrawList* dl, float display_w, float display_h);
 void append_decoded_u16_char(uint16_t ch, int lang, std::string& out);
 
 // Rig only (LCS_DIAG_HUDTIMER=3): a game text shown in the help box this frame.
+// The keys or buttons that a ::TOKEN:: of the help text `gxt` stands for on `plat`, as inputPromptTexture tokens, for a
+// text read outside the moment it was about (the brief).
+std::vector<std::string> help_prompt_keys(int plat, const std::string& gxt, const std::string& token);
+
 void debug_queue_help(const uint16_t* text);
+void debug_queue_subtitle(const uint16_t* text);  // the same for a subtitle
 
 } // namespace lcs::subtitles

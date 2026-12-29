@@ -3,6 +3,7 @@
 #include "core/config.h"
 #include "game/lcs_prompts.h"
 #include "game/lcs_save_thumbs.h"
+#include "game/lcs_subtitles.h"
 #include "game/lcs_trainer.h"
 #include "graphics/gfx_backend.h"
 #include "graphics/render_bridge.h"
@@ -1789,7 +1790,7 @@ namespace ui
         }
 
         void drawRichBriefHelpText(ImDrawList *dl, const Layout &L, float maxW, int plat, const std::string &tag,
-                                   const std::string &text, ImU32 tagCol, ImU32 txtCol)
+                                   const std::string &gxtKey, const std::string &text, ImU32 tagCol, ImU32 txtCol)
         {
             const float fontSize = L.uf(20.5f);
             ImFont *font = fontRegular();
@@ -1825,27 +1826,33 @@ namespace ui
                     if (close != std::string::npos && close > pos + 2 && close - (pos + 2) <= 24)
                     {
                         const std::string tok = text.substr(pos + 2, close - (pos + 2));
-                        const auto &tex = ui::assets::inputPromptTexture(plat, tok.c_str());
-                        float iconW = iconH * (tex.valid() ? (static_cast<float>(tex.w) / std::max(1, tex.h)) : 1.35f);
-                        if (x > startX + L.u(2.0f) && (x - startX) + iconW > maxW)
+                        const float a = static_cast<float>((txtCol >> IM_COL32_A_SHIFT) & 0xFFu) / 255.0f;
+                        for (const std::string &key : lcs::subtitles::help_prompt_keys(plat, gxtKey, tok))
                         {
-                            x = startX;
-                            y += lineH;
-                            totalH += lineH;
+                            const auto &tex = ui::assets::inputPromptTexture(plat, key.c_str());
+                            float iconW = iconH * (tex.valid() ? (static_cast<float>(tex.w) / std::max(1, tex.h)) : 1.35f);
+                            if (x > startX + L.u(2.0f) && (x - startX) + iconW > maxW)
+                            {
+                                x = startX;
+                                y += lineH;
+                                totalH += lineH;
+                            }
+                            const float iy = y + (fontSize - iconH) * 0.5f;
+                            if (tex.valid())
+                            {
+                                dl->AddImage(tex.id, ImVec2(x, iy), ImVec2(x + iconW, iy + iconH), ImVec2(0, 0), ImVec2(1, 1),
+                                             palette::u32(palette::kWhite, a));
+                            }
+                            else
+                            {
+                                const char *lbl = key.c_str() + (key[0] == '=' ? 1 : 0);
+                                const ImVec2 kw = ImGui::CalcTextSize(lbl);
+                                iconW = kw.x + L.u(12.0f);
+                                dl->AddRectFilled(ImVec2(x, iy), ImVec2(x + iconW, iy + iconH), palette::u32(palette::kSelectBar, 0.92f * a), L.u(4.0f));
+                                dl->AddText(ImVec2(x + L.u(6.0f), y), palette::u32(palette::kSelectText, a), lbl);
+                            }
+                            x += iconW + L.u(3.0f);
                         }
-                        const float iy = y + (fontSize - iconH) * 0.5f;
-                        if (tex.valid())
-                        {
-                            dl->AddImage(tex.id, ImVec2(x, iy), ImVec2(x + iconW, iy + iconH));
-                        }
-                        else
-                        {
-                            const ImVec2 kw = ImGui::CalcTextSize(tok.c_str());
-                            iconW = kw.x + L.u(12.0f);
-                            dl->AddRectFilled(ImVec2(x, iy), ImVec2(x + iconW, iy + iconH), palette::u32(palette::kSelectBar, 0.92f), L.u(4.0f));
-                            dl->AddText(ImVec2(x + L.u(6.0f), y), palette::u32(palette::kSelectText), tok.c_str());
-                        }
-                        x += iconW + L.u(3.0f);
                         pos = close + 2;
                         continue;
                     }
@@ -1991,7 +1998,7 @@ namespace ui
                         ImGui::Dummy(ImVec2(0.0f, L.rf(10.0f)));
                     activeSpeakerBlock.clear();
                     drawRichBriefHelpText(childDl, L, rw - L.u(28.0f), plat,
-                                          ui::loc::get(ui::loc::Text::BriefTagHelp), rb.text,
+                                          ui::loc::get(ui::loc::Text::BriefTagHelp), rb.key, rb.text,
                                           u32(kMuted, fadeA), u32(kDim, fadeA));
                     ImGui::Dummy(ImVec2(0.0f, L.rf(12.0f)));
                 }

@@ -77,6 +77,7 @@ LCS_TEST(modern_vehicle_radio_and_horn_prompts) {
 LCS_TEST(modern_onfoot_triggers_and_look_behind) {
     // Modern on-foot: L2=Aim, R2=Fire, R3=Look Behind (neither BTNL2 nor BTNR2 should say L2/R2!)
     EXPECT_EQ(resolve_pad_prompt_token(1, "BTNR1", kModernFoot), std::string("L2"));
+    EXPECT_EQ(resolve_pad_prompt_token(1, "SHOOTCAM", kModernFoot), std::string("R2"));
     EXPECT_EQ(resolve_pad_prompt_token(0, "LOCKON", kModernFoot), std::string("LT"));
     EXPECT_EQ(resolve_pad_prompt_token(1, "BTNB", kModernFoot), std::string("R2"));
     EXPECT_EQ(resolve_pad_prompt_token(0, "FIRE", kModernFoot), std::string("RT"));
@@ -115,6 +116,7 @@ LCS_TEST(keyboard_onfoot_prompts_match_real_bindings) {
     EXPECT_EQ(resolve_kb_prompt_token(kb, "BTNX", foot, test_vk_name), std::string("SPACE"));
     EXPECT_EQ(resolve_kb_prompt_token(kb, "BTNY", foot, test_vk_name), std::string("F"));
     EXPECT_EQ(resolve_kb_prompt_token(kb, "BTNR1", foot, test_vk_name), std::string("RMB"));
+    EXPECT_EQ(resolve_kb_prompt_token(kb, "SHOOTCAM", foot, test_vk_name), std::string("LMB"));
     EXPECT_EQ(resolve_kb_prompt_token(kb, "BTNL1", foot, test_vk_name), std::string("TAB"));
     EXPECT_EQ(resolve_kb_prompt_token(kb, "BTNL2", foot, test_vk_name), std::string("C"));
     EXPECT_EQ(resolve_kb_prompt_token(kb, "BTNR2", foot, test_vk_name), std::string("C"));

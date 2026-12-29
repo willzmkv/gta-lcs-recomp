@@ -1378,7 +1378,7 @@ std::string promptKeyForVk(int vk) {
     return kbPromptKey(vk);
 }
 
-std::string promptKeyForToken(int platformPreset, const char* token) {
+std::string promptKeyForToken(int platformPreset, const char* token, PromptPlace place) {
     std::string key;
     for (const char* p = token ? token : ""; *p; ++p) {
         if (*p != ' ') key.push_back(static_cast<char>(std::toupper(static_cast<unsigned char>(*p))));
@@ -1398,8 +1398,8 @@ std::string promptKeyForToken(int platformPreset, const char* token) {
     // enter (triangle). The key or button that does that here depends on where the player is, on the
     // pad layout and, on keyboard, on the user's bindings.
     const auto& pc = lcs::input::PCControls::instance();
-    const bool veh = pc.in_vehicle();
-    const bool menu = pc.in_menu();
+    const bool veh = place != PromptPlace::OnFoot && pc.in_vehicle();
+    const bool menu = place == PromptPlace::Current && pc.in_menu();
 
     if (platformPreset == 3) {
         return lcs::input::resolve_kb_prompt_token(

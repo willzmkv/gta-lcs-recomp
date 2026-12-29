@@ -39,7 +39,7 @@ inline std::string resolve_pad_prompt_token(int platformPreset,
     if (is({"HANDBRAKE", "VEHICLE_HANDBRAKE"})) return drive ? south : r1;
     if (is({"BTNA", "BTNALARGE", "CROSS"})) return (modern && in_vehicle) ? r2 : south;
     if (is({"BTNX", "BTNXLARGE", "SQUARE"})) return (modern && in_vehicle) ? l2 : west;
-    if (is({"BTNB", "BTNBLARGE", "CIRCLE", "FIRE", "ATTACK", "PUNCH", "THROW", "HOSE", "PEDFIRE", "PED_FIREWEAPON", "EXPLOSION"}))
+    if (is({"BTNB", "BTNBLARGE", "CIRCLE", "FIRE", "ATTACK", "PUNCH", "THROW", "HOSE", "PEDFIRE", "PED_FIREWEAPON", "EXPLOSION", "SHOOTCAM"}))
         return (modern && !in_vehicle) ? r2 : east;
     if (is({"BTNY", "BTNYLARGE", "TRIANGLE", "CAR", "BOATIN", "EXIT", "DOOR", "GETINCAR", "GETONBIKE", "EXITVEH"})) return north;
     if (is({"SPRINT", "PED_SPRINT"})) return south;
@@ -49,7 +49,7 @@ inline std::string resolve_pad_prompt_token(int platformPreset,
     if (is({"BTNL1", "SUBMISSIONS", "PHONE", "BUY", "SWAP"})) return (modern && in_vehicle) ? std::string("L3") : l1;
     if (is({"CAMERA"})) return pick("SELECT", "VIEW", "MINUS");
     if (is({"BTNR1", "PILL"})) return modern ? (in_vehicle ? south : l2) : r1;
-    if (is({"LOCKON", "LOCKONCENTRE", "LOCKONLEFT", "LOCKONRIGHT", "SHOOTCAM"})) return (modern && !in_vehicle) ? l2 : r1;
+    if (is({"LOCKON", "LOCKONCENTRE", "LOCKONLEFT", "LOCKONRIGHT"})) return (modern && !in_vehicle) ? l2 : r1;
     if (is({"PREVWEAPON", "NEXTWEAPON", "LEFT", "RIGHT"})) return dpad;
     if (is({"BTNL2"})) return (modern && in_vehicle) ? l1 : (modern ? std::string("R3") : l2);
     if (is({"BTNR2"})) return (modern && in_vehicle) ? r1 : (modern ? std::string("R3") : r2);

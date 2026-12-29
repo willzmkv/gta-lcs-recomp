@@ -34,7 +34,7 @@ inline std::string resolve_kb_prompt_token(const KeybindSet& b,
     if (is({"BTNX", "BTNXLARGE", "SQUARE"})) return vk_name(veh ? b.move_backward : b.jump);
     if (is({"BTNY", "BTNYLARGE", "TRIANGLE", "CAR", "BOATIN", "EXIT", "DOOR", "GETINCAR", "GETONBIKE", "EXITVEH"}))
         return vk_name(b.enter_vehicle);
-    if (is({"FIRE", "ATTACK", "PUNCH", "THROW", "HOSE", "PEDFIRE", "PED_FIREWEAPON", "EXPLOSION"}))
+    if (is({"FIRE", "ATTACK", "PUNCH", "THROW", "HOSE", "PEDFIRE", "PED_FIREWEAPON", "EXPLOSION", "SHOOTCAM"}))
         return vk_name(b.fire);
     if (is({"SPRINT", "PED_SPRINT"})) return vk_name(b.sprint);
     if (is({"JUMP", "PED_JUMPING"})) return vk_name(b.jump);
@@ -46,7 +46,7 @@ inline std::string resolve_kb_prompt_token(const KeybindSet& b,
     if (is({"BTNL1", "SUBMISSIONS", "PHONE", "BUY", "SWAP"})) return vk_name(veh ? b.horn : b.sub_mission);
     if (is({"CAMERA"})) return vk_name(b.camera_mode);
     if (is({"BTNR1", "PILL"})) return vk_name(veh ? b.jump : b.aim);
-    if (is({"LOCKON", "LOCKONCENTRE", "LOCKONLEFT", "LOCKONRIGHT", "SHOOTCAM"})) return vk_name(b.aim);
+    if (is({"LOCKON", "LOCKONCENTRE", "LOCKONLEFT", "LOCKONRIGHT"})) return vk_name(b.aim);
     if (is({"PREVWEAPON", "NEXTWEAPON"})) return "SCROLL";
     if (is({"BTNL2", "LEFT"})) return vk_name(veh ? b.look_left : (key == "LEFT" ? b.prev_weapon : b.crouch));
     if (is({"BTNR2", "RIGHT"})) return vk_name(veh ? b.look_right : (key == "RIGHT" ? b.next_weapon : b.crouch));

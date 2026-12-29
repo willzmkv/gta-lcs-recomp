@@ -51,7 +51,9 @@ namespace ui::assets
     // The key / button a GXT ::TOKEN:: (or a plain key name) stands for on that platform, for the
     // current context (on foot / vehicle, pad layout) and keyboard bindings: a Kenney PNG name
     // ("H", "RMB", "LB", "D-PAD") or, for keys without one, the key's name.
-    std::string promptKeyForToken(int platformPreset, const char *token);
+    // Where the player does what the text asks: where they are now (menus included), in the game, or on foot.
+    enum class PromptPlace { Current, Gameplay, OnFoot };
+    std::string promptKeyForToken(int platformPreset, const char *token, PromptPlace place = PromptPlace::Current);
     // The prompt name of a Win32 virtual key (W, SHIFT, LMB...), usable as a "=NAME" token.
     std::string promptKeyForVk(int vk);
 }

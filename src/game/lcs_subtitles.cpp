@@ -76,6 +76,7 @@ std::mutex g_sub_mutex;
 std::vector<QueuedText> g_sub_queue;
 bool g_letterbox_active = false;
 std::string g_debug_help;  // debug_queue_help: a help text the rig shows
+std::string g_debug_sub;   // debug_queue_subtitle
 std::chrono::steady_clock::time_point g_debug_help_until{};
 
 // Other CHud texts redrawn in Oswald where the game places them, with its alignment, scale,
@@ -489,7 +490,28 @@ std::vector<std::string> kb_sentence_keys(const std::string& gxt, const std::str
     if (is({"CNTR19"}) && (tok == "BTNL2" || tok == "BTNR2")) return {literal_key_token(b.crouch)};  // look behind
     if (is({"CNTR74", "FEC_HBB"})) return {literal_key_token(b.jump)};          // handbrake: A + X on the pad
     if (is({"CNTR71"})) return {literal_key_token(b.aim)};                      // free aim: R1 + D-pad down
+    if (stick) {  // no single key stands for the stick
+        return {literal_key_token(b.move_forward), literal_key_token(b.move_left), literal_key_token(b.move_backward),
+                literal_key_token(b.move_right)};
+    }
     return {};
+}
+
+// Texts about something done on foot, which the game can also show inside a vehicle, where the same button has another
+// job (R1 aims on foot and is the handbrake in a car).
+bool is_on_foot_text(const std::string& gxt) {
+    static const char* const kKeys[] = {"CNTR8", "CNTR9", "CNTR14", "CNTR42", "CNTR43", "CNTR44", "CNTR71"};
+    return std::any_of(std::begin(kKeys), std::end(kKeys), [&](const char* k) { return gxt == k; });
+}
+
+// What a token of the help text `gxt` stands for, when that is not simply its key at this moment. Empty: it is.
+std::vector<std::string> sentence_keys(int plat, const std::string& gxt, const std::string& tok) {
+    std::vector<std::string> keys;
+    if (plat == 3) keys = kb_sentence_keys(gxt, tok);
+    if (keys.empty() && is_on_foot_text(gxt)) {
+        keys.push_back("=" + ui::assets::promptKeyForToken(plat, tok.c_str(), ui::assets::PromptPlace::OnFoot));
+    }
+    return keys;
 }
 
 bool is_conjunction(const std::string& w) {
@@ -507,28 +529,24 @@ bool is_conjunction(const std::string& w) {
 // tokens that end up on the same key or button (L2 and R2 both looking behind, the two D-pad buttons
 // that are one D-pad icon) shortened to "[K]".
 void rewrite_help_prompts(std::vector<ColorSeg>& words, int plat) {
-    if (plat == 3) {
-        const std::string gxt = lcs::game::current_help_gxt_key();
-        if (!gxt.empty()) {
-            std::vector<ColorSeg> out;
-            out.reserve(words.size() + 4);
-            for (auto& w : words) {
-                if (w.kind == ColorSeg::Kind::Token) {
-                    std::string tok;
-                    for (char ch : w.text) {
-                        if (ch != ' ') tok.push_back(static_cast<char>(std::toupper(static_cast<unsigned char>(ch))));
-                    }
-                    const auto keys = kb_sentence_keys(gxt, tok);
-                    if (!keys.empty()) {
-                        for (const auto& k : keys) out.push_back({ColorSeg::Kind::Token, k, w.color});
-                        continue;
-                    }
-                }
-                out.push_back(std::move(w));
+    const std::string gxt = lcs::game::current_help_gxt_key();
+    std::vector<ColorSeg> out;
+    out.reserve(words.size() + 4);
+    for (auto& w : words) {
+        if (w.kind == ColorSeg::Kind::Token) {
+            std::string tok;
+            for (char ch : w.text) {
+                if (ch != ' ') tok.push_back(static_cast<char>(std::toupper(static_cast<unsigned char>(ch))));
             }
-            words.swap(out);
+            const auto keys = sentence_keys(plat, gxt, tok);
+            if (!keys.empty()) {
+                for (const auto& k : keys) out.push_back({ColorSeg::Kind::Token, k, w.color});
+                continue;
+            }
         }
+        out.push_back(std::move(w));
     }
+    words.swap(out);
     for (size_t i = 0; i + 4 < words.size(); ++i) {
         const auto& a = words[i];
         const auto& c = words[i + 2];
@@ -947,6 +965,12 @@ void install_hooks(const lcs::cpu::ElfImage& image_game, lcs::cpu::DynarmicCore&
 #endif
 }
 
+std::vector<std::string> help_prompt_keys(int plat, const std::string& gxt, const std::string& token) {
+    auto keys = sentence_keys(plat, gxt, token);
+    if (keys.empty()) keys.push_back("=" + ui::assets::promptKeyForToken(plat, token.c_str(), ui::assets::PromptPlace::Gameplay));
+    return keys;
+}
+
 void begin_frame() {
     std::lock_guard<std::mutex> lk(g_sub_mutex);
     g_sub_queue.clear();
@@ -992,6 +1016,11 @@ void draw_overlay(ImDrawList* dl, float display_w, float display_h) {
             qt.alpha = 1.0f;
             qt.raw_tagged = g_debug_help;
             g_sub_queue.push_back(std::move(qt));
+            if (!g_debug_sub.empty()) {
+                QueuedText sub;
+                sub.raw_tagged = g_debug_sub;
+                g_sub_queue.push_back(std::move(sub));
+            }
         }
         if (g_sub_queue.empty() && g_hud_queue.empty()) return;
         items = g_sub_queue;
@@ -1211,14 +1240,17 @@ void append_decoded_u16_char(uint16_t ch, int lang, std::string& out) {
     }
 }
 
-void debug_queue_help(const uint16_t* text) {
+void debug_queue_text(const uint16_t* text, std::string& slot) {
     if (!text || !text[0]) return;
     std::string raw;
     bool cjk = false;
     if (!decode_u16_preserve_tags(text, raw, cjk)) return;
     std::lock_guard<std::mutex> lk(g_sub_mutex);
-    g_debug_help = std::move(raw);
+    slot = std::move(raw);
     g_debug_help_until = std::chrono::steady_clock::now() + std::chrono::seconds(3);
 }
+
+void debug_queue_help(const uint16_t* text) { debug_queue_text(text, g_debug_help); }
+void debug_queue_subtitle(const uint16_t* text) { debug_queue_text(text, g_debug_sub); }
 
 } // namespace lcs::subtitles

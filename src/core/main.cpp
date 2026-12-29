@@ -3813,10 +3813,10 @@ int main(int argc, char* argv[]) {
                                 cpu.call_nested(image_game.get_load_bias() + 0x4bfc30ULL,  // CMessages::AddBigMessage
                                                 {reinterpret_cast<uint64_t>(s_big[style]), 800, static_cast<uint64_t>(style)});
                             }
-                            // LCS_DIAG_HUDTIMER=3: a help text per shot (CNTR5, CNTR80, CNTR18, CNTR19, CNTR14), taken
+                            // LCS_DIAG_HUDTIMER=3: a help text per shot (CNTR5, CNTR80, CNTR18, CNTR19, CNTR14, CNTR42, CNTR44) over a subtitle, taken
                             // and shown through the game's own GOT slots so the brief hooks see its GXT key
-                            if (hud_mode == 3 && s_vframes == 150 && shot <= 4) {
-                                static char s_keys[5][8] = {"CNTR5", "CNTR80", "CNTR18", "CNTR19", "CNTR14"};
+                            if (hud_mode == 3 && s_vframes == 150 && shot <= 6) {
+                                static char s_keys[7][8] = {"CNTR5", "CNTR80", "CNTR18", "CNTR19", "CNTR14", "CNTR42", "CNTR44"};
                                 const uint64_t lb = image_game.get_load_bias();
                                 const uint64_t text_get = *reinterpret_cast<const uint64_t*>(lb + 0x800bd0ULL);  // CText::Get
                                 const uint64_t set_help = *reinterpret_cast<const uint64_t*>(lb + 0x800b90ULL);  // CHud::SetHelpMessage
@@ -3824,15 +3824,22 @@ int main(int argc, char* argv[]) {
                                 const uint64_t txt = cpu.call_nested(text_get, {s_the_text, reinterpret_cast<uint64_t>(s_keys[shot])});
                                 if (txt) cpu.call_nested(set_help, {txt, 0, 1});
                                 // the rig's CText::Get answers an empty text: the help box gets the GXT lines
-                                static const char16_t* const kLines[5] = {
+                                static const char16_t* const kLines[7] = {
                                     u"~w~Segure ::BTNA:: para acelerar, use ::BTNLEFTSTICK:: para dirigir.",
                                     u"~w~Direcione o ::BTNLEFTSTICK:: para cima ou para baixo para deslocar seu peso enquanto estiver em uma moto.",
                                     // (the game's own codes for accented letters: c-cedilla 0xA7, o-tilde 0xB5, a-acute 0xA1)
                                     u"~w~Pressione ::BTNDLEFT:: ou ::BTNDRIGHT:: para percorrer as esta§µes de r¡dio.",
                                     u"~w~Segure ::BTNL2:: e ::BTNR2:: para olhar para tr¡s quando estiver dentro de um carro.",
                                     u"~w~Use ::BTNDUP:: e ::BTNDDOWN:: para ajustar sua c¢mera quando estiver a p©.",
+                                    u"~w~Pressione ::BTNR1:: para apontar com a c¢mera.",
+                                    u"~w~Pressione ::BTNB:: para tirar uma foto enquanto aponta com a c¢mera.",
                                 };
                                 lcs::subtitles::debug_queue_help(reinterpret_cast<const uint16_t*>(kLines[shot]));
+                                static const char16_t* const kSubs[2] = {
+                                    u"~w~Entre no ~y~carro~w~.",
+                                    u"~w~Leve o carro at© a ~y~garagem~w~ e troque a pintura antes que a pol¬cia encontre voc¨. Depois volte para a casa do Vincenzo.",
+                                };
+                                lcs::subtitles::debug_queue_subtitle(reinterpret_cast<const uint16_t*>(kSubs[shot % 2]));
                                 std::cout << "  [HelpProbe] " << s_keys[shot] << " key=" << lcs::game::current_help_gxt_key() << "\n" << std::flush;
                             }
                             // LCS_DIAG_HUDTIMER=2: on screen at the captures - shot 0 the mission title and a
