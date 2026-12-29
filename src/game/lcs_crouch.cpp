@@ -21,6 +21,7 @@
 #include <initializer_list>
 #include <iostream>
 #include <iterator>
+#include <span>
 #include <string>
 #include <utility>
 
@@ -40,12 +41,14 @@ template <class T> T& at(uint64_t address) { return *reinterpret_cast<T*>(addres
 
 constexpr uint64_t kGotDuckJustDownRva = 0x802fd0ULL;
 uint64_t g_get_pad = 0, g_get_target = 0, g_get_weapon = 0, g_left_right = 0, g_up_down = 0, g_time_step = 0, g_camera = 0;
+uint64_t g_association = 0, g_blend = 0; // RslAnimBlendElementGroupGetAssociation, CAnimManager::BlendAnimation
 uint64_t g_frame = 0; // CTimer::m_FrameCounter
 
 // LCS_DIAG_CROUCH=weapon: crouches, walks, turns, aims, shoots, backs off, rolls, stands up by the button, crouches and sprints ([Crouch],
 // scratch/crouch_<n>.bmp).
 bool g_test = false;
 int g_test_weapon = 0;
+bool g_test_moving = false; // LCS_DIAG_CROUCH=weapon:m
 uint32_t g_test_time = 0;
 uint64_t g_find_player = 0, g_time_ms = 0;
 lcs::cpu::DynarmicCore* g_cpu = nullptr;
@@ -75,8 +78,14 @@ bool test_held() {
         {12900, "roll 4"}, {13050, "roll 5"}, {13400, "rest"}, {14000, "still crouched"}, {14100, "down"}, {14200, "up"}, {15300, "after the button"},
         {15400, "down"}, {15500, "up"}, {16500, "button again"}, {16600, "sprint"}, {17600, "sprinting"}, {17700, "stop"},
     };
-    if (s_next < std::size(kSteps) && time - s_start >= kSteps[s_next].at) { // one a frame: a press must be seen
-        const std::string what = kSteps[s_next++].what;
+    static constexpr Step kMoving[] = { // the stick stays forward: down, up, down; aims and lets go
+        {2000, "weapon"}, {5400, "walk"}, {6500, "down"}, {6540, "moving 1"}, {6600, "up"}, {6640, "moving 2"}, {6800, "moving 3"}, {7600, "moving 4"},
+        {8000, "down"}, {8100, "up"}, {8200, "moving 5"}, {9000, "down"}, {9040, "moving 6"}, {9100, "up"}, {9200, "moving 7"}, {10000, "aim"}, {10800, "moving 8"},
+        {11300, "rest"}, {11350, "moving 9"}, {11500, "moving 10"}, {12200, "moving 11"}, {12900, "stop"}, {13500, "moving 12"},
+    };
+    static const std::span<const Step> s_steps = g_test_moving ? std::span<const Step>(kMoving) : std::span<const Step>(kSteps);
+    if (s_next < s_steps.size() && time - s_start >= s_steps[s_next].at) { // one a frame: a press must be seen
+        const std::string what = s_steps[s_next++].what;
         if (what == "weapon") LCSTrainer::instance().give_weapon(g_test_weapon, 200);
         else if (what == "down") s_down = true;
         else if (what == "up") s_down = false;
@@ -142,6 +151,16 @@ using gore::Vec;
 using execution::Basis;
 bool ducking(uint64_t ped) { return (at<uint64_t>(ped + 0x1c0) >> 36 & 1) != 0; }
 
+// Lowering a weapon, the game goes back to the standing animations and forgets the crouched one (0x9b), while the ped still
+// counts as crouched: he stood up. The crouched shot (0x99) and reload (0x9a) stand for it.
+void keep_crouched(uint64_t ped) {
+    const uint64_t clump = at<uint64_t>(ped + 0x70);
+    if (!clump || !g_association || !g_blend) return;
+    for (const uint64_t animation : {0x99, 0x9a, 0x9b})
+        if (const uint64_t a = g_cpu->call_nested(g_association, {clump, animation}); a && at<float>(a + 0x38) >= 0) return;
+    g_cpu->call_nested_f(g_blend, {clump, 0, 0x9b}, {8.0f});
+}
+
 // Before CPed::UpdatePosition, which makes +0x5c0 (metres in 1/50 s) the ped's speed: walls and slopes stay the game's.
 void on_update_position(uint64_t ped) {
     if (!ped || at<uint32_t>(ped + 0x650) != 0) return; // the player
@@ -157,8 +176,10 @@ void on_update_position(uint64_t ped) {
         return;
     }
     float& heading = at<float>(ped + 0x5c8);
-    if (!m.ducking) m.heading = heading;
+    const bool began = !m.ducking;
+    if (began) m.heading = heading;
     m.ducking = true;
+    keep_crouched(ped);
     const uint64_t pad = g_cpu->call_nested(g_get_pad, {0});
     const auto stick = [&](uint64_t f) { return static_cast<float>(static_cast<int16_t>(g_cpu->call_nested(f, {pad}))) / 128.0f; };
     const float right = stick(g_left_right), forward = -stick(g_up_down);
@@ -178,7 +199,7 @@ void on_update_position(uint64_t ped) {
         if (dt > 0) aside = static_cast<float>(m.roll) * (crouch::roll_at(m.roll_time).way - before) * crouch::kRollLength / dt;
         if (m.roll_time >= crouch::kRollTime) m.roll = 0, m.change();
     } else {
-        const float most = step * 0.07f;
+        const float most = began ? 1.0f : step * 0.07f; // on the move already: no stop between the run and the crouched one
         m.walk += std::clamp(want.walk - m.walk, -most, most);
         if (std::fabs(m.walk) < 0.01f && want.walk == 0) m.walk = 0;
         if (!aiming && want.walk > 0) {
@@ -282,7 +303,7 @@ void write_motion(const Motion& move, uint64_t ped, float* m, const gore::Skelet
 
 void pose_crouch(uint64_t ped) {
     Motion& move = g_move;
-    if (!ped || ped != move.ped || (!move.ducking && move.fade <= 0)) return;
+    if (!ped || ped != move.ped) return; // standing too: a fade starts from the pose shown last
     gore::Skeleton s;
     float* m = gore::skeleton_of(ped, s);
     const size_t size = static_cast<size_t>(s.count) * 16;
@@ -311,7 +332,7 @@ void pose_crouch(uint64_t ped) {
 // The test looks at the walk from right behind, then from the side.
 bool crouch_test_shot(execution::Shot& shot) {
     const bool aside = g_test_time > 7200 && g_test_time < 8100;
-    if (!g_test || (!aside && (g_test_time < 6200 || g_test_time > 7100))) return false;
+    if (!g_test || g_test_moving || (!aside && (g_test_time < 6200 || g_test_time > 7100))) return false;
     const uint64_t ped = g_cpu->call_nested(g_find_player, {});
     if (!ped) return false;
     const auto* m = reinterpret_cast<const float*>(ped + 0x10);
@@ -326,8 +347,10 @@ void install_crouch(const lcs::cpu::ElfImage& image_game, lcs::cpu::DynarmicCore
     g_frame = image_game.find_symbol("_ZN6CTimer14m_FrameCounterE");
     g_find_player = image_game.find_symbol("_Z13FindPlayerPedv");
     g_time_ms = image_game.find_symbol("_ZN6CTimer22m_snTimeInMillisecondsE");
+    g_association = image_game.find_symbol("_Z38RslAnimBlendElementGroupGetAssociationP15RslElementGroupj");
+    g_blend = image_game.find_symbol("_ZN12CAnimManager14BlendAnimationEP15RslElementGroup12AssocGroupId11AnimationIdf");
     g_cpu = &cpu;
-    if (const char* weapon = std::getenv("LCS_DIAG_CROUCH")) g_test = g_find_player && g_time_ms, g_test_weapon = std::atoi(weapon);
+    if (const char* weapon = std::getenv("LCS_DIAG_CROUCH")) g_test = g_find_player && g_time_ms, g_test_weapon = std::atoi(weapon), g_test_moving = std::strstr(weapon, ":m") != nullptr;
     uint64_t current = 0;
     std::memcpy(&current, reinterpret_cast<const void*>(slot), 8);
     if (!g_frame || !original || current != original) {

@@ -14,17 +14,17 @@ using gore::Vec;
 using execution::Basis;
 
 constexpr float kPi = 3.14159265f;
-// San Andreas' pace: long low strides forward, slow careful steps back.
-constexpr float kForward = 3.7f, kBackward = 1.85f;  // at full stick
+// Near San Andreas' pace, in shorter and quicker steps: one foot is always on the ground.
+constexpr float kForward = 3.4f, kBackward = 1.85f;  // at full stick
 constexpr float kRollTime = 0.93f, kRollLength = 2.8f;
 constexpr float kHipsHigh = 0.8f;                                  // the pelvis over the ground: a low run, not a squat
-constexpr float kReach = 0.5f;                                    // a foot on the ground, before or behind the hip, at most; less backwards, on a flat foot
+constexpr float kReach = 0.55f;                                    // a foot on the ground, before or behind the hip, at most; less backwards, on a flat foot
 inline float cycle_of(float walk) { // seconds for both feet once; slower steps are shorter and rarer
-    return (walk < 0 ? 1.0f : 0.73f) / (0.45f + 0.55f * std::fabs(walk));
+    return (walk < 0 ? 1.0f : 0.64f) / (0.45f + 0.55f * std::fabs(walk));
 }
 inline float stance_of(float walk) { // the part of it a foot stands: as long as the leg reaches
     const float stride = std::fabs(walk) * (walk < 0 ? kBackward : kForward) * cycle_of(walk);
-    return std::min(0.6f, 2.0f * (walk < 0 ? 0.84f : 1.0f) * kReach / std::max(0.01f, stride));
+    return std::min(0.6f, 2.0f * (walk < 0 ? 0.76f : 1.0f) * kReach / std::max(0.01f, stride));
 }
 
 inline float smooth(float t) {
