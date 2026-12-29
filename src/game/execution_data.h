@@ -6,6 +6,7 @@
 
 #include "game/gore_math.h"
 
+#include <array>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -70,6 +71,7 @@ struct Key {
     float time = 0;
     Quat turn;
     float z = 0; // the root's height
+    float x = 0, y = 0; // and where it has gone
 };
 struct Animation {
     std::map<int, std::vector<Key>> bones; // by tag
@@ -91,6 +93,8 @@ struct Animation {
         const float s = a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w < 0 ? -f : f; // the short way round
         out.turn = {a.x * (1 - f) + b.x * s, a.y * (1 - f) + b.y * s, a.z * (1 - f) + b.z * s, a.w * (1 - f) + b.w * s};
         out.z = k[i].z * (1 - f) + n.z * f;
+        out.x = k[i].x * (1 - f) + n.x * f;
+        out.y = k[i].y * (1 - f) + n.y * f;
         return true;
     }
     Vec root_at(float t) const {
@@ -146,7 +150,7 @@ inline bool read_ifp(const std::string& data, Animations& out) {
             for (uint32_t f = 0; f < frames && r.ok; ++f) {
                 int16_t v[8] = {};
                 for (uint32_t i = 0; i < (type == 4 ? 8u : 5u); ++i) v[i] = r.get<int16_t>();
-                keys.push_back({v[4] / 60.0f, {v[0] / 4096.0f, v[1] / 4096.0f, v[2] / 4096.0f, v[3] / 4096.0f}, v[7] / 1024.0f});
+                keys.push_back({v[4] / 60.0f, {v[0] / 4096.0f, v[1] / 4096.0f, v[2] / 4096.0f, v[3] / 4096.0f}, v[7] / 1024.0f, v[5] / 1024.0f, v[6] / 1024.0f});
             }
             anim.bones[tag] = std::move(keys);
         }
@@ -276,5 +280,17 @@ inline bool read_wav(const std::string& data, std::vector<int16_t>& samples, uin
     }
     return false;
 }
+
+struct Shape { // a ped's own: each bone in its parent's space
+    int count = 0;
+    std::array<uint8_t, gore::kMaxBones> id{}, parent{};
+    std::array<Vec, gore::kMaxBones> offset{};
+    std::array<Basis, gore::kMaxBones> local{};
+    int index(int tag) const {
+        for (int i = 0; i < count; ++i)
+            if (id[i] == tag) return i;
+        return -1;
+    }
+};
 
 } // namespace lcs::game::execution

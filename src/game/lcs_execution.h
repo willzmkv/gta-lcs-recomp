@@ -8,8 +8,7 @@ class ElfImage;
 }
 
 // enhance.executions: from close behind somebody who does not suspect anything, the attack button kills in
-// one of the port's own ways (execution_moves.h) or, at 1, with the animations of the player's own copy of the Ultra
-// Violence mod if there is one (modloader/, never part of the port).
+// the ways of the player's own copy of the Ultra Violence mod (modloader/, never part of the port).
 namespace lcs::game::execution {
 
 // After the free aim's hooks: it goes in front of theirs on CPlayerPed::ProcessPlayerWeapon.
@@ -21,6 +20,9 @@ struct Shot {
     float fov = 70.0f, roll = 0.0f; // degrees
 };
 bool frame(Shot& shot);
+
+// The mod's files are there (read at the start of the game): without them nothing here happens.
+bool installed();
 
 // One of the two, or somebody killed like that: puts the pose into the ped's bones. False: not ours.
 bool pose(uint64_t ped);

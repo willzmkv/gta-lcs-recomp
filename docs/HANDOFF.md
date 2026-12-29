@@ -48,15 +48,13 @@ Controles ligados ao PC mexem na câmera mesmo com a janela oculta: para medir, 
 
 ### Execuções (branch `exp/dismemberment`, fora da 1.0.0)
 
-`src/game/lcs_execution.cpp` (o jogo), `src/game/execution_moves.h` (as próprias do port, com teste) e
-`src/game/execution_data.h` (os formatos do mod, com teste). Opção `enhance.executions`: 1 = as do mod, se as pastas dele
-estiverem em `modloader/`, senão as próprias; 2 = sempre as próprias. **Nada do mod entra no repositório.**
+`src/game/lcs_execution.cpp` (o jogo) e `src/game/execution_data.h` (os formatos do mod, com teste). Só existem com o mod
+Ultra Violence, que o jogador baixa; as próprias do port saíram por decisão do usuário (último commit com elas: `6f382b2`).
+**Nada do mod entra no repositório.** Opção `enhance.executions`, 0 ou 1.
 
-- As próprias: 6 grupos de armas (faca, taco, lâmina longa, motosserra, pistola, arma longa) com 3 níveis cada. São
-  poucos lugares no tempo para quadril, coluna, cabeça, mãos e pés, escritos à mão; `solve` calcula os ossos. Nenhum
-  quadro do Manhunt foi copiado, medido ou decalcado: manter assim. As mãos seguem o corpo da vítima, quem é segurado se
-  debate (`Body::fights`), e um impacto (`hard`) chega em velocidade máxima. Sons: os do próprio jogo
-  (`cDMAudio::PlayOneShot`, 0x2d, 0x34 e 0x36). Câmeras: `kViews`, com linha de visão, tremor e foco nos dois.
+- Launcher, aba MODS, primeira linha: Baixar abre a página do mod e espera; quando o zip aparece em Downloads,
+  `tools/ultra_violence.py` confere e copia só `manhunt/` e `manhunt2/` para `modloader/Ultra Violence/`. O jogo lê o mod ao
+  abrir.
 
 - Os ossos do San Andreas e do LCS têm os mesmos números e eixos (só os dedos dos pés mudam): a pose é a rotação da
   animação sobre os comprimentos dos ossos do próprio personagem, escrita logo antes de ele ser desenhado.
