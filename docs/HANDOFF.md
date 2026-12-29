@@ -88,6 +88,10 @@ Correr, pular ou entrar num carro levanta. A tecla C deixou de olhar para trás 
 - O `sa_ped.ifp` do mod não é mais lido (foi usado só na build de 29/12): o agachado é sempre o nosso.
 - Baixar a arma troca a animação agachada (0x9b) por uma de pé, e `CPed::Duck` então apaga a marca (bit 36): `keep_crouched` a
   mantém viva. A pose mostrada é guardada também de pé, porque é dela que parte a transição (vazia, o corpo encolhia).
+- `keep_crouched` só fora da mira e do ataque: mirar agachado é outra animação (0xca; recarregar, 0xcc), e mantê-la à força
+  impedia de mirar e de atirar. Entre uma e outra o jogo passa pela pose em pé; `complete_crouch` corta isso.
+- Depois de mexer aqui: `LCS_DIAG_CROUCH=17:a`, `17:b`, `17:m`, `19:a` e `26:a`, cada um com `tools/check_crouch.py`.
+- Soco, lâmina e granada levantam o Toni: o jogo não tem golpe agachado. O fuzil de precisão não atirou no teste, nem em pé.
 - Nas execuções ninguém tem a colisão do jogo: `find_room` confere o caminho dos dois e afasta a cena da parede em até 1,2 m; sem
   espaço, sai o ataque comum do jogo.
 - Não conferido: paredes, escadas e rampas agachado, meio direcional, teclado e controle de verdade.

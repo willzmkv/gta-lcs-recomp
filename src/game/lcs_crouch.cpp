@@ -18,6 +18,7 @@
 #include <array>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <initializer_list>
 #include <iostream>
 #include <iterator>
@@ -48,11 +49,12 @@ uint64_t g_frame = 0; // CTimer::m_FrameCounter
 // scratch/crouch_<n>.bmp).
 bool g_test = false;
 int g_test_weapon = 0;
-bool g_test_moving = false; // LCS_DIAG_CROUCH=weapon:m
+char g_test_way = 0; // LCS_DIAG_CROUCH=weapon:m on the move, weapon:a aiming and shooting (b: walks towards the camera, s: the same standing); tools/check_crouch.py reads the result
 uint32_t g_test_time = 0;
 uint64_t g_find_player = 0, g_time_ms = 0;
 lcs::cpu::DynarmicCore* g_cpu = nullptr;
 
+std::string g_test_part; // see kAiming
 bool test_held() {
     static size_t s_next = 0;
     static bool s_down = false;
@@ -79,17 +81,32 @@ bool test_held() {
         {15400, "down"}, {15500, "up"}, {16500, "button again"}, {16600, "sprint"}, {17600, "sprinting"}, {17700, "stop"},
     };
     static constexpr Step kMoving[] = { // the stick stays forward: down, up, down; aims and lets go
-        {2000, "weapon"}, {5400, "walk"}, {6500, "down"}, {6540, "moving 1"}, {6600, "up"}, {6640, "moving 2"}, {6800, "moving 3"}, {7600, "moving 4"},
-        {8000, "down"}, {8100, "up"}, {8200, "moving 5"}, {9000, "down"}, {9040, "moving 6"}, {9100, "up"}, {9200, "moving 7"}, {10000, "aim"}, {10800, "moving 8"},
-        {11300, "rest"}, {11350, "moving 9"}, {11500, "moving 10"}, {12200, "moving 11"}, {12900, "stop"}, {13500, "moving 12"},
+        {2000, "weapon"}, {5400, "walk"}, {6500, "down"}, {6520, "= down"}, {6540, "moving 1"}, {6600, "up"}, {6640, "moving 2"}, {6800, "moving 3"}, {7600, "moving 4"},
+        {7999, "= up"}, {8000, "down"}, {8100, "up"}, {8200, "moving 5"}, {9000, "down"}, {9020, "= down"}, {9040, "moving 6"}, {9100, "up"}, {9200, "moving 7"}, {10000, "aim"}, {10001, "= raise"}, {10500, "= aimed walk"}, {10800, "moving 8"},
+        {11300, "rest"}, {11301, "= lowered walk"}, {11350, "moving 9"}, {11500, "moving 10"}, {12200, "moving 11"}, {12900, "stop"}, {13500, "moving 12"}, {13600, "= lowered"},
     };
-    static const std::span<const Step> s_steps = g_test_moving ? std::span<const Step>(kMoving) : std::span<const Step>(kSteps);
+    static constexpr Step kAiming[] = { // still, then walking; "= name" opens a part of the table
+        {2000, "weapon"}, {4100, "down"}, {4200, "up"}, {5000, "= crouched"}, {5500, "aim"}, {5550, "= raise"}, {5700, "raising"}, {6100, "= aimed"}, {6400, "aimed"},
+        {6600, "fire"}, {6601, "= shoot"}, {6700, "hold"}, {6750, "shot"}, {7300, "fire"}, {7500, "shooting 1"}, {7700, "shooting 2"}, {7900, "shooting 3"},
+        {8300, "hold"}, {8800, "= aimed"}, {9000, "aimed again"}, {9300, "rest"}, {9301, "= lowered"}, {9500, "lowered 1"}, {10000, "lowered 2"},
+        {10500, "walk"}, {10900, "= walk"}, {11200, "walking"}, {11300, "aim"}, {11301, "= raise"}, {11900, "= aimed walk"}, {12100, "aimed walking 1"},
+        {12400, "aimed walking 2"}, {12500, "rest"}, {12501, "= lowered walk"}, {12800, "lowered walking"}, {13300, "stop"}, {13600, "= lowered"},
+        {14000, "still crouched"}, {14300, "fire"}, {14301, "= shoot"}, {14600, "from the hip"}, {15300, "hold"}, {15800, "= lowered"}, {16300, "end"}, {16400, "= end"},
+    };
+    static const std::span<const Step> s_steps = g_test_way == 'm' ? std::span<const Step>(kMoving) : g_test_way == 'a' || g_test_way == 'b' || g_test_way == 's' ? std::span<const Step>(kAiming) : std::span<const Step>(kSteps);
     if (s_next < s_steps.size() && time - s_start >= s_steps[s_next].at) { // one a frame: a press must be seen
         const std::string what = s_steps[s_next++].what;
-        if (what == "weapon") LCSTrainer::instance().give_weapon(g_test_weapon, 200);
-        else if (what == "down") s_down = true;
+        if (what[0] == '=') {
+            if (const uint64_t ped = g_test_part.empty() ? g_cpu->call_nested(g_find_player, {}) : 0) { // five in the clip: he reloads on the way
+                auto& clip = at<int32_t>(ped + 0x6a8 + at<uint8_t>(ped + 0x7cc) * 0x1cULL + 8);
+                clip = std::min(clip, 5);
+            }
+            g_test_part = what.substr(2);
+        }
+        else if (what == "weapon") LCSTrainer::instance().give_weapon(g_test_weapon, 200);
+        else if (what == "down") s_down = g_test_way != 's';
         else if (what == "up") s_down = false;
-        else if (what == "walk") input.queue_joy_axis(0, 1, -1.0f);
+        else if (what == "walk") input.queue_joy_axis(0, 1, g_test_way == 'b' ? 1.0f : -1.0f);
         else if (what == "sprint") input.queue_joy_axis(0, 1, -1.0f), input.queue_joy_button_down(0, 0);
         else if (what == "back") input.queue_joy_axis(0, 1, 1.0f);
         else if (what == "side") input.queue_joy_axis(0, 1, 0.0f), input.queue_joy_axis(0, 0, 1.0f);
@@ -140,6 +157,8 @@ struct Motion {
     float roll_time = 0;
     float fade = 0;               // seconds left from the pose last drawn into the new one
     bool ducking = false, aiming = false;
+    bool down = false;            // the crouched pose has been reached
+    float gap = 0;                // seconds since it was all there
     int weapon = 0;
     int count = 0;
     std::array<float, gore::kMaxBones * 16> drawn{}, own{}, from{}; // as drawn, in the world and in the ped's space; the fade's start
@@ -152,13 +171,40 @@ using execution::Basis;
 bool ducking(uint64_t ped) { return (at<uint64_t>(ped + 0x1c0) >> 36 & 1) != 0; }
 
 // Lowering a weapon, the game goes back to the standing animations and forgets the crouched one (0x9b), while the ped still
-// counts as crouched: he stood up. The crouched shot (0x99) and reload (0x9a) stand for it.
+// counts as crouched: he stood up. Never while he aims or shoots: that is an animation of its own (0xca), which this one
+// would push out, and with it the shot.
 void keep_crouched(uint64_t ped) {
     const uint64_t clump = at<uint64_t>(ped + 0x70);
     if (!clump || !g_association || !g_blend) return;
-    for (const uint64_t animation : {0x99, 0x9a, 0x9b})
+    for (const uint64_t animation : {0x99, 0x9a, 0x9b}) // the shot and the reload of the other peds, the pose
         if (const uint64_t a = g_cpu->call_nested(g_association, {clump, animation}); a && at<float>(a + 0x38) >= 0) return;
-    g_cpu->call_nested_f(g_blend, {clump, 0, 0x9b}, {8.0f});
+    g_cpu->call_nested_f(g_blend, {clump, 0, 0x9b}, {1000.0f}); // at once: the game's own way there half stands up
+    g_move.change();
+}
+
+// How much of the pose comes from the crouched animations: the pose, the shots, the reloads. `complete`: all of it, now.
+float crouched_part(uint64_t ped, bool complete) {
+    float part = 0;
+    const uint64_t clump = at<uint64_t>(ped + 0x70), data = clump ? at<uint64_t>(clump + 0x30) : 0;
+    for (uint64_t a = data ? at<uint64_t>(data) : 0; a; a = at<uint64_t>(a)) {
+        const int id = at<int16_t>(a + 0x44);
+        if (id != 0x99 && id != 0x9a && id != 0x9b && id != 0xca && id != 0xcc) continue;
+        float &weight = at<float>(a + 0x18), &change = at<float>(a + 0x38);
+        if (complete && change > 0) weight = 1, change = 0;
+        else if (complete && change < 0) weight = 0;
+        part += weight;
+    }
+    return std::min(part, 1.0f);
+}
+bool can_complete(uint64_t ped) { // standing by, attacking, aiming; not falling or hurt
+    const uint32_t state = at<uint32_t>(ped + 0x3dc);
+    return state == 1 || state == 16 || state == 22;
+}
+// From one crouched animation to the next, as after every shot of a shotgun, the game fades through the standing pose under
+// them and he bobs up. Once down there is no such fade, only ours from the pose shown last.
+void complete_crouch(uint64_t ped) {
+    if (!g_move.down || !can_complete(ped) || crouched_part(ped, false) > 0.98f) return;
+    if (crouched_part(ped, true) > 0.98f) g_move.change();
 }
 
 // Before CPed::UpdatePosition, which makes +0x5c0 (metres in 1/50 s) the ped's speed: walls and slopes stay the game's.
@@ -179,7 +225,6 @@ void on_update_position(uint64_t ped) {
     const bool began = !m.ducking;
     if (began) m.heading = heading;
     m.ducking = true;
-    keep_crouched(ped);
     const uint64_t pad = g_cpu->call_nested(g_get_pad, {0});
     const auto stick = [&](uint64_t f) { return static_cast<float>(static_cast<int16_t>(g_cpu->call_nested(f, {pad}))) / 128.0f; };
     const float right = stick(g_left_right), forward = -stick(g_up_down);
@@ -187,6 +232,8 @@ void on_update_position(uint64_t ped) {
     const bool aiming = weapon >= 12 && (g_cpu->call_nested(g_get_target, {pad}) & 0xff) != 0; // blades do not aim
     const bool firing = (g_cpu->call_nested(g_get_weapon, {pad}) & 0xff) != 0;
     m.aiming = aiming || firing, m.weapon = weapon;
+    if (!m.aiming && at<uint32_t>(ped + 0x3dc) == 1) keep_crouched(ped); // neither pointing a weapon (22) nor attacking (16)
+    complete_crouch(ped);
     if (aiming || firing || m.roll) m.heading = heading;
     crouch::Command want = crouch::command_of(right, forward, aiming);
     if (firing && !m.roll) want = {}, m.walk = 0;
@@ -301,7 +348,8 @@ void write_motion(const Motion& move, uint64_t ped, float* m, const gore::Skelet
 
 } // namespace
 
-void pose_crouch(uint64_t ped) {
+namespace {
+void show_crouch(uint64_t ped) {
     Motion& move = g_move;
     if (!ped || ped != move.ped) return; // standing too: a fade starts from the pose shown last
     gore::Skeleton s;
@@ -321,6 +369,16 @@ void pose_crouch(uint64_t ped) {
             m[i] = old.x + (m[i] - old.x) * k, m[i + 1] = old.y + (m[i + 1] - old.y) * k, m[i + 2] = old.z + (m[i + 2] - old.z) * k;
         }
     }
+    const float crouched = crouched_part(ped, false);
+    if (!move.ducking) move.down = false;
+    else if (crouched > 0.98f) move.down = true, move.gap = 0;
+    // The frame or two before complete_crouch gets to it: the pose shown last.
+    if (move.down && crouched <= 0.98f && !move.roll && s.count == move.count && can_complete(ped) && (move.gap += at<float>(g_time_step) / 50.0f) < 0.1f)
+        for (size_t i = 0; i < size; i += 4) {
+            if (move.walk != 0 && !s.under(static_cast<int>(i / 16), std::max(0, s.index(3)))) continue; // the legs are our own
+            const Vec v{move.own[i], move.own[i + 1], move.own[i + 2]}, old = i % 16 == 12 ? origin + own.out(v) : own.out(v);
+            m[i] = old.x, m[i + 1] = old.y, m[i + 2] = old.z;
+        }
     std::memcpy(move.drawn.data(), m, size * sizeof(float));
     for (size_t i = 0; i < size; i += 4) {
         const Vec v{m[i], m[i + 1], m[i + 2]}, in = own.in(i % 16 == 12 ? v - origin : v);
@@ -329,10 +387,40 @@ void pose_crouch(uint64_t ped) {
     move.count = s.count;
 }
 
+// One line a frame, scratch/crouch.csv: what the game thinks and what is shown.
+void test_table(uint64_t ped) {
+    static std::ofstream s_out("scratch/crouch.csv");
+    static uint32_t s_frame = 0;
+    gore::Skeleton s;
+    const float* m = gore::skeleton_of(ped, s);
+    if (!m || g_test_part.empty() || s_frame == at<uint32_t>(g_frame)) return;
+    s_frame = at<uint32_t>(g_frame);
+    const auto bone = [&](int tag) { return m + std::max(0, s.index(tag)) * 16; };
+    const float heading = at<float>(ped + 0x5c8);
+    const Vec p = place_at(reinterpret_cast<const float*>(ped + 0x10)), ahead{-std::sin(heading), std::cos(heading), 0};
+    const Vec arm = gore::unit(place_at(bone(24)) - place_at(bone(22)), {}), chest{bone(3)[4], bone(3)[5], 0};
+    const uint64_t weapon = ped + 0x6a8 + at<uint8_t>(ped + 0x7cc) * 0x1cULL;
+    if (!s_out.tellp()) s_out << "part,ms,ducking,state,flags,rounds,clip,pelvis,foot,size,arm_ahead,chest_ahead,heading_off,x,y,z,animations\n";
+    s_out << g_test_part << ',' << g_test_time << ',' << (at<uint64_t>(ped + 0x1c0) >> 36 & 1) << ',' << at<uint32_t>(ped + 0x3dc) << ',' << (at<uint64_t>(ped + 0x1c0) & 0x188) << ','
+          << at<int32_t>(weapon + 0xc) << ',' << at<int32_t>(weapon + 8) << ',' << bone(1)[14] - p.z + 1 << ',' << std::min({bone(43)[14], bone(53)[14], bone(54)[14], bone(55)[14]}) - p.z + 1 << ','
+          << gore::length({bone(1)[0], bone(1)[1], bone(1)[2]}) << ',' << gore::dot(arm, ahead) << ',' << gore::dot(gore::unit(chest, {}), ahead) << ','
+          << std::remainder(heading + at<float>(g_camera + 0x160), 2 * crouch::kPi) << ',' << p.x << ',' << p.y << ',' << p.z << ',';
+    const uint64_t data = at<uint64_t>(at<uint64_t>(ped + 0x70) + 0x30);
+    for (uint64_t a = data ? at<uint64_t>(data) : 0; a; a = at<uint64_t>(a))
+        s_out << std::hex << at<int16_t>(a + 0x44) << std::dec << ':' << at<float>(a + 0x18) << ':' << at<float>(a + 0x38) << ' ';
+    s_out << '\n' << std::flush;
+}
+} // namespace
+
+void pose_crouch(uint64_t ped) {
+    show_crouch(ped);
+    if (g_test_way && ped && ped == g_move.ped) test_table(ped);
+}
+
 // The test looks at the walk from right behind, then from the side.
 bool crouch_test_shot(execution::Shot& shot) {
     const bool aside = g_test_time > 7200 && g_test_time < 8100;
-    if (!g_test || g_test_moving || (!aside && (g_test_time < 6200 || g_test_time > 7100))) return false;
+    if (!g_test || g_test_way || (!aside && (g_test_time < 6200 || g_test_time > 7100))) return false;
     const uint64_t ped = g_cpu->call_nested(g_find_player, {});
     if (!ped) return false;
     const auto* m = reinterpret_cast<const float*>(ped + 0x10);
@@ -350,7 +438,7 @@ void install_crouch(const lcs::cpu::ElfImage& image_game, lcs::cpu::DynarmicCore
     g_association = image_game.find_symbol("_Z38RslAnimBlendElementGroupGetAssociationP15RslElementGroupj");
     g_blend = image_game.find_symbol("_ZN12CAnimManager14BlendAnimationEP15RslElementGroup12AssocGroupId11AnimationIdf");
     g_cpu = &cpu;
-    if (const char* weapon = std::getenv("LCS_DIAG_CROUCH")) g_test = g_find_player && g_time_ms, g_test_weapon = std::atoi(weapon), g_test_moving = std::strstr(weapon, ":m") != nullptr;
+    if (const char* weapon = std::getenv("LCS_DIAG_CROUCH")) g_test = g_find_player && g_time_ms, g_test_weapon = std::atoi(weapon), g_test_way = std::strchr(weapon, ':') ? std::strchr(weapon, ':')[1] : 0;
     uint64_t current = 0;
     std::memcpy(&current, reinterpret_cast<const void*>(slot), 8);
     if (!g_frame || !original || current != original) {
