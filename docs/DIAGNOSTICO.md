@@ -73,6 +73,7 @@ Todas são lidas por `lcs.exe` (`src/core/main.cpp`, salvo indicação).
 | `LCS_DIAG_CLONE=1` | Desenha o carro mais próximo outra vez, 4 m ao lado, em vermelho (`[Clone]`) |
 | `LCS_DIAG_FPS_TARGET=1` | Loga cada mudança do orçamento de `world.fps_target` (`[FpsTarget]`) |
 | `LCS_DIAG_DRIVEBY=1` | Loga a hora de cada tiro dado de um veículo (`[DriveBy]`; `enhance.driveby_rate`) |
+| `LCS_DIAG_GORE=arma:peça,…` | Um golpe mortal por vez, pelo `CPed::InflictDamage` do jogo, em pessoas postas na frente do jogador (`[Gore]`; `enhance.dismemberment`). Ex.: `26:2,17:0,10:0,12:0` = fuzil no braço esquerdo, pistola no peito, katana, granada. Peças: 0 peito, 2/3 braços, 4/5 pernas, 6 cabeça. Fotos em `scratch/gore_*.bmp` |
 | `LCS_DIAG_SPEAKER=1` | Finge que há um DualSense tocando e loga o pico, por segundo, do som que iria ao alto-falante dele (`pad.ds_speaker`) |
 | `LCS_DIAG_HAPTICS=1` | Loga por segundo quanto o corpo do DualSense vibraria com os efeitos do jogo (`[Haptics]`, 1 = máximo), com ou sem controle |
 | `LCS_DIAG_PAD=1` | Loga os bytes de cada efeito mandado aos gatilhos do DualSense (`[PadTriggers]` L2 \| R2) |

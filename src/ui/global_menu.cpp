@@ -2826,6 +2826,8 @@ namespace ui
                     cycleRow("##drv", "Cadência de tiro em veículos", cfg.driveby_rate, kDrvO, kDrvV, 2,
                              "CADÊNCIA DE TIRO EM VEÍCULOS", "Cadência das armas ao atirar de um veículo. Original: o ritmo do PlayStation 2, que rodava a 30 quadros por segundo. Real da arma: a cadência da própria arma, um pouco mais rápida.");
                 }
+                toggleRow("##gore", "Desmembramento", cfg.dismemberment,
+                          "DESMEMBRAMENTO", "Cabeças e membros são arrancados de quem morre por um tiro ali, uma lâmina ou uma explosão, e ficam onde caírem. Desligado: como no jogo original, em que só as cabeças somem.");
                 section("INICIALIZAÇÃO");
                 toggleRow("##skip", "Pular vídeos de introdução", cfg.skip_intro,
                           "PULAR INTRODUÇÃO", "Inicia o jogo diretamente na tela principal sem exibir os vídeos de abertura.");

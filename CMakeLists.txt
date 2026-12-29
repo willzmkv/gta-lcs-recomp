@@ -125,6 +125,7 @@ set(SOURCES
     src/game/lcs_hud_layout.cpp
     src/game/lcs_stochastic.cpp
     src/game/lcs_driveby.cpp
+    src/game/lcs_gore.cpp
     src/game/lcs_camera_test.cpp
     src/game/lcs_left_car_test.cpp
     src/game/lcs_mission_test.cpp

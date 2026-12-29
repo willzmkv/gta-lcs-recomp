@@ -104,6 +104,7 @@ constexpr Key kKeys[] = {
     {"enhance.prompts", &RuntimeSettings::button_prompts, 1, 4},
     {"enhance.prompt_style", &RuntimeSettings::prompt_style, 0, 1},
     {"enhance.driveby_rate", &RuntimeSettings::driveby_rate, 0, 1},
+    {"enhance.dismemberment", &RuntimeSettings::dismemberment, 0, 1},
     {"display.skip_intro", &RuntimeSettings::skip_intro, 0, 1},
     {"enhance.free_cam_speed", &RuntimeSettings::free_cam_speed, 25, 400},
     {"mods.enabled", &RuntimeSettings::mods_enabled, 0, 1},

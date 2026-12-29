@@ -46,6 +46,19 @@ HD World custa de 2 a 3 ms, e `0f025d5` recupera cerca de 1. Uma multidão de 85
 Controles ligados ao PC mexem na câmera mesmo com a janela oculta: para medir, passe `SDL_GAMEPAD_IGNORE_DEVICES`,
 `SDL_JOYSTICK_BLACKLIST_DEVICES` (os dois com `0xVID/0xPID`) e `SDL_JOYSTICK_HIDAPI=0`.
 
+### Desmembramento (branch `exp/dismemberment`, fora da 1.0.0)
+
+`enhance.dismemberment`, desligado por padrão: `src/game/lcs_gore.cpp` e `gore_math.h`, no método do VCS (`vcs_gore.cpp`).
+O pedestre é desenhado duas vezes, com os ossos do membro encolhidos em uma e todos os outros na outra. Os hooks entram antes
+de `CPed::InflictDamage`, `RemoveBodyPart`, `PreRender` (só vtables) e `CEntity::Render`; os endereços e campos estão no código.
+
+- Conferido com `LCS_DIAG_GORE` em Vulkan (Linux) e D3D12 (Proton): cada braço e perna, cabeça por fuzil e por katana,
+  motosserra, granada, foguete, pistola no peito, soco; desligado, nenhuma parte é desenhada.
+- Explosão que mutila é a arma 12 (granada) ou 30 (foguete). A 39 não arranca nada, como no original.
+- Quem nunca foi desenhado tem os ossos na origem do mundo: fica inteiro.
+- Não conferido: golpes dados jogando, pessoa reanimada pelo médico, vaga do pool reaproveitada, MSVC.
+- Limites: o corte tem cor de pele ou roupa; a parte some se o corpo sair da tela; a trajetória não vê paredes.
+
 ### Próximos passos
 
 1. **Teste do usuário** no `lcs` já instalado na pasta do jogo: FSR 3.1 e 4.1 em tela cheia, esquerda/direita rápidas no

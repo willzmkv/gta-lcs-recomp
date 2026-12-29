@@ -92,6 +92,7 @@ e gravadas no perfil de controles `gtalcs/controls.ini` a cada troca.
 | `enhance.prompts` | 1..4 | Ícones: auto, PlayStation, Xbox, teclado |
 | `enhance.prompt_style` | 0..1 | 0 = ícones Kenney (padrão); 1 = Clássico, desenhados pelo port |
 | `enhance.driveby_rate` | 0..1 | Tiro de dentro do veículo: 0 = ritmo do PS2 (múltiplos de 1/30 s: Uzi a cada 67 ms); 1 = cadência da própria arma (padrão; Uzi a cada 59 ms, no quadro seguinte) |
+| `enhance.dismemberment` | 0..1 | 1 = cabeça, braço ou perna sai de quem morre por um tiro ali, uma lâmina ou uma explosão; 0 = original, em que só a cabeça some (padrão) |
 | `enhance.subtitle_font` | 0..1 | Original / Oswald |
 | `enhance.subtitle_outline`, `_size`, `_shadow`, `_background`, `_colour` | — | Estilo de legenda |
 | `ui.font_scale` | 90..140 | Escala da fonte dos menus |
