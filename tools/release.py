@@ -51,7 +51,7 @@ PYTHON = ("3.14.11", "52b9775fe08eb7344068fb2ea161482cd78fdccbbe921603271cd60aaa
 INCLUDE = ["src/", "third_party/", "launcher/", "CMakeLists.txt", "VERSION", "LICENSE", "docs/JOGADOR.md", "docs/PLAYER.md",
            "docs/CONFIGURACAO.md", "modloader/README.md"] + \
           ["tools/%s.py" % name for name in ("common", "build", "doctor", "extract_assets", "ipad_shaders", "setup_vs", "backup",
-                                             "report", "build_dir", "update", "linux_packages", "hlsl_dxbc", "hlsl_spirv")]
+                                             "report", "build_dir", "update", "ultra_violence", "linux_packages", "hlsl_dxbc", "hlsl_spirv")]
 EXCLUDE = ("launcher/assets/characters_orig/",)
 RENAME = {"docs/JOGADOR.md": "LEIA-ME.txt", "docs/PLAYER.md": "README.txt"}  # opened by double click
 TRANSLATION = "launcher/assets/lang/portuguese.gxt"  # the community's Portuguese text, not Rockstar's

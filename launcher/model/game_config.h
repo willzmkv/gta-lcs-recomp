@@ -52,6 +52,7 @@ namespace launcher
 
         // Mod Loader
         std::vector<ModEntry> mods;
+        bool executionsMod = false; // the Ultra Violence mod is there (scanMods): not in `mods`, it has its own row
         std::map<std::string, int> modStates; // key -> 0/1 from lcs.ini (mods.<name>)
         bool hasTextureMods() const;
 

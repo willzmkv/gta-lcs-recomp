@@ -337,6 +337,42 @@ namespace screens
             }
         }
 
+        if (shell.modsSubTab != 2) // the executions: a mod the player downloads, installed by the launcher
+        {
+            const bool there = cfg.executionsMod, busy = app.installingExecutions(), waits = app.settings.awaitExecutions;
+            bool hov = false;
+            const Rect rowR{tableR.x, y, tableR.w, rowH};
+            const char *title = tr("Execuções (mod Ultra Violence)", "Executions (Ultra Violence mod)");
+            if (there)
+            {
+                int on = cfg.s.executions ? 1 : 0;
+                if (ui::vcCycleRow("#mod-exec", rowR, rowIdx++, title, {tr("Desligado", "Off"), tr("Ligado", "On")}, on, &hov))
+                {
+                    cfg.s.executions = on;
+                    app.saveGameConfig();
+                }
+            }
+            else if (ui::vcActionRow("#mod-exec-get", rowR, rowIdx++, title,
+                                     busy    ? tr("Instalando", "Installing")
+                                     : waits ? tr("Aguardando o download", "Waiting for the download")
+                                             : tr("< Baixar >", "< Download >"),
+                                     0, &hov) &&
+                     !busy)
+                app.enableExecutions();
+            if (hov)
+            {
+                inspector.title = tr("EXECUÇÕES", "EXECUTIONS");
+                inspector.desc = there ? tr("Por trás de alguém desprevenido, segure a mira e ataque de perto. O mod também traz o andar agachado e o rolamento do San Andreas.",
+                                            "Behind somebody who suspects nothing, keep your aim on them and attack up close. The mod also brings San Andreas' crouched walk and roll.")
+                                 : waits ? tr("Baixe o arquivo na página que abriu. Quando ele chegar em Downloads, o launcher instala sozinho. Clique para abrir a página de novo.",
+                                              "Download the file from the page that opened. Once it is in Downloads, the launcher installs it by itself. Click to open the page again.")
+                                         : tr("Abre a página do mod no ModDB. Baixe o arquivo e volte: o launcher o encontra em Downloads e instala sozinho.",
+                                              "Opens the mod's page on ModDB. Download the file and come back: the launcher finds it in Downloads and installs it by itself.");
+                inspector.badge = there ? tr("INSTALADO", "INSTALLED") : tr("CONTEÚDO VIOLENTO, DE FÃS", "VIOLENT FAN CONTENT");
+            }
+            y += rowH;
+        }
+
         // Unified Mod rows: [BOTÃO DE TOGGLE] - [NOME DO MOD] - [SLIDER ROSA]
         int shownMods = 0;
         for (size_t i = 0; i < cfg.mods.size(); ++i)

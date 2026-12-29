@@ -23,7 +23,7 @@ namespace launcher
     {
         constexpr std::string_view kEventPrefix = "@lcs ";
         constexpr const char *kTools[] = {"common.py", "doctor.py", "build.py", "extract_assets.py", "ipad_shaders.py",
-                                          "backup.py", "report.py", "build_dir.py", "update.py"};
+                                          "backup.py", "report.py", "build_dir.py", "update.py", "ultra_violence.py"};
         constexpr size_t kLogLines = 4000;
 
         std::string findOnPath(const char *name)
@@ -516,6 +516,96 @@ namespace launcher
         }
         if (bench && !bench->running())
             bench.reset(); // perf_bench.ini is read where it's shown (model/perf.cpp)
+        updateExecutions();
+    }
+
+    // The newest finished download that has the mod's name; what is in it, the tool checks.
+    fs::path App::findExecutionsZip() const
+    {
+        fs::path best;
+        fs::file_time_type newest{};
+        std::error_code ec;
+        for (fs::directory_iterator it(knownFolder(Folder::Downloads), ec), end; it != end && !ec; it.increment(ec))
+        {
+            std::string name;
+            for (const char c : pathText(it->path().filename()))
+                if (std::isalnum(static_cast<unsigned char>(c)) || c == '.')
+                    name += char(std::tolower(static_cast<unsigned char>(c)));
+            std::error_code e;
+            if (name.find("ultraviolence") == std::string::npos || !name.ends_with(".zip") || !it->is_regular_file(e))
+                continue;
+            const auto size = it->file_size(e);
+            const auto time = it->last_write_time(e);
+            // a browser's placeholder is empty, and a file still being written has just changed
+            if (e || size < 1u << 20 || fs::file_time_type::clock::now() - time < std::chrono::seconds(2))
+                continue;
+            if (it->path() == m_badZip && time == m_badZipTime)
+                continue;
+            if (best.empty() || time > newest)
+                best = it->path(), newest = time;
+        }
+        return best;
+    }
+
+    void App::enableExecutions()
+    {
+        gameConfig.s.executions = 1;
+        saveGameConfig();
+        m_badZip.clear();
+        settings.awaitExecutions = true;
+        saveSettings();
+        m_nextLook = 0;
+        if (findExecutionsZip().empty())
+            openUrl("https://www.moddb.com/downloads/saultraviolencerc2");
+    }
+
+    void App::updateExecutions()
+    {
+        if (m_modInstall)
+        {
+            if (m_modInstall->running())
+                return;
+            std::string problem;
+            for (const auto &line : m_modInstall->takeLines())
+                if (line.rfind(kEventPrefix, 0) == 0)
+                    if (const Json e = Json::parse(std::string_view(line).substr(kEventPrefix.size())); e.has("message"))
+                        problem = e["message"].str();
+            const bool ok = m_modInstall->exitCode() == 0;
+            m_modInstall.reset();
+            if (ok)
+            {
+                settings.awaitExecutions = false;
+                saveSettings();
+                refreshMods();
+                say(isPt() ? "Ultra Violence instalado. As execuções valem na próxima vez que o jogo abrir."
+                           : "Ultra Violence installed. The executions are there the next time the game starts.");
+                return;
+            }
+            std::error_code ec;
+            m_badZip = m_modZip;
+            m_badZipTime = fs::last_write_time(m_modZip, ec);
+            say(!problem.empty() ? problem : isPt() ? "Não foi possível instalar o mod Ultra Violence." : "The Ultra Violence mod could not be installed.");
+        }
+        if (!settings.awaitExecutions || m_now < m_nextLook)
+            return;
+        m_nextLook = m_now + 1.5;
+        m_modZip = findExecutionsZip();
+        if (m_modZip.empty())
+            return;
+        std::vector<std::string> argv = python;
+        argv.insert(argv.end(), {"-I", toolPath(root, "ultra_violence.py"), "install", pathText(m_modZip)});
+        Process::Options options;
+        options.cwd = root;
+        options.env = {{"LCS_PROGRESS", "json"}, {"LCS_LANG", settings.language}, {"PYTHONUTF8", "1"}, {"PYTHONIOENCODING", "utf-8"}};
+        m_modInstall = std::make_unique<Process>();
+        std::string error;
+        if (!m_modInstall->start(argv, options, error))
+        {
+            m_modInstall.reset();
+            settings.awaitExecutions = false; // no Python: trying again every second would not help
+            saveSettings();
+            say(error);
+        }
     }
 
     bool App::startBenchmark(std::string &error)
@@ -1127,6 +1217,8 @@ namespace launcher
                     settings.theme = value;
                 else if (key == "reduce_motion")
                     settings.reduceMotion = value == "1";
+                else if (key == "await_executions")
+                    settings.awaitExecutions = value == "1";
                 else if (key == "auto_preset")
                     settings.autoPresetDone = value == "1";
                 else if (key == "language" && (value == "pt" || value == "en"))
@@ -1159,6 +1251,7 @@ namespace launcher
                 << "reduce_motion=" << (settings.reduceMotion ? 1 : 0) << "\n";
             if (!buildOnly) // the source folder's launcher.ini ships in releases: no first-run choice in it
                 return;
+            out << "await_executions=" << (settings.awaitExecutions ? 1 : 0) << "\n";
             out << "auto_preset=" << (settings.autoPresetDone ? 1 : 0) << "\n";
             if (settings.languageChosen)
                 out << "language=" << settings.language << "\n";

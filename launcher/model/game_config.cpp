@@ -367,9 +367,28 @@ namespace launcher
         return entry;
     }
 
+    namespace
+    {
+        // as the game looks for it (src/game/lcs_execution.cpp): manhunt/ or manhunt2/ with an executions.ini
+        bool hasExecutions(const fs::path &modDir)
+        {
+            std::error_code ec;
+            for (fs::recursive_directory_iterator it(modDir, ec), end; it != end && !ec; it.increment(ec))
+            {
+                if (it.depth() > 4)
+                    it.disable_recursion_pending();
+                const std::string dir = toLowerAscii(pathText(it->path().parent_path().filename()));
+                if ((dir == "manhunt" || dir == "manhunt2") && pathText(it->path().filename()) == "executions.ini")
+                    return true;
+            }
+            return false;
+        }
+    }
+
     void GameConfig::scanMods(const fs::path &rootDir, const fs::path &buildDir)
     {
         mods.clear();
+        executionsMod = false;
         fs::path modloaderDir = rootDir / "modloader";
         std::error_code ec;
         if (!fs::is_directory(modloaderDir, ec) && fs::is_directory(buildDir / "modloader", ec))
@@ -409,6 +428,11 @@ namespace launcher
             const std::string name = pathText(it->path().filename());
             if (name.empty() || name[0] == '.')
                 continue;
+            if (hasExecutions(it->path()))
+            {
+                executionsMod = true;
+                continue;
+            }
             ModEntry entry = classifyModFolder(it->path());
             if (auto pit = priorities.find(toLowerAscii(name)); pit != priorities.end())
                 entry.priority = pit->second;
