@@ -68,6 +68,17 @@ São três módulos que trabalham juntos:
 `step_streaming`.) Com raio 3 o cruzeiro mostra ~62..71 células em cache, ~35..37 prontas,
 2.300..2.500 instâncias combinadas.
 
+### Detalhe distante das células vizinhas (2026-12-29)
+
+Fora da célula atual, o prédio de baixo detalhe (LQ) da ilha e o detalhe HD do vizinho são desenhados no mesmo lugar.
+De longe, o detalhe pequeno custa um draw e não muda a imagem. `on_world_render_pre` o deixa de fora quando ele passa de
+250 m e o raio ocupa menos de 11 % de meia altura da tela (`far_detail_hidden`, `src/game/hd_world_far.h`); a mira
+telescópica o traz de volta. Só vale para os grupos opacos 1 a 3 das células vizinhas. O grupo 0 (terreno) e os grupos
+4 em diante (árvores e outros recortes) não têm par LQ: testado, as árvores do fundo sumiam em Harwood.
+
+Em 1282,-691 olhando para 30°: 7.265 para 5.885 draws e 18,96 para 18,00 ms de CPU (média de 10 paradas de cada, alternadas
+na mesma execução, com 85 pedestres e outros programas usando o PC).
+
 ## 3. Sincronização entre threads
 
 Os crashes antigos vinham de corridas entre RenderThread, gGameTickThread e cUmdThread. As

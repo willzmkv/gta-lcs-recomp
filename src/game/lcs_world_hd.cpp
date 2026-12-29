@@ -1,5 +1,6 @@
 #include "game/lcs_world_hd.h"
 #include "game/hd_world_async.h"
+#include "game/hd_world_far.h"
 #include "game/lcs_batched_fast.h"
 #include "game/lcs_flicker_probe.h"
 #include <bitset>
@@ -433,7 +434,8 @@ struct LcsWorldHd::Impl {
         float    cz = 0.0f;
         float    r  = 0.0f;
         uint8_t  keep_always = 0;
-        uint8_t  pad[3]{};
+        uint8_t  neighbour_detail = 0; // a detailed piece only a neighbour cell's list has (far_detail_hidden)
+        uint8_t  pad[2]{};
     };
     uint8_t*  filtered_chunk_buf    = nullptr;
     uint8_t*  filtered_insts_buf    = nullptr;
@@ -2510,6 +2512,7 @@ void LcsWorldHd::rebuild_combined_chunk(uint64_t ws_ptr) {
         }
     }
 
+    std::array<size_t, kNumRenderBuckets> native_end{}; // per bucket, where the neighbours' records start
     for (size_t b = 0; b < kNumRenderBuckets; ++b) {
         uint8_t* bucket_begin = write_ptr;
         dst_buckets[b] = reinterpret_cast<uint64_t>(bucket_begin);
@@ -2531,6 +2534,8 @@ void LcsWorldHd::rebuild_combined_chunk(uint64_t ws_ptr) {
                 ++total_count;
             }
         }
+
+        native_end[b] = total_count;
 
         // 2. Append deduplicated HD neighbor cell entries (clear bit15 & shift both world pos and fp16 sphere cx/cy)
         for (const auto* cell : active) {
@@ -2632,6 +2637,13 @@ void LcsWorldHd::rebuild_combined_chunk(uint64_t ws_ptr) {
             }
         }
         cs.keep_always = ((raw_id & 0x7fffu) <= 0x1fu || !(cs.r > 0.0f)) ? 1 : 0;
+        cs.neighbour_detail = 0;
+    }
+    for (size_t b = 1; b <= 3; ++b) { // not the terrain (0) nor the trees and other cut-outs (4 on): no low-detail twin
+        for (size_t i = native_end[b]; i < m_impl->cached_bucket_idx[work_idx][b + 1]; ++i) {
+            const uint16_t raw_id = *reinterpret_cast<const uint16_t*>(inst_base + i * kGeomInstSize);
+            sp_vec[i].neighbour_detail = (raw_id & 0x7fffu) < kLqInstanceIdMin ? 1 : 0;
+        }
     }
 
     // LCS_DIAG_FLICKER: which pieces left the list although they are still near, and what took them out
@@ -3078,6 +3090,10 @@ uint64_t LcsWorldHd::on_world_render_pre(uint64_t ws_ptr, int pass) {
             std::memset(dst_hdr, 0, 0x70ULL);
 
             const auto&    sp_vec    = m_impl->cached_spheres[ridx];
+            static const bool s_far_rule = [] { // LCS_WHD_FAR_DETAIL=1 draws it all (A/B)
+                const char* e = std::getenv("LCS_WHD_FAR_DETAIL");
+                return !e || std::atoi(e) == 0;
+            }();
             const uint8_t* src_insts = m_impl->combined_insts_bufs[ridx];
             const auto*    b_idx     = m_impl->cached_bucket_idx[ridx];
             size_t         kept      = 0;
@@ -3104,6 +3120,8 @@ uint64_t LcsWorldHd::on_world_render_pre(uint64_t ws_ptr, int pass) {
                             const float dx = wx - cam_x;
                             const float dy = wy - cam_y;
                             const float dz = wz - cam_z;
+                            if (cs.neighbour_detail && s_far_rule &&
+                                far_detail_hidden(std::sqrt(dx * dx + dy * dy + dz * dz), cs.r, tan_y)) continue;
                             const float dist_ty = dist * tan_y;
                             const float dot_y   = dx * py_x + dy * py_y + dz * py_z + py_w;
                             const float lim_y   = rad * rad_my + dist_ty;
