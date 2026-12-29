@@ -38,6 +38,34 @@ inline Basis times(const Basis& local, const Basis& parent) {
     return {parent.out(local.right), parent.out(local.up), parent.out(local.at)};
 }
 
+// Two bones (a shoulder's, an elbow's) to a new place of the hand; the elbow stays on its side.
+struct Arm {
+    Vec elbow, hand;
+};
+inline Arm reach(Vec shoulder, Vec elbow, Vec hand, Vec target) {
+    const float a = gore::length(elbow - shoulder), b = gore::length(hand - elbow);
+    const Vec n = gore::unit(target - shoulder, gore::unit(hand - shoulder, {0, 0, 1}));
+    const float d = std::clamp(gore::length(target - shoulder), std::fabs(a - b) + 1e-3f, a + b - 1e-3f);
+    const Vec side = elbow - shoulder, across = gore::unit(side - n * gore::dot(side, n), {0, 0, 1});
+    const float x = (a * a - b * b + d * d) / (2 * d);
+    return {shoulder + n * x + across * std::sqrt(std::max(0.0f, a * a - x * x)), shoulder + n * d};
+}
+// The shortest turn that takes direction `from` to `to` (unit vectors), applied to v.
+inline Vec turn_onto(Vec v, Vec from, Vec to) {
+    const Vec axis = gore::cross(from, to);
+    const float c = gore::dot(from, to);
+    if (c < -0.9999f) return v;
+    return v * c + gore::cross(axis, v) + axis * (gore::dot(axis, v) / (1 + c));
+}
+
+// *.hands, MHH2 or MHH4: 30 times a second, in the victim's starting space: five places along the victim the animation was made
+// for, and for each hand of the attacker how firmly it holds on to the victim (0..1) and where it is.
+struct Hold {
+    Vec body[5]; // head, neck, two of the spine, the root
+    float weight[2]{};
+    Vec hand[2];
+};
+
 struct Key {
     float time = 0;
     Quat turn;
@@ -46,6 +74,7 @@ struct Key {
 struct Animation {
     std::map<int, std::vector<Key>> bones; // by tag
     std::vector<Vec> root;                 // 30 a second
+    std::vector<Hold> holds;               // 30 a second; the attacker's only
 
     // The bone at `t` seconds; false: not in the animation.
     bool sample(int bone, float t, Key& out) const {
@@ -136,6 +165,27 @@ inline bool read_root(const std::string& data, Animations& out) {
         for (uint32_t f = 0; f < frames && r.ok; ++f) {
             const float x = r.get<float>(), y = r.get<float>();
             anim.root.push_back({x, y, 0});
+        }
+    }
+    return r.ok;
+}
+
+inline bool read_hands(const std::string& data, Animations& out) {
+    if (data.compare(0, 4, "MHH4") != 0 && data.compare(0, 4, "MHH2") != 0) return false;
+    Reader r{data, 4};
+    for (int i = 0; i < 40; ++i) r.get<float>(); // how thick that victim was, all round
+    const uint32_t count = r.get<uint32_t>();
+    for (uint32_t a = 0; a < count && r.ok; ++a) {
+        Animation& anim = out[r.name()];
+        const uint32_t frames = r.get<uint32_t>();
+        r.get<float>();
+        for (uint32_t f = 0; f < frames && r.ok; ++f) {
+            float v[33];
+            for (float& x : v) x = r.get<float>();
+            Hold h;
+            for (int i = 0; i < 5; ++i) h.body[i] = {v[i * 3], v[i * 3 + 1], v[i * 3 + 2]};
+            for (int i = 0; i < 2; ++i) h.weight[i] = v[15 + i * 9], h.hand[i] = {v[21 + i * 9], v[22 + i * 9], v[23 + i * 9]};
+            anim.holds.push_back(h);
         }
     }
     return r.ok;

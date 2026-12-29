@@ -50,6 +50,22 @@ int main() {
     check(read_root(root, a) && std::fabs(a["knife_p1"].root_at(1.0f / 60.0f).y - 1.0f) < 1e-4f, "root between two frames");
     check(a["knife_p1"].root_at(5.0f).x == 1.0f, "root held at the end");
 
+    const Arm arm = reach({0, 0, 0}, {0, 0, -0.3f}, {0, 0.25f, -0.3f}, {0.1f, 0.3f, -0.2f});
+    check(lcs::game::gore::length(arm.hand - Vec{0.1f, 0.3f, -0.2f}) < 1e-4f && std::fabs(lcs::game::gore::length(arm.elbow) - 0.3f) < 1e-4f &&
+              std::fabs(lcs::game::gore::length(arm.hand - arm.elbow) - 0.25f) < 1e-4f, "the hand gets there, the arm keeps its length");
+    check(lcs::game::gore::length(reach({0, 0, 0}, {0, 0, -0.3f}, {0, 0.25f, -0.3f}, {0, 5, 0}).hand) < 0.55f, "not beyond the arm");
+    check(lcs::game::gore::length(turn_onto({0, 0, 1}, {0, 0, 1}, {0, 1, 0}) - Vec{0, 1, 0}) < 1e-5f, "turned");
+
+    std::string hands = "MHH4";
+    for (int i = 0; i < 40; ++i) put(hands, 0.1f);
+    put<uint32_t>(hands, 1);
+    name(hands, "knife_p1");
+    put<uint32_t>(hands, 1);
+    put(hands, 30.0f);
+    for (int i = 0; i < 33; ++i) put(hands, static_cast<float>(i));
+    check(read_hands(hands, a) && a["knife_p1"].holds.size() == 1 && a["knife_p1"].holds[0].weight[1] == 24 &&
+              a["knife_p1"].holds[0].hand[0].z == 23 && !read_hands(hands.substr(0, 200), cut), "hands");
+
     const Basis b = basis_of({0.5f, 0.5f, 0.5f, 0.5f});
     const Vec v{1, 2, 3};
     check(lcs::game::gore::length(b.in(b.out(v)) - v) < 1e-5f, "in and out of a bone's space");
