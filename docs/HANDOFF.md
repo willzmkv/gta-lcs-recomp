@@ -91,7 +91,11 @@ Correr, pular ou entrar num carro levanta. A tecla C deixou de olhar para trás 
 - `keep_crouched` só fora da mira e do ataque: mirar agachado é outra animação (0xca; recarregar, 0xcc), e mantê-la à força
   impedia de mirar e de atirar. Entre uma e outra o jogo passa pela pose em pé; `complete_crouch` corta isso.
 - Depois de mexer aqui: `LCS_DIAG_CROUCH=17:a`, `17:b`, `17:m`, `19:a` e `26:a`, cada um com `tools/check_crouch.py`.
-- Soco, lâmina e granada levantam o Toni: o jogo não tem golpe agachado. O fuzil de precisão não atirou no teste, nem em pé.
+- Soco, lâmina e granada levantam o Toni: o jogo não tem golpe agachado. Lança-foguetes, lança-chamas, M60 e minigun (30 a 33)
+  levantam já ao mirar, porque também não têm tiro agachado; ele continua em pé depois.
+- Pneus (`lcs_tyres.cpp`): o jogo só põe os pneus no caminho da bala nas armas em primeira pessoa; nas outras, um pneu só
+  estourava por sorteio num acerto na lataria. Agora vale para todo tiro do jogador, também de dentro do carro (este sem
+  teste). A escopeta não passa por `DoBulletImpact`: `watch_pellets` olha a linha de cada chumbo.
 - Nas execuções ninguém tem a colisão do jogo: `find_room` confere o caminho dos dois e afasta a cena da parede em até 1,2 m; sem
   espaço, sai o ataque comum do jogo.
 - Não conferido: paredes, escadas e rampas agachado, meio direcional, teclado e controle de verdade.

@@ -60,6 +60,7 @@
 #include "game/lcs_prompts.h"
 #include "game/lcs_driveby.h"
 #include "game/lcs_crouch.h"
+#include "game/lcs_tyres.h"
 #include "game/lcs_execution.h"
 #include "game/lcs_gore.h"
 #include "game/lcs_camera_test.h"
@@ -2039,6 +2040,7 @@ int main(int argc, char* argv[]) {
     lcs::game::install_driveby_rate(image_game, cpu);
     lcs::game::install_crouch(image_game, cpu);
     lcs::game::install_gore(image_game, cpu);
+    lcs::game::install_tyres(image_game, cpu);
     lcs::game::execution::install(image_game, cpu);
     lcs::game::save_thumbs::install(image_game, cpu);  // after physics timing: wraps its CHud::Draw wrapper
     lcs::subtitles::install_hooks(image_game, cpu);
