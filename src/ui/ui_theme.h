@@ -26,13 +26,15 @@ namespace ui
 
         constexpr uint32_t kSelectBar = 0xFFFFFFu;   // selection: white fading to the backdrop
         constexpr uint32_t kSelectText = 0x1A0C11u;  // ink on the selection
+        constexpr uint32_t kSelectDim = 0x4A2F37u;   // secondary ink on the selection (counters)
+        constexpr uint32_t kSelectTrack = 0x8A6A72u; // toggle / slider track on the selection
         constexpr uint32_t kCrimson = 0xE5251Eu;     // LCS crimson: active tab, toggles, sliders, rules
         constexpr uint32_t kCrimsonHi = 0xFF4B3Eu;   // hover / emphasis
         constexpr uint32_t kCrimsonDark = 0x9E110Cu;
 
         constexpr uint32_t kWhite = 0xFFFFFFu;
         constexpr uint32_t kDim = 0xEDDADDu;         // secondary text, tinted from the backdrop
-        constexpr uint32_t kMuted = 0xBE9CA3u;       // tertiary text, counters' totals
+        constexpr uint32_t kMuted = 0xCDB0B6u;       // tertiary text, counters' totals
         constexpr uint32_t kHairline = 0xFFFFFFu;    // dividers (alpha 0.12..0.18)
 
         constexpr uint32_t kPillOff = 0x4A2A32u;     // toggle track, off
@@ -65,5 +67,10 @@ namespace ui
     // Pricedown Bl.otf from fonts/ when present (nullptr otherwise): HD stand-in for the game's
     // Pricedown bitmap font.
     ImFont *fontPricedown();
+    // The box behind the texts drawn over the game (help boxes, notices, the map's card, the FPS counter): plain
+    // translucent black, as the game's own.
+    void drawTextPanel(ImDrawList *dl, ImVec2 p0, ImVec2 p1, float alpha);
+    // A band behind subtitles: solid from x0 to x1, faded out over `feather` on both sides.
+    void drawSoftBand(ImDrawList *dl, ImVec2 p0, ImVec2 p1, float feather, float alpha);
     void drawChevron(ImDrawList *dl, ImVec2 center, bool rightDir, float scale, ImU32 col);
 }

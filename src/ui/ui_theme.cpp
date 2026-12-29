@@ -165,6 +165,20 @@ namespace ui
     ImFont *fontOswald() { return g_fontOswald ? g_fontOswald : fontCondensed(); }
     ImFont *fontPricedown() { return g_fontPricedown; }
 
+    void drawTextPanel(ImDrawList *dl, ImVec2 p0, ImVec2 p1, float alpha)
+    {
+        dl->AddRectFilled(p0, p1, IM_COL32(0, 0, 0, static_cast<int>(std::clamp(alpha, 0.0f, 1.0f) * 0.80f * 255.0f + 0.5f)));
+    }
+
+    void drawSoftBand(ImDrawList *dl, ImVec2 p0, ImVec2 p1, float feather, float alpha)
+    {
+        using namespace palette;
+        const ImU32 on = u32(0x000000u, alpha), off = u32(0x000000u, 0.0f);
+        dl->AddRectFilledMultiColor(ImVec2(p0.x - feather, p0.y), ImVec2(p0.x, p1.y), off, on, on, off);
+        dl->AddRectFilled(p0, p1, on);
+        dl->AddRectFilledMultiColor(ImVec2(p1.x, p0.y), ImVec2(p1.x + feather, p1.y), on, off, off, on);
+    }
+
     void drawChevron(ImDrawList *dl, ImVec2 c, bool rightDir, float s, ImU32 col)
     {
         const float dx = 4.2f * s * (rightDir ? 1.0f : -1.0f);

@@ -282,7 +282,7 @@ ImU32 gta_tag_color(char c, ImU32 base_col, bool force_white, uint8_t alpha) {
         return IM_COL32(245, 245, 247, alpha);
     }
     switch (std::tolower(static_cast<unsigned char>(c))) {
-        case 'r': return IM_COL32(228, 56, 56, alpha);
+        case 'r': return IM_COL32(244, 82, 72, alpha);
         case 'g': return IM_COL32(72, 200, 96, alpha);
         case 'b': return IM_COL32(92, 165, 240, alpha);
         case 'y': return IM_COL32(245, 198, 66, alpha);
@@ -291,7 +291,7 @@ ImU32 gta_tag_color(char c, ImU32 base_col, bool force_white, uint8_t alpha) {
         case 'h': return IM_COL32(255, 255, 255, alpha);
         case 'l': return IM_COL32(30, 30, 30, alpha);
         case 'w':
-        case 's': return IM_COL32(236, 236, 240, alpha);
+        case 's': return IM_COL32(244, 236, 238, alpha);
         default:  return (base_col & 0x00FFFFFFu) | (static_cast<ImU32>(alpha) << 24);
     }
 }
@@ -1111,7 +1111,7 @@ void draw_overlay(ImDrawList* dl, float display_w, float display_h) {
             const float pad_y = 12.0f * base_h;
             const float max_w = std::min(safe_w * 0.36f, 430.0f * base_h);
 
-            const auto segs = parse_tagged_segments(item.raw_tagged, IM_COL32(236, 236, 240, alpha), false, alpha);
+            const auto segs = parse_tagged_segments(item.raw_tagged, IM_COL32(244, 236, 238, alpha), false, alpha);
             auto words = tokenize_words(segs);
             rewrite_help_prompts(words, active_prompt_platform_for_hud());
             std::vector<std::vector<RenderedRun>> lines;
@@ -1131,13 +1131,7 @@ void draw_overlay(ImDrawList* dl, float display_w, float display_h) {
             // Keep HelpBox inside the safe top-left HUD margin (or wide left edge with generous safe margin)
             const float bx = (hud_mode == 1 ? display_w * lcs::game::hud_layout::side_inset(hud_mode, aspect) : safe_x * 0.25f) + 28.0f * base_h;
             const float by = 24.0f * base_h;
-            const float box_alpha_f = (item.bg_alpha > 0.05f ? item.bg_alpha : 0.78f) * (alpha / 255.0f);
-            const uint8_t box_a = static_cast<uint8_t>(std::clamp(box_alpha_f, 0.0f, 0.92f) * 255.0f + 0.5f);
-
-            dl->AddRectFilled(ImVec2(bx, by), ImVec2(bx + box_w, by + box_h),
-                              IM_COL32(8, 8, 12, box_a), 0.0f);
-            dl->AddRect(ImVec2(bx, by), ImVec2(bx + box_w, by + box_h),
-                        IM_COL32(255, 255, 255, static_cast<int>(box_a * 0.18f)), 0.0f, 0, 1.0f);
+            ui::drawTextPanel(dl, ImVec2(bx, by), ImVec2(bx + box_w, by + box_h), alpha / 255.0f);
 
             float cy = by + pad_y;
             for (const auto& ln : lines) {
@@ -1146,8 +1140,7 @@ void draw_overlay(ImDrawList* dl, float display_w, float display_h) {
                     if (r.kind == ColorSeg::Kind::Token) {
                         draw_inline_token(dl, font, font_sz, ImVec2(cx, cy), r.width, r.text, r.plat, alpha);
                     } else {
-                        draw_text_with_outline(dl, font, font_sz, ImVec2(cx, cy), r.text.c_str(),
-                                               r.color, alpha, outline_pct * 0.65f, drop_shadow);
+                        dl->AddText(font, font_sz, ImVec2(cx, cy), r.color, r.text.c_str());  // the panel is background enough
                     }
                     cx += r.width;
                 }
@@ -1159,7 +1152,7 @@ void draw_overlay(ImDrawList* dl, float display_w, float display_h) {
         // Subtitle (bottom-centered in 16:9 safe frame)
         const float font_sz = std::max(16.0f, 30.0f * base_h * size_mul);
         const float max_w = std::min(safe_w * 0.80f, display_w - 48.0f * base_h);
-        const auto segs = parse_tagged_segments(item.raw_tagged, IM_COL32(236, 236, 240, alpha), force_white, alpha);
+        const auto segs = parse_tagged_segments(item.raw_tagged, IM_COL32(244, 236, 238, alpha), force_white, alpha);
         const auto words = tokenize_words(segs);
         std::vector<std::vector<RenderedRun>> lines;
         layout_wrapped_lines(font, font_sz, max_w, words, lines);
@@ -1175,19 +1168,24 @@ void draw_overlay(ImDrawList* dl, float display_w, float display_h) {
         float cy = bottom_anchor - total_h;
         const float center_x = (aspect > 1.85f) ? (safe_x + safe_w * 0.5f) : (display_w * 0.5f);
 
+        if (bg_pct > 0) {
+            // One band behind all the lines (a box per line overlapped the next one and showed a darker stripe)
+            float widest = 0.0f;
+            for (const auto& ln : lines) {
+                float lw = 0.0f;
+                for (const auto& r : ln) lw += r.width;
+                widest = std::max(widest, lw);
+            }
+            const float half = widest * 0.5f + 6.0f * base_h;
+            const float pad_y = 5.0f * base_h;
+            ui::drawSoftBand(dl, ImVec2(center_x - half, cy - pad_y), ImVec2(center_x + half, cy + total_h + pad_y),
+                             48.0f * base_h, (bg_pct / 100.0f) * (alpha / 255.0f) * 0.88f);
+        }
+
         for (const auto& ln : lines) {
             float lw = 0.0f;
             for (const auto& r : ln) lw += r.width;
             const float lx = center_x - lw * 0.5f;
-
-            if (bg_pct > 0) {
-                const uint8_t bga = static_cast<uint8_t>((bg_pct / 100.0f) * alpha * 0.88f);
-                const float pad_x = 12.0f * base_h;
-                const float pad_y = 2.0f * base_h;
-                dl->AddRectFilled(ImVec2(lx - pad_x, cy - pad_y),
-                                  ImVec2(lx + lw + pad_x, cy + line_h + pad_y),
-                                  IM_COL32(6, 6, 10, bga), 0.0f);
-            }
 
             float cx = lx;
             for (const auto& r : ln) {

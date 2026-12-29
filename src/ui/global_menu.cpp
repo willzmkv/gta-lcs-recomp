@@ -325,8 +325,8 @@ namespace ui
         void drawSelectionFill(ImDrawList *dl, ImVec2 p0, ImVec2 p1, float alpha)
         {
             using namespace palette;
-            dl->AddRectFilledMultiColor(p0, p1, u32(kSelectBar, 0.96f * alpha), u32(kSelectBar, 0.42f * alpha),
-                                        u32(kSelectBar, 0.42f * alpha), u32(kSelectBar, 0.96f * alpha));
+            dl->AddRectFilledMultiColor(p0, p1, u32(kSelectBar, 0.96f * alpha), u32(kSelectBar, 0.68f * alpha),
+                                        u32(kSelectBar, 0.68f * alpha), u32(kSelectBar, 0.96f * alpha));
         }
 
         // A sub-tab (GTA VI's settings tabs): a slanted chip, white with ink text when active, outlined otherwise.
@@ -484,7 +484,7 @@ namespace ui
 
         // Renders Kenney PNG prompt icons (with crisp pill fallback) and returns total width consumed.
         float drawPromptCluster(ImDrawList *dl, const Layout &L, int platPreset, const char *keyTxt,
-                                float anchorX, float cy, bool rightAlign)
+                                float anchorX, float cy, bool rightAlign, float alpha = 1.0f)
         {
             using namespace palette;
             std::vector<PromptPart> parts;
@@ -497,12 +497,13 @@ namespace ui
                 {
                     if (p.tex)
                     {
-                        dl->AddImage(p.tex->id, ImVec2(curX, cy - p.h * 0.5f), ImVec2(curX + p.w, cy + p.h * 0.5f));
+                        dl->AddImage(p.tex->id, ImVec2(curX, cy - p.h * 0.5f), ImVec2(curX + p.w, cy + p.h * 0.5f),
+                                     ImVec2(0, 0), ImVec2(1, 1), u32(kWhite, alpha));
                     }
                     else if (!p.sep.empty())
                     {
                         ImGui::PushFont(fontSemibold(), L.u(15.0f));
-                        dl->AddText(ImVec2(curX, cy - p.h * 0.5f), u32(kDim), p.sep.c_str());
+                        dl->AddText(ImVec2(curX, cy - p.h * 0.5f), u32(kDim, alpha), p.sep.c_str());
                         ImGui::PopFont();
                     }
                     curX += p.w;
@@ -515,8 +516,8 @@ namespace ui
             const float bw = std::max(L.u(28.0f), ks.x + L.u(14.0f));
             const float bh = L.u(24.0f);
             const float bx0 = rightAlign ? (anchorX - bw) : anchorX;
-            dl->AddRectFilled(ImVec2(bx0, cy - bh * 0.5f), ImVec2(bx0 + bw, cy + bh * 0.5f), u32(kSelectBar), bh * 0.5f);
-            dl->AddText(ImVec2(bx0 + (bw - ks.x) * 0.5f, cy - ks.y * 0.5f), u32(kSelectText), keyTxt ? keyTxt : "");
+            dl->AddRectFilled(ImVec2(bx0, cy - bh * 0.5f), ImVec2(bx0 + bw, cy + bh * 0.5f), u32(kSelectBar, alpha), L.u(4.0f));
+            dl->AddText(ImVec2(bx0 + (bw - ks.x) * 0.5f, cy - ks.y * 0.5f), u32(kSelectText, alpha), keyTxt ? keyTxt : "");
             ImGui::PopFont();
             return bw;
         }
@@ -804,8 +805,8 @@ namespace ui
                         selected ? u32(kSelectText) : u32(kWhite), txt);
             ImGui::PopFont();
 
-            const ImU32 trackCol = val ? u32(kCrimson) : (selected ? u32(0xBDBDC6u) : u32(kPillOff, 0.92f));
-            const ImU32 borderCol = val ? u32(kCrimsonHi) : (selected ? u32(0x70707Au) : u32(kWhite, 0.55f));
+            const ImU32 trackCol = val ? u32(kCrimson) : (selected ? u32(kSelectTrack) : u32(kPillOff, 0.92f));
+            const ImU32 borderCol = val ? u32(kCrimsonHi) : (selected ? u32(kSelectDim) : u32(kWhite, 0.55f));
             dl->AddRectFilled(p0, p1, trackCol, ph * 0.5f);
             dl->AddRect(p0, p1, borderCol, ph * 0.5f, 0, L.u(1.4f));
 
@@ -849,7 +850,7 @@ namespace ui
             const bool hovR = ImGui::IsItemHovered();
 
             const ImU32 textCol = selected ? u32(kSelectText) : u32(kWhite);
-            const ImU32 subCol = selected ? u32(0x40404Au) : u32(kDim, 0.85f);
+            const ImU32 subCol = selected ? u32(kSelectDim) : u32(kDim, 0.85f);
             drawChevron(dl, ImVec2(lx, cy), false, L.u(0.75f), hovL ? u32(kCrimson) : textCol);
             drawChevron(dl, ImVec2(rx, cy), true, L.u(0.75f), hovR ? u32(kCrimson) : textCol);
 
@@ -909,9 +910,9 @@ namespace ui
             const float frac = std::clamp(static_cast<float>(val - mn) / std::max(1.0f, static_cast<float>(mx - mn)), 0.0f, 1.0f);
             const float fillX = tx0 + trackW * frac;
             dl->AddRectFilled(ImVec2(tx0, cy - trackH * 0.5f), ImVec2(tx1, cy + trackH * 0.5f),
-                              selected ? u32(0xC6C6CEu) : u32(kWhite, 0.18f), L.u(2.0f));
+                              selected ? u32(kSelectTrack, 0.45f) : u32(kWhite, 0.18f), L.u(2.0f));
             dl->AddRect(ImVec2(tx0, cy - trackH * 0.5f), ImVec2(tx1, cy + trackH * 0.5f),
-                        selected ? u32(0x7A7A86u) : u32(kWhite, 0.35f), L.u(2.0f), 0, 1.0f);
+                        selected ? u32(kSelectTrack) : u32(kWhite, 0.35f), L.u(2.0f), 0, 1.0f);
             if (frac > 0.002f)
             {
                 dl->AddRectFilled(ImVec2(tx0, cy - trackH * 0.5f), ImVec2(fillX, cy + trackH * 0.5f),
@@ -932,6 +933,37 @@ namespace ui
             ImGui::PopID();
             return changed;
         }
+
+        // The scroll position of a list on the thin track beside it: a crimson thumb, which the mouse can drag. ImGui's
+        // own bar would lie over the rows' controls. Call it after the list's EndChild; `drag` carries the wanted
+        // scroll to applyListScroll inside the list on the next frame (-1: none).
+        void drawListTrack(ImDrawList *dl, const Layout &L, const char *id, float x, float y, float h, float scroll, float maxScroll,
+                           float &drag, float alpha)
+        {
+            using namespace palette;
+            const float half = L.u(1.5f);
+            dl->AddRectFilled(ImVec2(x - half, y), ImVec2(x + half, y + h), u32(kHairline, 0.12f * alpha));
+            drag = -1.0f;
+            if (maxScroll < 1.0f)
+                return;
+            const float thumbH = std::max(L.u(40.0f), h * h / (h + maxScroll));
+            const float ty = y + (h - thumbH) * std::clamp(scroll / maxScroll, 0.0f, 1.0f);
+            ImGui::SetCursorScreenPos(ImVec2(x - L.u(9.0f), y));
+            ImGui::InvisibleButton(id, ImVec2(L.u(18.0f), h));
+            const bool held = ImGui::IsItemActive();
+            if (held)
+                drag = std::clamp((ImGui::GetIO().MousePos.y - y - thumbH * 0.5f) / std::max(1.0f, h - thumbH), 0.0f, 1.0f) * maxScroll;
+            const float w = (held || ImGui::IsItemHovered()) ? L.u(3.0f) : half;
+            dl->AddRectFilled(ImVec2(x - w, ty), ImVec2(x + w, ty + thumbH), u32(held ? kCrimsonHi : kCrimson, alpha));
+        }
+
+        void applyListScroll(float drag)
+        {
+            if (drag >= 0.0f)
+                ImGui::SetScrollY(drag);
+        }
+
+        float g_cfgDrag = -1.0f, g_trainerDrag = -1.0f, g_briefDrag = -1.0f;
 
         // ---- Save settings to lcs.ini + lcs.conf + controls.ini ---------------------------------------------------
         void persistAllSettings()
@@ -1727,7 +1759,7 @@ namespace ui
                 const float maxRows = std::min<float>(static_cast<float>(legend.size()), 14.0f);
                 const ImVec2 legBg0(lx - L.u(10.0f), ly0 - L.u(8.0f));
                 const ImVec2 legBg1(lx + L.rf(256.0f), ly0 + maxRows * rowH + L.u(6.0f));
-                dl->AddRectFilled(legBg0, legBg1, u32(kTopBarBg, 0.68f), L.u(4.0f));
+                drawTextPanel(dl, legBg0, legBg1, 1.0f);
 
                 ImGui::PushFont(fontRegular(), L.uf(18.0f));
                 const int drawCount = std::min<int>(static_cast<int>(legend.size()), 14);
@@ -1761,14 +1793,16 @@ namespace ui
 
             const float cardW = L.rf(362.0f);
             const ImVec2 card0(L.sw - L.u(48.0f) - cardW, topY + L.u(84.0f));
-            const ImVec2 card1(L.sw - L.u(48.0f), card0.y + L.rf(96.0f));
-            dl->AddRectFilled(card0, card1, u32(kTopBarBg, 0.88f), L.u(3.0f));
-            dl->AddRectFilled(card0, ImVec2(card1.x, card0.y + L.u(3.0f)), u32(kCrimson));
+            ImGui::PushFont(fontRegular(), L.uf(18.0f));
+            const float descH = ImGui::CalcTextSize(hoveredDesc.c_str(), nullptr, false, cardW - L.u(32.0f)).y;
+            ImGui::PopFont();
+            const ImVec2 card1(L.sw - L.u(48.0f), card0.y + L.rf(46.0f) + descH + L.u(16.0f));
+            drawTextPanel(dl, card0, card1, 1.0f);
             ImGui::PushFont(fontCondensed(), L.uf(22.0f));
             dl->AddText(ImVec2(card0.x + L.u(16.0f), card0.y + L.u(14.0f)), u32(kWhite), hoveredName.c_str());
             ImGui::PopFont();
-            ImGui::PushFont(fontRegular(), L.uf(16.5f));
-            dl->AddText(nullptr, 0.0f, ImVec2(card0.x + L.u(16.0f), card0.y + L.rf(44.0f)),
+            ImGui::PushFont(fontRegular(), L.uf(18.0f));
+            dl->AddText(nullptr, 0.0f, ImVec2(card0.x + L.u(16.0f), card0.y + L.rf(46.0f)),
                         u32(kDim), hoveredDesc.c_str(), nullptr, (card1.x - card0.x) - L.u(32.0f));
             ImGui::PopFont();
 
@@ -1956,7 +1990,8 @@ namespace ui
             const int plat = activePromptPreset();
 
             ImGui::SetCursorScreenPos(ImVec2(rx0, fy0));
-            ImGui::BeginChild("##BriefScroll", ImVec2(rw, L.sh - fy0 - L.u(100.0f)), false);
+            ImGui::BeginChild("##BriefScroll", ImVec2(rw, L.sh - fy0 - L.u(100.0f)), false, ImGuiWindowFlags_NoScrollbar);
+            applyListScroll(g_briefDrag);
             ImDrawList *childDl = ImGui::GetWindowDrawList();
             ImGui::PushFont(fontRegular(), L.uf(23.0f));
 
@@ -2030,7 +2065,12 @@ namespace ui
             }
 
             ImGui::PopFont();
+            const float briefScroll = ImGui::GetScrollY(), briefMax = ImGui::GetScrollMaxY();
             ImGui::EndChild();
+            if (briefMax >= 1.0f)
+                drawListTrack(dl, L, "##brief_track", rx0 + rw + L.u(8.0f), fy0, L.sh - fy0 - L.u(100.0f), briefScroll, briefMax, g_briefDrag, fadeA);
+            else
+                g_briefDrag = -1.0f;
 
             drawFooterPrompt(dl, L, L.sw - L.u(56.0f), L.sh - L.u(43.0f), ui::loc::get(ui::loc::Text::HintBack), "ESC", &g_backRequested);
         }
@@ -2151,7 +2191,7 @@ namespace ui
             const float pillY = L.u(80.0f);
             {
                 const float prevCy = pillY + std::max(L.u(34.0f), pillFontSz + L.u(12.0f)) * 0.5f;
-                const float bw = drawPromptCluster(dl, L, plat, deviceTokenForAction(plat, "Q"), px, prevCy, false);
+                const float bw = drawPromptCluster(dl, L, plat, deviceTokenForAction(plat, "Q"), px, prevCy, false, fadeA);
                 px += bw + L.u(14.0f);
             }
             const float availPillW = std::max(200.0f, L.sw - px - L.u(116.0f));
@@ -2191,7 +2231,7 @@ namespace ui
                 px += pw + L.u(8.0f);
             }
             ImGui::PopFont();
-            drawPromptCluster(dl, L, plat, deviceTokenForAction(plat, "E"), px + L.u(6.0f), pillY + pillH * 0.5f, false);
+            drawPromptCluster(dl, L, plat, deviceTokenForAction(plat, "E"), px + L.u(6.0f), pillY + pillH * 0.5f, false, fadeA);
 
             const float listTop = L.u(196.0f);
             const float listH = L.u(856.0f) - listTop;
@@ -2433,7 +2473,7 @@ namespace ui
                         ImGui::PushFont(fontCondensed(), calloutFontSz);
                         const ImVec2 lls = ImGui::CalcTextSize(leftTxt);
                         ImGui::PopFont();
-                        const float lbw = drawPromptCluster(dl, L, calloutPlat, leftCalls[i].key, dcx - L.u(235.0f), cyRow, true);
+                        const float lbw = drawPromptCluster(dl, L, calloutPlat, leftCalls[i].key, dcx - L.u(235.0f), cyRow, true, fadeA);
                         ImGui::PushFont(fontCondensed(), calloutFontSz);
                         dl->AddText(ImVec2(dcx - L.u(235.0f) - lbw - L.u(12.0f) - lls.x, cyRow - lls.y * 0.5f),
                                     u32(kWhite, fadeA), leftTxt);
@@ -2442,7 +2482,7 @@ namespace ui
 
                     // Right callout: left-aligned Kenney icon(s) + label to its right
                     const float rx0 = dcx + L.u(235.0f);
-                    const float bw = drawPromptCluster(dl, L, calloutPlat, rightCalls[i].key, rx0, cyRow, false);
+                    const float bw = drawPromptCluster(dl, L, calloutPlat, rightCalls[i].key, rx0, cyRow, false, fadeA);
                     ImGui::PushFont(fontCondensed(), calloutFontSz);
                     const ImVec2 ls = ImGui::CalcTextSize(rightTxt);
                     dl->AddText(ImVec2(rx0 + bw + L.u(12.0f), cyRow - ls.y * 0.5f), u32(kWhite, fadeA), rightTxt);
@@ -2459,9 +2499,6 @@ namespace ui
             const float divX = leftX + leftW + L.u(14.0f);
             const float descX = L.ux(1181.0f) + slideOff;
             const float descW = L.ux(1887.0f) - L.ux(1181.0f);
-
-            // Scrollbar track (GTA VI keeps a thin one beside the list)
-            dl->AddLine(ImVec2(divX, listTop), ImVec2(divX, listTop + listH), u32(kHairline, 0.12f * fadeA), L.u(3.0f));
 
             // A key being rebound takes the next key or mouse button (Esc cancels); meanwhile the list
             // ignores navigation so W/S/arrows/Enter can be bound too.
@@ -2507,7 +2544,8 @@ namespace ui
                 (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_Space, false));
 
             ImGui::SetCursorScreenPos(ImVec2(leftX, listTop));
-            ImGui::BeginChild("##Gta6CfgList", ImVec2(leftW, listH), false);
+            ImGui::BeginChild("##Gta6CfgList", ImVec2(leftW, listH), false, ImGuiWindowFlags_NoScrollbar);
+            applyListScroll(g_cfgDrag);
             ImDrawList *childDl = ImGui::GetWindowDrawList();
             childDl->ChannelsSplit(2);
             const float prevCfgBarY = g_cfgBarY;
@@ -3077,7 +3115,10 @@ namespace ui
                 playMenuSfx(lcs::game::MenuSfx::Move);
                 persistAllSettings();
             }
+            const float listScroll = ImGui::GetScrollY(), listMax = ImGui::GetScrollMaxY();
             ImGui::EndChild();
+            // The thin track beside the list, as GTA VI has it
+            drawListTrack(dl, L, "##cfg_track", divX, listTop, listH, listScroll, listMax, g_cfgDrag, fadeA);
 
             // Restore defaults hotkey (X)
             if (ImGui::IsKeyPressed(ImGuiKey_X, false))
@@ -3234,7 +3275,7 @@ namespace ui
             const float pillY = L.u(80.0f);
             {
                 const float prevCy = pillY + std::max(L.u(34.0f), pillFontSz + L.u(12.0f)) * 0.5f;
-                const float bw = drawPromptCluster(dl, L, plat, deviceTokenForAction(plat, "Q"), px, prevCy, false);
+                const float bw = drawPromptCluster(dl, L, plat, deviceTokenForAction(plat, "Q"), px, prevCy, false, fadeA);
                 px += bw + L.u(14.0f);
             }
             const float availPillW = std::max(200.0f, L.sw - px - L.u(116.0f));
@@ -3276,7 +3317,7 @@ namespace ui
                 px += pw + L.u(8.0f);
             }
             ImGui::PopFont();
-            drawPromptCluster(dl, L, plat, deviceTokenForAction(plat, "E"), px + L.u(6.0f), pillY + pillH * 0.5f, false);
+            drawPromptCluster(dl, L, plat, deviceTokenForAction(plat, "E"), px + L.u(6.0f), pillY + pillH * 0.5f, false, fadeA);
 
             const float listTop = L.u(196.0f);
             const float listH = L.u(856.0f) - listTop;
@@ -3285,8 +3326,6 @@ namespace ui
             const float divX = leftX + leftW + L.u(14.0f);
             const float descX = L.ux(1181.0f) + slideOff;
             const float descW = L.ux(1887.0f) - L.ux(1181.0f);
-
-            dl->AddLine(ImVec2(divX, listTop), ImVec2(divX, listTop + listH), u32(kHairline, 0.12f * fadeA), L.u(3.0f));
 
             const int prevRow = g_trainerRow;
             bool navMoved = false;
@@ -3310,7 +3349,8 @@ namespace ui
             const bool kbAct = ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_Space, false);
 
             ImGui::SetCursorScreenPos(ImVec2(leftX, listTop));
-            ImGui::BeginChild("##Gta6TrainerList", ImVec2(leftW, listH), false);
+            ImGui::BeginChild("##Gta6TrainerList", ImVec2(leftW, listH), false, ImGuiWindowFlags_NoScrollbar);
+            applyListScroll(g_trainerDrag);
             ImDrawList *childDl = ImGui::GetWindowDrawList();
             childDl->ChannelsSplit(2);
             const float prevTrainerBarY = g_trainerBarY;
@@ -3565,7 +3605,9 @@ namespace ui
             g_trainerLastRows = rowIdx;
             if (g_trainerRow != prevRow)
                 playMenuSfx(lcs::game::MenuSfx::Move);
+            const float listScroll = ImGui::GetScrollY(), listMax = ImGui::GetScrollMaxY();
             ImGui::EndChild();
+            drawListTrack(dl, L, "##trainer_track", divX, listTop, listH, listScroll, listMax, g_trainerDrag, fadeA);
 
             if (g_trainerLastRows > 0)
                 drawCounter(dl, L, leftX, L.u(880.0f), std::clamp(g_trainerRow + 1, 1, g_trainerLastRows), g_trainerLastRows, fadeA);
@@ -4194,10 +4236,8 @@ namespace ui
             const float bh = std::max(36.0f * s, ts.y + 14.0f * s);
             const ImVec2 p0(sw - bw - 28.0f * s, y - bh);
             const ImVec2 p1(sw - 28.0f * s, y);
-            dl->AddRectFilled(p0, p1, u32(kTopBarBg, 0.94f), 4.0f * s);
-            dl->AddRectFilled(p0, ImVec2(p0.x + 4.0f * s, p1.y), u32(kCrimson), 2.0f * s);
-            dl->AddRect(p0, p1, u32(kCrimson, 0.45f), 4.0f * s, 0, 1.0f);
-            dl->AddText(ImVec2(p0.x + 15.0f * s, p0.y + (bh - ts.y) * 0.5f), u32(kWhite), txt.c_str());
+            drawTextPanel(dl, p0, p1, 1.0f);
+            dl->AddText(ImVec2(p0.x + 17.0f * s, p0.y + (bh - ts.y) * 0.5f), u32(kWhite), txt.c_str());
             y -= (bh + 8.0f * s);
         }
         ImGui::PopFont();

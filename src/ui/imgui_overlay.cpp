@@ -689,8 +689,7 @@ void draw_fps_counter() {
     const float posY = ui::globalMenuOpen() ? 14.0f * s : margin;
     const ImVec2 p0(posX, posY);
     const ImVec2 p1(p0.x + boxW, posY + ts.y + padY * 2.0f);
-    dl->AddRectFilled(p0, p1, ui::palette::u32(ui::palette::kHeaderBg, 0.85f), 4.0f * s);
-    dl->AddRectFilled(p0, ImVec2(p0.x + 3.0f * s, p1.y), ui::palette::u32(ui::palette::kPink), 2.0f * s);
+    ui::drawTextPanel(dl, p0, p1, 1.0f);
     dl->AddText(ImVec2(p0.x + padX, p0.y + padY), ui::palette::u32(ui::palette::kTealDark), buf);
     ImGui::PopFont();
 }
