@@ -42,6 +42,7 @@ ser sobrescritos.
 | `ps2.pipeline` | 0..1 | Liga o pipeline de efeitos do PS2 |
 | `ps2.timecycle` | 0..2 | 0 = iPad/Recomp, 1 = PS2 original, 2 = híbrido |
 | `ps2.radiosity`, `ps2.color_filter`, `ps2.trails`, `ps2.speed_blur` | 0..1 | Efeitos individuais (`ps2.speed_blur` só funciona desde 2026-11-25: lia a velocidade do veículo no campo errado) |
+| `camera.foot_mode`, `camera.vehicle_mode` | -1..3, -1..5 | Câmera escolhida com V a pé e em veículo. O jogo grava sozinho a cada troca e repõe depois de carregar um save; -1 (padrão) = a do próprio jogo |
 | `camera.speed_fx` | 0..1 | Câmera de alta velocidade (padrão 1): FOV até +8,8° a 200 km/h e tremor estilo SpeedFX do SA só nas listras do blur lateral (de 100 km/h, máx. 1/636 da altura a 180; no passe do pipeline PS2) |
 
 As teclas de teclado e mouse são editadas em Configurações → Controles (seções "Teclado & mouse")

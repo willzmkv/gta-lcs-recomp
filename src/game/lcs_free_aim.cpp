@@ -402,6 +402,28 @@ void LCSFreeAim::react_aimed_ped(uint64_t player) {
     }
 }
 
+// The game keeps the modes only in the camera object: CCamera::Init (loading a save, a new game, a restart) puts both
+// back to 2. The mode the player chose is kept in the settings instead, and put back whenever it changed without V.
+void LCSFreeAim::keep_camera_modes() {
+    const uint64_t camera = m_load_bias + 0x850af0ULL;
+    auto& cfg = lcs::settings::get();
+    auto keep = [this, camera](uint64_t offset, bool& pressed, int& saved, int lowest) {
+        float* mode = reinterpret_cast<float*>(camera + offset);
+        if (pressed) { // the game stepped the mode after the last call
+            pressed = false;
+            const int now = static_cast<int>(*mode);
+            if (now >= lowest && now != saved) {
+                saved = now;
+                m_cam_mode_changed = true;
+            }
+        } else if (saved >= lowest && *mode != static_cast<float>(saved)) {
+            *mode = static_cast<float>(saved);
+        }
+    };
+    keep(0x164ULL, m_cam_foot_pressed, cfg.camera_foot_mode, 1);       // m_fPedZoomIndicator
+    keep(0xdcULL, m_cam_vehicle_pressed, cfg.camera_vehicle_mode, 0);  // m_fCarZoomIndicator
+}
+
 bool LCSFreeAim::install(const lcs::cpu::ElfImage& image_game, lcs::cpu::DynarmicCore& cpu) {
     if (m_installed) return true;
 
@@ -680,6 +702,7 @@ bool LCSFreeAim::install(const lcs::cpu::ElfImage& image_game, lcs::cpu::Dynarmi
         if (cur_sel && !old_sel) {
             m_car_cam_hold_timer = 0.0f;
             m_handback_frames = 0;
+            (want_in_vehicle ? m_cam_vehicle_pressed : m_cam_foot_pressed) = true;
             if (!want_in_vehicle) {
                 // CCamera::CamControl at 0x3246d0..0x324720 increments [cam+0x164] by +1 and clamps >3.0f to 3.0f
                 // instead of wrapping; reset >=2.5f to 0.0f so +1.0f cleanly cycles 1 -> 2 -> 3 -> 1.
@@ -693,7 +716,8 @@ bool LCSFreeAim::install(const lcs::cpu::ElfImage& image_game, lcs::cpu::Dynarmi
         return 1; // return false
     };
     install_pre_override(kGotCycleCamUp, "_ZN4CPad25CycleCameraModeUpJustDownEv", "__pc_cycle_cam_up",
-        [check_select_cam_just_down](const uint64_t* args) -> uint64_t {
+        [this, check_select_cam_just_down](const uint64_t* args) -> uint64_t {
+            keep_camera_modes(); // CamControl asks this every frame, on foot and in vehicles, before it uses the modes
             return check_select_cam_just_down(args[0], true);
         });
     install_pre_override(kGotCycleCamDown, "_ZN4CPad27CycleCameraModeDownJustDownEv", "__pc_cycle_cam_down",

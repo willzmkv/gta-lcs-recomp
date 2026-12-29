@@ -64,6 +64,9 @@ struct RuntimeSettings {
     int camera_speed_fx = 1;            // 0 = Off, 1 = On (high-speed camera shake and FOV, GTA SA / VCS style)
     int camera_vehicle_recenter = 1;    // 0 = no spring: the vehicle camera keeps its world direction, 1 = swings back behind (game)
 
+    int camera_foot_mode = -1;          // The camera V chose on foot, kept until V changes it (1..3); -1 = the game's own
+    int camera_vehicle_mode = -1;       // The same in vehicles (0..5)
+
     // Audio
     int audio_volume = 100;       // 0..100
     int audio_music = 100;        // 0..100

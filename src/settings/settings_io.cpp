@@ -72,6 +72,8 @@ constexpr Key kKeys[] = {
     {"ps2.speed_blur", &RuntimeSettings::ps2_speed_blur, 0, 1},
     {"camera.speed_fx", &RuntimeSettings::camera_speed_fx, 0, 1},
     {"camera.vehicle_recenter", &RuntimeSettings::camera_vehicle_recenter, 0, 1},
+    {"camera.foot_mode", &RuntimeSettings::camera_foot_mode, -1, 3},
+    {"camera.vehicle_mode", &RuntimeSettings::camera_vehicle_mode, -1, 5},
     {"audio.volume", &RuntimeSettings::audio_volume, 0, 100},
     {"audio.music_volume", &RuntimeSettings::audio_music, 0, 100},
     {"audio.sfx_volume", &RuntimeSettings::audio_sfx, 0, 100},

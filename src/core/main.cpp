@@ -2608,6 +2608,7 @@ int main(int argc, char* argv[]) {
                     free_aim_on, want_free_aim,
                     pc_controls.in_menu(), s_in_cutscene_ctx, s_in_vehicle_ctx,
                     mouse_look_mode, look_turn, look_tilt, pad_rx, pad_ry, pad_l2, pad_r2, dt);
+                if (free_aim.take_camera_mode_change()) lcs::settings::save();
 
                 // DualSense (PS5) full live effects: Adaptive Triggers, Dynamic LED Lightbar, PadHaptics
                 {
@@ -5545,7 +5546,7 @@ int main(int argc, char* argv[]) {
                             }
                         } else if (s_vstage == 10 && s_in_cutscene_ctx) {
                             // LCS_DIAG_MENU_SHOTS: the intro runs ~10 s with the menu closed (save pictures)
-                            static const bool s_ms = std::getenv("LCS_DIAG_MENU_SHOTS") != nullptr;
+                            static const bool s_ms = std::getenv("LCS_DIAG_MENU_SHOTS") != nullptr || std::getenv("LCS_DIAG_CAMMODE") != nullptr;
                             if (s_ms && ui::globalMenuOpen()) {
                                 ui::closeGlobalMenu();
                                 lcs::graphics::set_menu_active(false);
@@ -5593,7 +5594,7 @@ int main(int argc, char* argv[]) {
                                     std::cout << "  [VerifyUnlocked] f=" << s_vframes << " inVeh=" << s_in_vehicle_ctx
                                               << " ws=" << static_cast<int>(ws_active)
                                               << " dev=" << static_cast<int>(lcs::game::LCSPrompts::instance().active_device()) << "\n" << std::flush;
-                                    s_vstage = std::getenv("LCS_DIAG_SCOPE") ? 160 : (std::getenv("LCS_DIAG_MENU_SHOTS") ? 170 : 115);
+                                    s_vstage = std::getenv("LCS_DIAG_CAMMODE") ? 13 : std::getenv("LCS_DIAG_SCOPE") ? 160 : (std::getenv("LCS_DIAG_MENU_SHOTS") ? 170 : 115);
                                     s_vframes = 0;
                                 }
                             } else {
@@ -5795,16 +5796,16 @@ int main(int argc, char* argv[]) {
                                        s_vframes == 214 || s_vframes == 254 || s_vframes == 294) {
                                 send_vk('F', false);
                             }
-                            if (s_in_vehicle_ctx || s_vframes >= 420) {
+                            if (s_in_vehicle_ctx || s_vframes >= 700) {
                                 set_hold_vk('W', false);
                                 send_vk('F', false);
                                 const uint64_t gp = image_game.find_symbol("_ZN4CPad6GetPadEi");
                                 const uint64_t pad0 = gp ? cpu.call(gp, {0}) : 0;
                                 const uint16_t dis = pad0 ? *reinterpret_cast<const uint16_t*>(pad0 + 0xa2ULL) : 0;
                                 static int s_veh_ready = 0;
-                                if (s_in_vehicle_ctx && dis != 0 && s_vframes < 420) {
+                                if (s_in_vehicle_ctx && dis != 0 && s_vframes < 700) {
                                     s_veh_ready = 0;
-                                } else if (++s_veh_ready == 25 || s_vframes >= 420) {
+                                } else if (++s_veh_ready == 25 || s_vframes >= 700) {
                                     const float* car_zoom = reinterpret_cast<const float*>(lb + 0x850af0ULL + 0xdcULL);
                                     s_car_c0 = *car_zoom;
                                     const uint64_t fv = image_game.find_symbol("_Z17FindPlayerVehiclev");
@@ -5841,9 +5842,18 @@ int main(int argc, char* argv[]) {
                             else if (s_vframes == 28) {
                                 s_car_c2 = *car_zoom;
                                 std::cout << "  [VerifyCamVeh] V: " << s_car_c0 << " -> " << s_car_c1 << " -> " << s_car_c2 << "\n" << std::flush;
+                                // What loading a save does to the camera: both modes must come back to the ones V chose.
+                                if (const uint64_t init = image_game.find_symbol("_ZN7CCamera4InitEv")) cpu.call(init, {lb + 0x850af0ULL});
+                                std::cout << "  [VerifyCamKept] after Init: foot=" << *reinterpret_cast<const float*>(lb + 0x850af0ULL + 0x164ULL)
+                                          << " vehicle=" << *car_zoom << "\n" << std::flush;
                                 set_hold_vk('W', true);
                             }
                             if (s_vframes == 30 || s_vframes == 80 || s_vframes == 135) log_bike("VerifyBikeDrive");
+                            if (s_vframes == 34) {
+                                std::cout << "  [VerifyCamKept] later: foot=" << *reinterpret_cast<const float*>(lb + 0x850af0ULL + 0x164ULL)
+                                          << " vehicle=" << *car_zoom << " settings=" << lcs::settings::get().camera_foot_mode
+                                          << "/" << lcs::settings::get().camera_vehicle_mode << "\n" << std::flush;
+                            }
                             if (s_vframes == 130) cap_frame("scratch/verify_bike_drive.bmp");
                             if (s_vframes == 140) {
                                 set_hold_vk('W', false);

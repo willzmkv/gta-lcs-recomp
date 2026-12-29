@@ -51,6 +51,13 @@ public:
         m_stick_invert_y = invert_y;
     }
 
+    // True once after V (or the controller's button) changed the camera's mode: the settings then need saving.
+    bool take_camera_mode_change() {
+        const bool changed = m_cam_mode_changed;
+        m_cam_mode_changed = false;
+        return changed;
+    }
+
     // Exposed for telemetry/testing.
     float yaw() const { return m_yaw; }
     float pitch() const { return m_pitch; }
@@ -58,6 +65,7 @@ public:
 
 private:
     LCSFreeAim() = default;
+    void keep_camera_modes();
 
     bool m_installed = false;
     bool m_enabled = true;
@@ -70,6 +78,9 @@ private:
     bool m_zelda_suspended_free_aim = false;
     bool m_forced_mouse_3rd = false;
     bool m_has_saved_pad = false;
+    bool m_cam_foot_pressed = false;
+    bool m_cam_vehicle_pressed = false;
+    bool m_cam_mode_changed = false;
     bool m_kb_look_left = false;
     bool m_kb_look_right = false;
     bool m_kb_look_behind = false;
