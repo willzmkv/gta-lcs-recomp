@@ -43,10 +43,28 @@ int main() {
         CHECK(gore::dot(l.knee - l.ankle * 0.5f, {0, 1, 0}) > -1e-4f);
     }
 
-    // Carrying a bone keeps its axes square; onto the same frame it changes nothing.
-    const Basis f = frame({0, 0.3f, -1}, {1, 0.1f, 0}), g = frame({0.2f, 1, -0.4f}, {1, 0, 0}), b = carry({}, f, g);
-    CHECK(std::fabs(gore::dot(b.right, b.up)) < 1e-4f && std::fabs(gore::length(b.at) - 1) < 1e-4f);
-    CHECK(gore::length(carry({}, f, f).up - Vec{0, 1, 0}) < 1e-4f);
+    // Every bone's axes are square and right-handed, in every pose.
+    const auto square = [](const Basis& b) {
+        return std::fabs(gore::dot(b.right, b.up)) < 1e-4f && std::fabs(gore::length(b.right) - 1) < 1e-4f && gore::length(gore::cross(b.right, b.up) - b.at) < 1e-3f;
+    };
+    for (int i = 0; i < 100; ++i)
+        for (const float walk : {1.0f, 0.3f, -1.0f})
+            for (const Pose& p : {pose_of(walk, i / 100.0f, walk < 0), tucked()})
+                for (int tag = 0; tag < 56; ++tag) CHECK(!p.of(tag) || square(*p.of(tag)));
+
+    // On the ground the foot stays: it turns over its toes, and those do not move against the ground.
+    const Vec toes{0.11f, 0.21f, 0};
+    for (const float walk : {1.0f, 0.4f, -1.0f}) {
+        const float speed = walk * (walk > 0 ? kForward : kBackward), cycle = cycle_of(walk), stance = stance_of(walk);
+        Vec first;
+        for (int i = 0; i < 50; ++i) {
+            const float phase = stance * (0.5f + 0.49f * i / 50.0f);
+            const Step step = step_of(walk, phase, 0, toes);
+            const Vec tip = step.ankle + step.foot.out(toes) + Vec{0, speed * cycle * phase, 0};
+            if (!i) first = tip;
+            CHECK(gore::length(tip - first) < 2e-3f && square(step.foot) && square(step.toes));
+        }
+    }
 
     // A roll starts and ends as the crouched pose.
     CHECK(roll_at(0).chest == 0 && roll_at(0).hips == 0 && roll_at(0).tuck == 0 && roll_at(kRollTime).chest == 1 && roll_at(kRollTime).hips == 1 && roll_at(kRollTime).tuck == 0);

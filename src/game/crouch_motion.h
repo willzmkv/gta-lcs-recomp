@@ -3,6 +3,7 @@
 #include "game/execution_data.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 // Walking and rolling while crouched. The game has the crouched pose and no movement for it: the steps are worked out
@@ -16,10 +17,7 @@ constexpr float kPi = 3.14159265f;
 // San Andreas' pace: long low strides forward, slow careful steps back.
 constexpr float kForward = 3.7f, kBackward = 1.85f;  // at full stick
 constexpr float kRollTime = 0.93f, kRollLength = 2.8f;
-// San Andreas' posture too: not a squat. The hips are high, the back is far down and still, the head looks ahead; only the
-// legs work, straight ahead.
-constexpr float kHipsHigh = 0.8f;                                  // the pelvis over the ground
-constexpr Vec kBackForward{0.16f, 0.84f, 0.52f}, kBackBackward{0.16f, 0.66f, 0.73f}; // from the hips to the neck
+constexpr float kHipsHigh = 0.8f;                                  // the pelvis over the ground: a low run, not a squat
 constexpr float kReach = 0.5f;                                    // a foot on the ground, before or behind the hip, at most; less backwards, on a flat foot
 inline float cycle_of(float walk) { // seconds for both feet once; slower steps are shorter and rarer
     return (walk < 0 ? 1.0f : 0.73f) / (0.45f + 0.55f * std::fabs(walk));
@@ -56,11 +54,11 @@ inline Foot foot_at(float phase, float speed, float cycle, float stance) {
     const float half = speed * cycle * stance * 0.5f, fast = std::clamp(speed / kForward, 0.0f, 1.0f);
     if (phase < stance) { // the heel first, off the toes at last
         const float t = phase / stance;
-        return {half * (1.0f - 2.0f * t), 0, speed > 0 ? 0.22f * fast * (1.0f - smooth(t / 0.25f)) - 0.75f * smooth((t - 0.6f) / 0.4f) : 0.0f};
+        return {half * (1.0f - 2.0f * t), 0, speed > 0 ? 0.22f * fast * (1.0f - smooth(t / 0.25f)) - 0.95f * smooth((t - 0.5f) / 0.5f) : 0.0f};
     }
-    const float t = (phase - stance) / (1.0f - stance), up = std::sin(kPi * std::pow(t, 0.8f));
-    return {half * (2.0f * smooth(t) - 1.0f), (speed > 0 ? 0.1f + 0.14f * fast : 0.1f) * up,
-            speed > 0 ? -0.75f * (1.0f - smooth(t * 1.5f)) + 0.22f * fast * smooth((t - 0.5f) * 2.0f) : -0.12f * up};
+    const float t = (phase - stance) / (1.0f - stance), up = std::sin(kPi * std::pow(t, 0.7f));
+    return {half * (2.0f * smooth(t) - 1.0f), (speed > 0 ? 0.09f + 0.13f * fast : 0.1f) * up,
+            speed > 0 ? -0.95f * (1.0f - smooth(t * 1.3f)) + 0.22f * fast * smooth((t - 0.5f) * 2.0f) : -0.12f * up};
 }
 
 struct Leg {
@@ -74,14 +72,86 @@ inline Leg bend(Vec hip, Vec target, Vec knee_way, float thigh, float shin) {
     return {hip + n * x + across * std::sqrt(std::max(0.0f, thigh * thigh - x * x)), hip + n * d};
 }
 
-// A bone's axes carried from one pair of directions to another: along, and the hinge it bends about.
-inline Basis frame(Vec along, Vec hinge) {
-    along = gore::unit(along, {0, 0, -1});
-    hinge = gore::unit(hinge - along * gore::dot(hinge, along), {1, 0, 0});
-    return {along, hinge, gore::cross(along, hinge)};
+// A bone's axes as this game has them: right goes along the bone, at is the hinge of the elbow or the knee (the right side
+// for a leg), and up is square to both.
+inline Basis along(Vec way, Vec hinge) {
+    way = gore::unit(way, {0, 0, -1});
+    const Vec z = gore::unit(hinge - way * gore::dot(hinge, way), {1, 0, 0});
+    return {way, gore::cross(z, way), z};
 }
-inline Basis carry(const Basis& bone, const Basis& from, const Basis& to) {
-    return {to.out(from.in(bone.right)), to.out(from.in(bone.up)), to.out(from.in(bone.at))};
+// A bone of the back: how far it leans forward, turns to the right and drops its right side, in degrees.
+inline Basis back(float lean, float yaw, float drop = 0) {
+    const auto turn = [&](Vec v) {
+        constexpr float k = kPi / 180.0f;
+        return gore::turned(gore::turned(gore::turned(v, {0, 1, 0}, drop * k), {1, 0, 0}, -lean * k), {0, 0, 1}, -yaw * k);
+    };
+    return {turn({0, 0, 1}), turn({0, 1, 0}), turn({-1, 0, 0})};
+}
+
+// The directions of the bones in the ped's space, by the game's tags, and where the hips are over the ground.
+struct Pose {
+    Vec hips;
+    std::array<Basis, 56> bone{};
+    std::array<bool, 56> has{};
+    void set(int tag, const Basis& b) { bone[tag] = b, has[tag] = true; }
+    const Basis* of(int tag) const { return tag >= 0 && tag < 56 && has[tag] ? &bone[tag] : nullptr; }
+    void arm(int upper, Vec shoulder, Vec elbow) { // where the upper arm and the forearm point
+        const Vec hinge = gore::cross(elbow, shoulder);
+        set(upper, along(shoulder, hinge)), set(upper + 1, along(elbow, hinge));
+    }
+};
+// The low run: the hips turned a little to the right, the back straight and far down, the head up. The weapon hangs
+// before the right knee, the other arm swings against its leg.
+inline Pose pose_of(float walk, float phase, bool aiming) {
+    const float fast = std::min(1.0f, std::fabs(walk)), ahead = walk > 0 ? fast : 0.0f;
+    const float swing = std::cos(2 * kPi * phase) * ahead, late = std::cos(2 * kPi * (phase - 0.06f)) * ahead; // 1: the left foot is in front
+    const float bob = std::cos(4 * kPi * (phase - 0.13f)); // lowest as a foot takes the weight
+    Pose p;
+    p.hips = {0, 0.02f, kHipsHigh - 0.03f * fast * bob};
+    p.set(1, back(aiming ? 8.0f : 16.0f, aiming ? 4.0f : 16.0f + 7.0f * swing, 3.0f * swing));
+    p.set(2, back(24, 20 + 2 * swing));
+    p.set(3, back(57 + 1.5f * bob * ahead, 25 - 5 * late, -2 * swing));
+    p.set(4, back(72, 20 - 3 * late));
+    p.set(5, back(20, 6));
+    p.arm(22, {0.34f, -0.24f + 0.24f * late, -0.9f}, {-0.04f, 0.8f + 0.06f * late, -0.6f + 0.06f * late});
+    p.set(24, along({0.06f, 0.68f, -0.73f}, {-0.1f, 0.72f, 0.68f}));
+    p.arm(32, {-0.55f, -0.36f - 0.3f * late, -0.72f}, {-0.02f - 0.1f * late, 0.32f - 0.26f * late, -0.92f});
+    return p;
+}
+// Round and small, as in the middle of a roll.
+inline Pose tucked() {
+    Pose p;
+    p.hips = {0, 0, 0.3f};
+    p.set(1, back(10, 0)), p.set(2, back(30, 0)), p.set(3, back(52, 0)), p.set(4, back(78, 0)), p.set(5, back(92, 0));
+    p.arm(22, {0.26f, 0.2f, -0.94f}, {-0.62f, 0.78f, 0.05f}); // the hands before the chest
+    p.arm(32, {-0.26f, 0.2f, -0.94f}, {0.62f, 0.78f, -0.1f});
+    for (const int leg : {41, 51}) {
+        const float out = leg == 51 ? 0.16f : -0.16f, high = leg == 51 ? 0.1f : -0.12f;
+        p.set(leg, along({out, 0.9f, high - 0.1f}, {1, 0, 0}));
+        p.set(leg + 1, along({-out * 0.3f, -0.72f, -0.7f}, {1, 0, 0}));
+        p.set(leg + 2, along({0, -0.55f, -0.83f}, {1, 0, 0}));
+    }
+    return p;
+}
+
+// A foot as it stands or swings: the ankle in the ped's space over the ground, and the turns of the foot and its toes.
+// `toes`: from the ankle to them, on the foot's own axes. It turns over the toes when the heel is up, else over the heel.
+struct Step {
+    Vec ankle;
+    Basis foot, toes;
+};
+inline Step step_of(float walk, float phase, int side, Vec toes) {
+    constexpr float kAnkle = 0.12f; // over the sole
+    const float speed = walk * (walk > 0 ? kForward : kBackward), out = side ? 1.0f : -1.0f;
+    const Foot f = foot_at(phase + 0.5f * static_cast<float>(side), speed, cycle_of(walk), stance_of(walk));
+    const auto turned_by = [&](float pitch) {
+        const auto turn = [&](Vec v) { return gore::turned(gore::turned(v, {1, 0, 0}, pitch), {0, 0, 1}, -0.14f * out); };
+        return Basis{turn({0, 0, -1}), turn({0, 1, 0}), turn({1, 0, 0})};
+    };
+    const Basis flat = turned_by(0), foot = turned_by(f.pitch);
+    const Vec pivot = f.pitch < 0 ? toes : Vec{kAnkle, -0.05f, 0};
+    const Vec ankle = Vec{0.1f * out, f.along - (walk > 0 ? 0.05f * walk : 0.0f), kAnkle + f.lift} + flat.out(pivot) - foot.out(pivot);
+    return {ankle, foot, f.pitch < 0 ? turned_by(f.pitch * 0.35f) : foot};
 }
 
 // A roll at `t`: over the shoulder, the back and up again. How far the chest and, after it, the hips have turned; how

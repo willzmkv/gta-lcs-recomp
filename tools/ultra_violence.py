@@ -4,8 +4,7 @@
     python tools/ultra_violence.py install FILE.zip [--modloader DIR]
 
 Only what the game reads leaves the zip, into modloader/Ultra Violence/: the executions' animations, cameras, tables and
-sounds (manhunt/, manhunt2/) and San Andreas' ped.ifp, as sa_ped.ifp, for the crouched walk. Nothing that is already there
-is replaced; the zip stays as it is.
+sounds (manhunt/, manhunt2/). Nothing that is already there is replaced; the zip stays as it is.
 """
 import argparse
 import os
@@ -19,7 +18,6 @@ import common as c  # noqa: E402
 from common import tr  # noqa: E402
 
 WANTED = re.compile(r"(?:.*/)?(manhunt2?)/([^/\\:]+\.(?:ini|ifp|root|hands)|sounds/[^/\\:]+\.wav)", re.I)
-PED = re.compile(r"(?:.*/)?anim/ped\.ifp", re.I)
 MOST = 64 << 20  # bytes of one file: the largest real one is a fraction of it
 
 
@@ -32,8 +30,6 @@ def contents(archive):
             continue
         if m := WANTED.fullmatch(name):
             found[m[1].lower() + "/" + m[2]] = info
-        elif PED.fullmatch(name):
-            found["sa_ped.ifp"] = info
     return found if any(p.lower().endswith("/executions.ini") for p in found) else None
 
 

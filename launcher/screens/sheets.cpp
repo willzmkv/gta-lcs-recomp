@@ -362,8 +362,8 @@ namespace screens
             if (hov)
             {
                 inspector.title = tr("EXECUÇÕES", "EXECUTIONS");
-                inspector.desc = there ? tr("Por trás de alguém desprevenido, segure a mira e ataque de perto. O mod também traz o andar agachado e o rolamento do San Andreas.",
-                                            "Behind somebody who suspects nothing, keep your aim on them and attack up close. The mod also brings San Andreas' crouched walk and roll.")
+                inspector.desc = there ? tr("Por trás de alguém desprevenido, segure a mira e ataque de perto.",
+                                            "Behind somebody who suspects nothing, keep your aim on them and attack up close.")
                                  : waits ? tr("Baixe o arquivo na página que abriu. Quando ele chegar em Downloads, o launcher instala sozinho. Clique para abrir a página de novo.",
                                               "Download the file from the page that opened. Once it is in Downloads, the launcher installs it by itself. Click to open the page again.")
                                          : tr("Abre a página do mod no ModDB. Baixe o arquivo e volte: o launcher o encontra em Downloads e instala sozinho.",

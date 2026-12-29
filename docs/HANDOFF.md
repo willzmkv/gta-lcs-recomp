@@ -82,6 +82,10 @@ Correr, pular ou entrar num carro levanta. A tecla C deixou de olhar para trás 
 - A velocidade vai em `ped+0x5c0` antes de `CPed::UpdatePosition`, então paredes e rampas são do jogo. O jogo vira o agachado para
   a câmera a cada quadro; `Motion::heading` guarda a direção dele.
 - No `LCS_DIAG_CROUCH`, use `LCS_BENCH_SPOT_SEC` de até 21: o benchmark segura a direção nos primeiros 30% desse tempo.
+- A pose é uma direção por osso (`crouch::pose_of`, `crouch::tucked`), montada dos pais para os filhos como o
+  `RslTAnimTreeUpdateMatrices` do jogo; as pernas saem de onde os pés pisam (`crouch::step_of`). Neste esqueleto as coxas (41 e
+  51) são filhas da coluna (2), não da bacia (1): "da coluna para cima" leva as pernas junto, e mirando o Toni flutuava parado.
+- O `sa_ped.ifp` do mod não é mais lido (foi usado só na build de 29/12): o agachado é sempre o nosso.
 - Não conferido: paredes, escadas e rampas agachado, meio direcional, teclado e controle de verdade.
 
 ### Desmembramento (branch `exp/dismemberment`, fora da 1.0.0)
