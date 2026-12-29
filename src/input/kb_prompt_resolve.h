@@ -38,9 +38,10 @@ inline std::string resolve_kb_prompt_token(const KeybindSet& b,
         return vk_name(b.fire);
     if (is({"SPRINT", "PED_SPRINT"})) return vk_name(b.sprint);
     if (is({"JUMP", "PED_JUMPING"})) return vk_name(b.jump);
-    // L3 is Horn in a vehicle (matching gamepad L3 -> horn), and Look Behind on foot (crouch key).
+    // L3 is Horn in a vehicle (matching gamepad L3 -> horn), and crouches on foot.
     if (is({"BTNL3", "L3"})) return vk_name(veh ? b.horn : b.crouch);
-    if (is({"CROUCH", "BTNR3", "R3", "LOOKBEHIND"})) return vk_name(b.crouch);
+    if (is({"CROUCH"})) return vk_name(b.crouch);
+    if (is({"BTNR3", "R3", "LOOKBEHIND"})) return vk_name(b.look_behind);
     if (is({"HORN", "SIREN", "VEHICLE_HORN"})) return vk_name(b.horn);
     // L1: in a vehicle the horn raises it too (taxi, vigilante, fire, ambulance sub-missions).
     if (is({"BTNL1", "SUBMISSIONS", "PHONE", "BUY", "SWAP"})) return vk_name(veh ? b.horn : b.sub_mission);
@@ -48,8 +49,8 @@ inline std::string resolve_kb_prompt_token(const KeybindSet& b,
     if (is({"BTNR1", "PILL"})) return vk_name(veh ? b.jump : b.aim);
     if (is({"LOCKON", "LOCKONCENTRE", "LOCKONLEFT", "LOCKONRIGHT"})) return vk_name(b.aim);
     if (is({"PREVWEAPON", "NEXTWEAPON"})) return "SCROLL";
-    if (is({"BTNL2", "LEFT"})) return vk_name(veh ? b.look_left : (key == "LEFT" ? b.prev_weapon : b.crouch));
-    if (is({"BTNR2", "RIGHT"})) return vk_name(veh ? b.look_right : (key == "RIGHT" ? b.next_weapon : b.crouch));
+    if (is({"BTNL2", "LEFT"})) return vk_name(veh ? b.look_left : (key == "LEFT" ? b.prev_weapon : b.look_behind));
+    if (is({"BTNR2", "RIGHT"})) return vk_name(veh ? b.look_right : (key == "RIGHT" ? b.next_weapon : b.look_behind));
     if (is({"GO_FORWARD"})) return vk_name(b.move_forward);
     if (is({"GO_BACK"})) return vk_name(b.move_backward);
     if (is({"GO_LEFT", "TANKLEFT"})) return vk_name(b.move_left);

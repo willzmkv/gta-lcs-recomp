@@ -690,10 +690,10 @@ std::string resolvePromptSpec(const char* symbol, PromptDevice dev, bool in_menu
         return vk(in_vehicle ? b.jump : b.aim);
     }
     if (std::strstr(symbol, "_L2")) {
-        return vk(in_vehicle ? b.look_left : b.crouch);
+        return vk(in_vehicle ? b.look_left : b.look_behind);
     }
     if (std::strstr(symbol, "_R2")) {
-        return vk(in_vehicle ? b.look_right : b.crouch);
+        return vk(in_vehicle ? b.look_right : b.look_behind);
     }
     if (std::strstr(symbol, "LeftStick")) {
         return "kb:wasd";

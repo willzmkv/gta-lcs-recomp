@@ -157,6 +157,7 @@ uint32_t InputSystem::remap_physical_pad(uint32_t war_mask) {
     };
     const PadRemapResult res = remap_physical_pad_mask(war_mask, ctx);
     m_pad_look_behind.store(res.look_behind, std::memory_order_relaxed);
+    m_pad_crouch.store(res.crouch, std::memory_order_relaxed);
     m_pad_look_left.store(res.look_left, std::memory_order_relaxed);
     m_pad_look_right.store(res.look_right, std::memory_order_relaxed);
     return res.war_mask;
@@ -194,6 +195,7 @@ void InputSystem::poll_gamepad() {
             }
             m_prev_xinput_buttons = 0;
             m_pad_look_behind.store(false, std::memory_order_relaxed);
+            m_pad_crouch.store(false, std::memory_order_relaxed);
         }
         for (int a = 0; a < 6; ++a) {
             if (m_prev_axes[a] != 0.0f) {

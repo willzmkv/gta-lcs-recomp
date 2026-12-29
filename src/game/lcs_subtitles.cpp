@@ -487,7 +487,7 @@ std::vector<std::string> kb_sentence_keys(const std::string& gxt, const std::str
         if (tok == "BTNDLEFT") return {"=SCROLL"};
         if (tok == "BTNDRIGHT") return {literal_key_token(b.radio_next)};
     }
-    if (is({"CNTR19"}) && (tok == "BTNL2" || tok == "BTNR2")) return {literal_key_token(b.crouch)};  // look behind
+    if (is({"CNTR19"}) && (tok == "BTNL2" || tok == "BTNR2")) return {literal_key_token(b.look_behind)};  // look behind
     if (is({"CNTR74", "FEC_HBB"})) return {literal_key_token(b.jump)};          // handbrake: A + X on the pad
     if (is({"CNTR71"})) return {literal_key_token(b.aim)};                      // free aim: R1 + D-pad down
     if (stick) {  // no single key stands for the stick

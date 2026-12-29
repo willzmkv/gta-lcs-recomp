@@ -74,6 +74,7 @@ public:
     uint32_t remap_physical_pad(uint32_t war_mask);
     // R3 held as look behind; D-pad left / right in a vehicle (modern layout) as look left / right:
     // lcs_free_aim's CPad hook raises L2 / R2 for them.
+    bool pad_crouch() const { return m_pad_crouch.load(std::memory_order_relaxed); }
     bool pad_look_behind() const { return m_pad_look_behind.load(std::memory_order_relaxed); }
     bool pad_look_left() const { return m_pad_look_left.load(std::memory_order_relaxed); }
     bool pad_look_right() const { return m_pad_look_right.load(std::memory_order_relaxed); }
@@ -108,6 +109,7 @@ private:
     bool m_trigger_drive = true;
     bool m_trigger_shoot = true;
     std::atomic<bool> m_pad_look_behind{false};
+    std::atomic<bool> m_pad_crouch{false};
     std::atomic<bool> m_pad_look_left{false};
     std::atomic<bool> m_pad_look_right{false};
 

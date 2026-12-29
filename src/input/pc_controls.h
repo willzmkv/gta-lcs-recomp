@@ -33,7 +33,7 @@ struct KeybindSet {
     int walk = 164;              // VK_LMENU (Left Alt)
     int sprint = 16;             // VK_SHIFT
     int jump = 32;               // VK_SPACE
-    int crouch = 'C';            // LCS has no crouch (CPad::GetDuck returns 0): also looks behind, as in GTA IV
+    int crouch = 'C';            // on foot (lcs_crouch.h); in a vehicle it looks behind
     int enter_vehicle = 'F';
     int enter_vehicle_alt = 13;  // VK_RETURN
 
@@ -110,6 +110,7 @@ public:
 
     bool kb_look_left() const { return m_kb_look_left; }
     bool kb_look_right() const { return m_kb_look_right; }
+    bool kb_crouch() const { return m_kb_crouch; }
     bool kb_look_behind() const { return m_kb_look_behind; }
 
     // Clears all active held keys and buttons (e.g. on focus loss or entering menus).
@@ -152,6 +153,7 @@ private:
     bool m_kb_look_left = false;
     bool m_kb_look_right = false;
     bool m_kb_look_behind = false;
+    bool m_kb_crouch = false;
     float m_prev_lx = 0.0f;
     float m_prev_ly = 0.0f;
     float m_prev_l2 = 0.0f;

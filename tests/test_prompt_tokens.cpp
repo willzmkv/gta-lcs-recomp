@@ -118,8 +118,8 @@ LCS_TEST(keyboard_onfoot_prompts_match_real_bindings) {
     EXPECT_EQ(resolve_kb_prompt_token(kb, "BTNR1", foot, test_vk_name), std::string("RMB"));
     EXPECT_EQ(resolve_kb_prompt_token(kb, "SHOOTCAM", foot, test_vk_name), std::string("LMB"));
     EXPECT_EQ(resolve_kb_prompt_token(kb, "BTNL1", foot, test_vk_name), std::string("TAB"));
-    EXPECT_EQ(resolve_kb_prompt_token(kb, "BTNL2", foot, test_vk_name), std::string("C"));
-    EXPECT_EQ(resolve_kb_prompt_token(kb, "BTNR2", foot, test_vk_name), std::string("C"));
+    EXPECT_EQ(resolve_kb_prompt_token(kb, "BTNL2", foot, test_vk_name), std::string(test_vk_name(kb.look_behind)));
+    EXPECT_EQ(resolve_kb_prompt_token(kb, "BTNR2", foot, test_vk_name), std::string(test_vk_name(kb.look_behind)));
     EXPECT_EQ(resolve_kb_prompt_token(kb, "CAMERA", foot, test_vk_name), std::string("V"));
     EXPECT_EQ(resolve_kb_prompt_token(kb, "BTNDLEFT", foot, test_vk_name), std::string("Q"));
     EXPECT_EQ(resolve_kb_prompt_token(kb, "BTNDRIGHT", foot, test_vk_name), std::string("E"));

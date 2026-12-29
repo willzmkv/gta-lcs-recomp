@@ -84,6 +84,11 @@ LCS_TEST(on_foot_and_menu_keep_expected_buttons) {
     auto foot = remap_physical_pad_mask(kCross | kL1 | kR1 | kR3, kModernFoot);
     EXPECT_EQ(foot.war_mask, kCross | kL1 | kR1);
     EXPECT_TRUE(foot.look_behind);
+    EXPECT_FALSE(foot.crouch);
+    auto crouch = remap_physical_pad_mask(kL3 | kCross, kModernFoot);
+    EXPECT_TRUE(crouch.crouch);
+    EXPECT_EQ(crouch.war_mask, kCross);
+    EXPECT_FALSE(remap_physical_pad_mask(kL3, kModernVeh).crouch);
 
     auto menu = remap_physical_pad_mask(kCross | kL1 | kR1 | kR3, kMenuVeh);
     EXPECT_EQ(menu.war_mask, kCross | kL1 | kR1 | kR3);

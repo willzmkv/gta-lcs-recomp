@@ -32,6 +32,7 @@ struct PadRemapResult {
     bool look_left = false;
     bool look_right = false;
     bool look_behind = false;
+    bool crouch = false;
 };
 
 // Pure remapping of physical gamepad buttons for gameplay context.
@@ -56,6 +57,10 @@ inline PadRemapResult remap_physical_pad_mask(uint32_t war_mask, const PadRemapC
             // sub-missions (CPad::GetOddJobTrigger reads L1). Applied after L1 look-left
             // sampling so pressing L3 never triggers look-left.
             war_mask = (war_mask & ~kL3) | kDPadDown | kL1;
+        }
+        if (!ctx.in_vehicle) { // L3 crouches (lcs_crouch.cpp)
+            out.crouch = (war_mask & kL3) != 0;
+            war_mask &= ~kL3;
         }
         // R3 looks behind on foot and in vehicles (lcs_free_aim's CPad::UpdatePads hook raises L2/R2).
         out.look_behind = (war_mask & kR3) != 0;

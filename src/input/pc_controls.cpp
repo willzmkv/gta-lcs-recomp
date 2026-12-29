@@ -437,9 +437,11 @@ void PCControls::sync_continuous() {
     m_kb_look_left = false;
     m_kb_look_right = false;
     m_kb_look_behind = false;
+    m_kb_crouch = false;
     if (!m_in_menu) {
+        m_kb_crouch = !m_in_vehicle && is_bind_held(m_binds.crouch);
         const bool look_behind = is_bind_held(m_binds.look_behind, m_binds.look_behind_alt) ||
-                                 is_bind_held(m_binds.crouch);
+                                 (m_in_vehicle && is_bind_held(m_binds.crouch));
         if (m_in_vehicle) {
             const bool look_l = is_bind_held(m_binds.look_left);
             const bool look_r = is_bind_held(m_binds.look_right);
