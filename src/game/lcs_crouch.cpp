@@ -18,6 +18,8 @@
 #include <array>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <initializer_list>
 #include <iostream>
 #include <iterator>
@@ -140,6 +142,47 @@ struct Motion {
 };
 Motion g_move;
 
+// San Andreas' own crouched walk and rolls, if the player has them: "sa_ped.ifp" anywhere in modloader/, the animation file
+// that comes with the Ultra Violence mod (tools/ultra_violence.py). It is never part of the port; without it the movement is
+// worked out (crouch_motion.h).
+struct Clip {
+    execution::Animation animation;
+    float length = 0;
+    execution::Key root(float t) const { execution::Key k; animation.sample(0, t, k); return k; }
+    // how far the ped goes from `a` to `b`, seconds; past the end it starts again
+    execution::Vec way(float a, float b) const {
+        const auto from = root(a), to = root(std::fmod(b, length));
+        execution::Vec v{to.x - from.x, to.y - from.y, 0};
+        if (b >= length) { const auto first = root(0), last = root(length); v = v + execution::Vec{last.x - first.x, last.y - first.y, 0}; }
+        return v;
+    }
+};
+Clip g_clips[4]; // forward, back, roll left, roll right
+const Clip* clip_of(const Motion& m) {
+    const Clip& c = g_clips[m.roll ? (m.roll < 0 ? 2 : 3) : m.walk < 0 ? 1 : 0];
+    return c.length > 0 ? &c : nullptr;
+}
+void load_clips() {
+    std::error_code ec;
+    for (std::filesystem::recursive_directory_iterator it("modloader", std::filesystem::directory_options::follow_directory_symlink, ec), end;
+         !ec && it != end; it.increment(ec)) {
+        if (it.depth() > 5) it.disable_recursion_pending();
+        if (it->path().filename() != "sa_ped.ifp") continue;
+        std::ifstream in(it->path(), std::ios::binary);
+        execution::Animations all;
+        if (!execution::read_ifp({std::istreambuf_iterator<char>(in), {}}, all)) continue;
+        static constexpr const char* kNames[4] = {"GunCrouchFwd", "GunCrouchBwd", "Crouch_Roll_L", "Crouch_Roll_R"};
+        bool found = true;
+        for (const char* name : kNames) found = found && all.contains(name) && !all[name].bones[0].empty();
+        if (!found) continue;
+        for (int i = 0; i < 4; ++i) g_clips[i].animation = std::move(all[kNames[i]]), g_clips[i].length = g_clips[i].animation.bones[0].back().time;
+        std::cout << "  - Crouched movement: San Andreas' animations.\n";
+        return;
+    }
+}
+
+using gore::Vec;
+using execution::Basis;
 bool ducking(uint64_t ped) { return (at<uint64_t>(ped + 0x1c0) >> 36 & 1) != 0; }
 
 // Before CPed::UpdatePosition, which makes +0x5c0 (metres in 1/50 s) the ped's speed: walls and slopes stay the game's.
@@ -173,10 +216,15 @@ void on_update_position(uint64_t ped) {
     if (!m.roll && want.roll) m.roll = want.roll, m.roll_time = 0, m.walk = 0, m.change();
     float along = 0, aside = 0; // m/s
     if (m.roll) {
-        const float before = crouch::roll_at(m.roll_time).way;
+        const float before = crouch::roll_at(m.roll_time).way, from = m.roll_time;
+        const Clip* clip = clip_of(m);
+        const float length = clip ? clip->length : crouch::kRollTime;
         m.roll_time += dt;
-        if (dt > 0) aside = static_cast<float>(m.roll) * (crouch::roll_at(m.roll_time).way - before) * crouch::kRollLength / dt;
-        if (m.roll_time >= crouch::kRollTime) m.roll = 0, m.change();
+        if (clip && dt > 0) {
+            const Vec way = clip->way(from, std::min(m.roll_time, length - 1e-4f));
+            aside = way.x / dt, along = way.y / dt;
+        } else if (dt > 0) aside = static_cast<float>(m.roll) * (crouch::roll_at(m.roll_time).way - before) * crouch::kRollLength / dt;
+        if (m.roll_time >= length) m.roll = 0, m.change();
     } else {
         const float most = step * 0.07f;
         m.walk += std::clamp(want.walk - m.walk, -most, most);
@@ -188,8 +236,15 @@ void on_update_position(uint64_t ped) {
         }
         heading = at<float>(ped + 0x5cc) = m.heading;
         if (m.walk != 0) {
-            m.phase = std::fmod(m.phase + dt / crouch::cycle_of(m.walk), 1.0f);
-            along = m.walk * (m.walk > 0 ? crouch::kForward : crouch::kBackward);
+            if (!walked) m.phase = 0;
+            if (const Clip* clip = clip_of(m)) {
+                const float from = m.phase * clip->length, to = from + dt * std::max(0.4f, std::fabs(m.walk));
+                if (dt > 0) along = clip->way(from, to).y / dt;
+                m.phase = std::fmod(to / clip->length, 1.0f);
+            } else {
+                m.phase = std::fmod(m.phase + dt / crouch::cycle_of(m.walk), 1.0f);
+                along = m.walk * (m.walk > 0 ? crouch::kForward : crouch::kBackward);
+            }
         }
         if ((m.walk != 0) != walked) m.change();
     }
@@ -199,8 +254,6 @@ void on_update_position(uint64_t ped) {
     at<float>(ped + 0x5c4) = (c * along + s * aside) / 50.0f;
 }
 
-using gore::Vec;
-using execution::Basis;
 Basis basis_at(const float* m) { return {{m[0], m[1], m[2]}, {m[4], m[5], m[6]}, {m[8], m[9], m[10]}}; }
 Vec place_at(const float* m) { return {m[12], m[13], m[14]}; }
 void put_bone(float* m, const Basis& b, Vec p) {
@@ -376,6 +429,33 @@ void write_motion(const Motion& move, uint64_t ped, float* m, const gore::Skelet
 
 } // namespace
 
+namespace {
+// The clip's rotations on this ped's own bones, as in lcs_execution.cpp. While aiming, from the spine up it stays the game's.
+void write_clip(const Clip& clip, const Motion& move, uint64_t ped, float* m, const gore::Skeleton& s) {
+    const float t = move.roll ? std::min(move.roll_time, clip.length) : move.phase * clip.length;
+    const float heading = at<float>(ped + 0x5c8), sn = std::sin(heading), cs = std::cos(heading);
+    const Basis own{{cs, sn, 0}, {-sn, cs, 0}, {0, 0, 1}};
+    const int spine = s.index(2);
+    std::array<float, gore::kMaxBones * 16> old;
+    std::memcpy(old.data(), m, static_cast<size_t>(s.count) * 16 * sizeof(float));
+    for (int i = 0; i < s.count; ++i) {
+        const float* was = old.data() + i * 16;
+        const float *was_up = old.data() + s.parent[i] * 16, *up = m + s.parent[i] * 16;
+        const Basis before = basis_at(was), parent = i ? basis_at(was_up) : own;
+        const bool games = !move.roll && move.aiming && spine >= 0 && s.under(i, spine);
+        const int tag = s.id[i] == 54 ? 44 : s.id[i] == 55 ? 54 : s.id[i]; // only the toes differ
+        execution::Key key;
+        Basis b;
+        if (games && i == spine) b = before;
+        else if (!games && clip.animation.sample(tag, t, key)) b = execution::times(execution::basis_of(key.turn), i ? basis_at(up) : own);
+        else b = execution::times({parent.in(before.right), parent.in(before.up), parent.in(before.at)}, i ? basis_at(up) : own);
+        const Vec p = i ? place_at(up) + basis_at(up).out(parent.in(place_at(was) - place_at(was_up)))
+                        : place_at(reinterpret_cast<const float*>(ped + 0x10)) + Vec{0, 0, clip.root(t).z};
+        put_bone(m + i * 16, b, p);
+    }
+}
+} // namespace
+
 void pose_crouch(uint64_t ped) {
     Motion& move = g_move;
     if (!ped || ped != move.ped || (!move.ducking && move.fade <= 0)) return;
@@ -383,7 +463,10 @@ void pose_crouch(uint64_t ped) {
     float* m = gore::skeleton_of(ped, s);
     const size_t size = static_cast<size_t>(s.count) * 16;
     if (!m || (s.count == move.count && !std::memcmp(m, move.drawn.data(), size * sizeof(float)))) return; // done in this frame
-    if (move.walk != 0 || move.roll) write_motion(move, ped, m, s);
+    if (move.walk != 0 || move.roll) {
+        if (const Clip* clip = clip_of(move)) write_clip(*clip, move, ped, m, s);
+        else write_motion(move, ped, m, s);
+    }
     const float heading = at<float>(ped + 0x5c8), sn = std::sin(heading), cs = std::cos(heading);
     const Basis own{{cs, sn, 0}, {-sn, cs, 0}, {0, 0, 1}};
     const Vec origin = place_at(reinterpret_cast<const float*>(ped + 0x10));
@@ -454,6 +537,7 @@ void install_crouch(const lcs::cpu::ElfImage& image_game, lcs::cpu::DynarmicCore
     gore::write_stub(page, hle.register_function("__lcs_crouch_move", [](const uint64_t* a) -> uint64_t { on_update_position(a[0]); return 0; }), update);
     cpu.invalidate_cache(reinterpret_cast<uint64_t>(page), 0x1000);
     g_get_weapon = at<uint64_t>(weapon_slot);
+    load_clips();
     const uint64_t no_shots = hle.register_function("__lcs_crouch_weapon", [](const uint64_t* a) -> uint64_t { // none while rolling
         return g_move.roll ? 0 : g_cpu->call_nested(g_get_weapon, {a[0]}) & 0xff;
     });
