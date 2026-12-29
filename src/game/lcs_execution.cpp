@@ -305,6 +305,38 @@ bool clear_line(Vec a, Vec b) {
 }
 
 // cameras.ini: fixed shots with cuts, in the victim's space; one of the tracks whose shots nothing stands in front of.
+// Both are carried without the game's collision while it plays, and a wall is solid from its outside only: whoever ends up
+// behind one falls out of the world. A ped can get from `a`, where it stands, to `b`: nothing between, and ground under it.
+bool can_stand(Vec a, Vec b) {
+    constexpr float kWide = 0.4f; // a ped, and a little
+    for (const Vec side : {Vec{kWide, 0, 0}, Vec{-kWide, 0, 0}, Vec{0, kWide, 0}, Vec{0, -kWide, 0}})
+        if (!clear_line(a, b + side)) return false;
+    return !clear_line(b, b - Vec{0, 0, 1.6f});
+}
+// The way of one of the two through the whole animation, from where it is now.
+bool has_room(const Actor& a, Vec now_at, Vec end) {
+    Vec last = a.place.origin;
+    if (!can_stand(now_at, last)) return false;
+    for (float t = 0; t <= a.end; t += 0.1f) {
+        const Vec root = a.animation->root_at(t), p = a.place.out({root.x, root.y, 0});
+        if (gore::length(p - last) < 0.2f) continue;
+        if (!can_stand(last, p)) return false;
+        last = p;
+    }
+    return can_stand(a.place.origin, a.place.out(end));
+}
+// Moves the scene off a wall, by as little as it takes; false if there is no room for it here.
+bool find_room(Running& run) {
+    const Vec attacker = run.attacker.place.origin, victim = run.victim.place.origin;
+    for (int i = 0; i <= 32; ++i) { // here, then round and round, 0.3 m farther each time
+        const float angle = static_cast<float>(i % 8) * 0.785398f, far_off = 0.3f * static_cast<float>((i + 7) / 8);
+        const Vec by{std::cos(angle) * far_off, std::sin(angle) * far_off, 0};
+        run.attacker.place.origin = attacker + by, run.victim.place.origin = victim + by;
+        if (has_room(run.attacker, position(run.attacker.ped), run.attacker_end) && has_room(run.victim, victim, {})) return true;
+    }
+    return false;
+}
+
 void choose_camera(const Game& game, const std::string& section, const Place& place) {
     g_run.cuts.clear();
     const auto it = game.cameras.find(section);
@@ -435,6 +467,7 @@ bool start(uint64_t player, uint64_t victim, int level, uint64_t pad) {
     std::sort(run.bursts.begin(), run.bursts.end(), [](const Burst& a, const Burst& b) { return a.time < b.time; });
     if (is_gun(weapon)) run.shots = numbers_of(text_of(*style, l + "shots"));
     if (const std::vector<float> v = numbers_of(text_of(*style, l + "playerend")); v.size() > 1) run.attacker_end = {v[0], v[1], 0};
+    if (!find_room(run)) return false; // the game's own attack instead
     run.health = at<float>(player + kHealthOff);
     run.armour = at<float>(player + kArmourOff);
     run.on = true;
@@ -601,7 +634,8 @@ void run_frame(uint64_t player, Shot& shot, bool& has_shot) {
     if (!r.killed && t >= r.length) {
         r.killed = true;
         has_shot = false;
-        put(player, r.attacker.place.out(r.attacker_end), r.attacker.place.axes.up);
+        const Vec end = r.attacker.place.out(r.attacker_end); // a car may have stopped there since
+        put(player, can_stand(r.attacker.place.origin, end) ? end : r.attacker.place.origin, r.attacker.place.axes.up);
         arms_down(player);
         release_player();
         send_witnesses(player);
@@ -657,6 +691,7 @@ void on_player_weapon(uint64_t player, uint64_t pad) {
 // LCS_DIAG_EXEC=weapon:level,...: one execution after another on people put in front of the player, with pictures in
 // scratch/exec_<case>_<n>.bmp.
 constexpr int kTestAim = 7, kTestFire = 1;
+float g_test_apart = 1.0f, g_test_turn = 0; // LCS_DIAG_EXEC_APART=metres:degrees: from the player to the victim, who faces that much to the right
 struct Test {
     std::vector<std::pair<int, int>> cases;
     size_t next = 0;
@@ -695,7 +730,7 @@ void test_frame(uint64_t player) {
             const float* f = &at<float>(player + kForwardOff);
             const Vec ahead{f[0], f[1], 0}, side{f[1], -f[0], 0};
             const float n = static_cast<float>(t.watchers.size());
-            const Vec to = position(player) + (t.stage ? ahead * 5.0f + side * (n * 1.2f - 1.8f) : ahead);
+            const Vec to = position(player) + (t.stage ? ahead * 5.0f + side * (n * 1.2f - 1.8f) : ahead * g_test_apart);
             for (int b = 0; b < s.count; ++b) m[b * 16 + 12] += to.x - old.x, m[b * 16 + 13] += to.y - old.y, m[b * 16 + 14] += to.z - old.z;
             put(ped, to, {f[0], f[1], 0});
             for (int k = 0; k < 8; ++k) at<float>(ped + 0x10 + k * 4) = at<float>(player + 0x10 + k * 4);
@@ -706,12 +741,16 @@ void test_frame(uint64_t player) {
                 return;
             }
             t.stage = true;
-            t.victim = ped, t.stands = to, t.faces = {f[0], f[1], 0};
+            t.victim = ped, t.stands = to, t.faces = gore::turned({f[0], f[1], 0}, {0, 0, 1}, -g_test_turn);
             for (int k = 0; k < 8; ++k) at<float>(ped + 0x10 + k * 4) = at<float>(player + 0x10 + k * 4);
         }
         if (t.victim) t.stage = false, t.step = 3, t.at = time, t.picture = 0;
     } else if (t.step == 3) { // held there until the time for the level is over, then the button
-        if (!g_run.on) put(t.victim, t.stands, t.faces);
+        if (!g_run.on) {
+            put(t.victim, t.stands, t.faces);
+            float* m = &at<float>(t.victim + 0x10); // right, forward
+            m[0] = t.faces.y, m[1] = -t.faces.x, m[4] = t.faces.x, m[5] = t.faces.y;
+        }
         if (!g_run.on)
             for (const auto& [ped, where] : t.watchers) {
                 put(ped, where, t.faces * -1.0f);
@@ -904,6 +943,10 @@ void install(const lcs::cpu::ElfImage& image_game, lcs::cpu::DynarmicCore& cpu) 
     }
     g_cpu = &cpu;
 
+    if (const char* apart = std::getenv("LCS_DIAG_EXEC_APART")) {
+        g_test_apart = static_cast<float>(std::atof(apart));
+        if (const char* turn = std::strchr(apart, ':')) g_test_turn = static_cast<float>(std::atof(turn + 1)) * 0.0174533f;
+    }
     if (const char* cases = std::getenv("LCS_DIAG_EXEC")) {
         int weapon = 0, level = 0, used = 0;
         while (std::sscanf(cases, "%d:%d%n", &weapon, &level, &used) == 2) {

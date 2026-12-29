@@ -86,6 +86,10 @@ Correr, pular ou entrar num carro levanta. A tecla C deixou de olhar para trás 
   `RslTAnimTreeUpdateMatrices` do jogo; as pernas saem de onde os pés pisam (`crouch::step_of`). Neste esqueleto as coxas (41 e
   51) são filhas da coluna (2), não da bacia (1): "da coluna para cima" leva as pernas junto, e mirando o Toni flutuava parado.
 - O `sa_ped.ifp` do mod não é mais lido (foi usado só na build de 29/12): o agachado é sempre o nosso.
+- Baixar a arma troca a animação agachada (0x9b) por uma de pé, e `CPed::Duck` então apaga a marca (bit 36): `keep_crouched` a
+  mantém viva. A pose mostrada é guardada também de pé, porque é dela que parte a transição (vazia, o corpo encolhia).
+- Nas execuções ninguém tem a colisão do jogo: `find_room` confere o caminho dos dois e afasta a cena da parede em até 1,2 m; sem
+  espaço, sai o ataque comum do jogo.
 - Não conferido: paredes, escadas e rampas agachado, meio direcional, teclado e controle de verdade.
 
 ### Desmembramento (branch `exp/dismemberment`, fora da 1.0.0)
