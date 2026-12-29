@@ -111,8 +111,8 @@ A cidade é desenhada menor que a janela, com um deslocamento de menos de um pix
 AMD a reconstrói no tamanho da janela com os quadros anteriores. O visual de PS2, o HUD e os menus vêm depois, na resolução
 da janela. Muda na hora, no jogo.
 
-- Arquivos: `amd_fidelityfx_upscaler_vk.dll` ao lado do jogo (no Linux é a mesma DLL do Windows, carregada pelo próprio
-  jogo). A compilação baixa as DLLs assinadas da AMD e confere o SHA-256; `-DLCS_FSR_DLL_DIR=<pasta>` usa uma cópia local.
+- Arquivos ao lado do jogo: no Windows, `amd_fidelityfx_loader_*.dll` e `amd_fidelityfx_upscaler_*.dll` (`dx12` e `vk`); no
+  Linux, só `amd_fidelityfx_upscaler_vk.dll`, a mesma DLL do Windows, carregada pelo próprio jogo. A compilação baixa as DLLs assinadas da AMD e confere o SHA-256; `-DLCS_FSR_DLL_DIR=<pasta>` usa uma cópia local.
 - Sem a DLL, ou numa placa que não oferece a versão pedida, o jogo usa o MSAA e a resolução interna, escreve o motivo no
   registro e o menu mostra `Indisponível`. O FSR 4.1 só aparece onde o driver o oferece.
 - Vetores de movimento: `src/graphics/fsr/motion.h` e `scene_motion.h`. O chão e os prédios vêm da câmera e da profundidade;

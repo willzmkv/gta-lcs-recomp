@@ -743,18 +743,12 @@ void observe_scene_draw(const VulkanProgram& prog, const VulkanRenderState& stat
     add_mover_draw(m);
 }
 
-// The same mesh has the same name in every frame.
 uint64_t mesh_name(const VulkanProgram& prog, const VulkanFastAttrRef attrs[16], const VulkanFastEboRef& ebo, bool indexed,
                    uint32_t first_vertex, uint32_t count) {
     if (!prog.matrices.mover()) return 0;
     const VulkanFastAttrRef& position = attrs[prog.matrices.position_at];
-    uint64_t h = 14695981039346656037ULL;
-    for (const uint64_t v : {uint64_t{position.vbo_id}, uint64_t{position.pointer_offset}, uint64_t{indexed ? ebo.ebo_id : 0},
-                             uint64_t{indexed ? ebo.index_byte_offset : first_vertex}, uint64_t{count}}) {
-        h = (h ^ v) * 1099511628211ULL;
-        h ^= h >> 32;
-    }
-    return h;
+    return fsr::mesh_name(position.vbo_id, position.pointer_offset, indexed ? ebo.ebo_id : 0,
+                          indexed ? ebo.index_byte_offset : first_vertex, count);
 }
 
 } // namespace

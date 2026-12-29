@@ -1161,7 +1161,9 @@ void set_vulkan_color_grading(float brightness_mul, float contrast_mul, float sa
 
 void set_vulkan_scene_quality(int msaa, int scale, int upscaler, int quality, float sharpness) {
     g_vk.scene_requested = gfx::scene_quality_from_settings(msaa, scale, upscaler, quality);
-    g_vk.scene_fallback = gfx::scene_quality_from_settings(msaa, scale);
+    const gfx::SceneQuality fallback = gfx::scene_quality_from_settings(msaa, scale);
+    if (fallback != g_vk.scene_fallback && !g_vk.scene.upscaler) g_vk.scene_built_extent = {}; // it is what is drawn: made again
+    g_vk.scene_fallback = fallback;
     g_vk.upscaler_sharpness = sharpness;
 }
 void set_vulkan_content_rect(int32_t x, int32_t y, int32_t width, int32_t height) { g_vk.content = {x, y, width, height}; }

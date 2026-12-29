@@ -39,6 +39,16 @@ struct ProgramInfo {
     }
 };
 
+// The same mesh has the same name in every frame: its vertex and index buffers, and where in them it is.
+inline uint64_t mesh_name(uint32_t vertices, uint64_t vertices_at, uint32_t indices, uint64_t indices_at, uint32_t count) {
+    uint64_t h = 14695981039346656037ULL;
+    for (const uint64_t v : {uint64_t{vertices}, vertices_at, uint64_t{indices}, indices_at, uint64_t{count}}) {
+        h = (h ^ v) * 1099511628211ULL;
+        h ^= h >> 32;
+    }
+    return h;
+}
+
 class SceneMotion {
 public:
     static constexpr int32_t kNotAMover = -1;
