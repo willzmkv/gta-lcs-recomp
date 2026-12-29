@@ -5,6 +5,7 @@
 #include <string_view>
 #include <thread>
 #include <atomic>
+#include <map>
 #include <string>
 #include <cstdlib>
 #include <cstring>
@@ -3093,7 +3094,46 @@ int main(int argc, char* argv[]) {
                     };
                     // LCS_BENCH_LAPS=n repeats the route n times and LCS_BENCH_SPOT_SEC=s shortens each stop: a soak
                     // test of the streaming (short stops teleport away while the world is still being built).
-                    constexpr int kSpotsPerLap = static_cast<int>(std::size(kSpots));
+                    // LCS_BENCH_SPOTS="x,y,z,heading;..." (as copied with Ctrl+F3) measures those places instead, facing
+                    // the heading, and prints each one's average ([BenchSpot]). LCS_BENCH_HOUR=h: the hour (default 20).
+                    static const std::vector<std::array<float, 4>> s_own_spots = [] {
+                        std::vector<std::array<float, 4>> v;
+                        const char* e = std::getenv("LCS_BENCH_SPOTS");
+                        for (std::string spec = e ? e : ""; !spec.empty();) {
+                            const size_t end = spec.find(';');
+                            std::array<float, 4> p{};
+                            if (std::sscanf(spec.substr(0, end).c_str(), "%f,%f,%f,%f", &p[0], &p[1], &p[2], &p[3]) == 4) v.push_back(p);
+                            spec = end == std::string::npos ? "" : spec.substr(end + 1);
+                        }
+                        return v;
+                    }();
+                    static const int kSpotsPerLap = static_cast<int>(s_own_spots.empty() ? std::size(kSpots) : s_own_spots.size());
+                    static int s_spot_frames = 0;
+                    static uint64_t s_spot_draws0 = 0;
+                    static BClock::time_point s_spot_t0{};
+                    static double s_spot_cpu0 = 0.0, s_spot_gpu0 = 0.0;
+                    // This thread's CPU time and this process's time on the graphics card (amdgpu / i915 fdinfo), in ms:
+                    // unlike the frame time, other programs' work is not in them.
+                    auto own_cpu_gpu = [](double& cpu_ms, double& gpu_ms) {
+                        cpu_ms = gpu_ms = 0.0;
+#if defined(LCS_PLATFORM_LINUX)
+                        timespec ts{};
+                        clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts);
+                        cpu_ms = static_cast<double>(ts.tv_sec) * 1e3 + static_cast<double>(ts.tv_nsec) / 1e6;
+                        std::map<std::string, double> clients;
+                        std::error_code ec;
+                        for (const auto& fd : std::filesystem::directory_iterator("/proc/self/fdinfo", ec)) {
+                            std::ifstream in(fd.path());
+                            std::string line, id;
+                            while (std::getline(in, line)) {
+                                if (line.rfind("drm-client-id:", 0) == 0) id = line.substr(14);
+                                else if (!id.empty() && (line.rfind("drm-engine-gfx:", 0) == 0 || line.rfind("drm-engine-render:", 0) == 0))
+                                    clients[id] = std::atof(line.c_str() + line.find(':') + 1) / 1e6;
+                            }
+                        }
+                        for (const auto& [id, ms] : clients) gpu_ms += ms;
+#endif
+                    };
                     static const int kSpotCount = [] {
                         const char* laps = std::getenv("LCS_BENCH_LAPS");
                         return kSpotsPerLap * std::clamp(laps ? std::atoi(laps) : 1, 1, 1000);
@@ -3143,20 +3183,39 @@ int main(int argc, char* argv[]) {
                     if (s_bstage == 2) {
                         if (s_spot < 0 || since_mark > kSpotSec) {
                             lcs::perf::bench_measure(false);
+                            if (!s_own_spots.empty() && s_spot >= 0 && s_spot_frames > 0) {
+                                const double ms = std::chrono::duration<double, std::milli>(BClock::now() - s_spot_t0).count();
+                                const auto& p = s_own_spots[static_cast<size_t>(s_spot % kSpotsPerLap)];
+                                double cpu_ms = 0.0, gpu_ms = 0.0;
+                                own_cpu_gpu(cpu_ms, gpu_ms);
+                                std::cout << "[BenchSpot] " << s_spot << " heading=" << p[3] << " ms=" << ms / s_spot_frames
+                                          << " cpu=" << (cpu_ms - s_spot_cpu0) / s_spot_frames << " gpu=" << (gpu_ms - s_spot_gpu0) / s_spot_frames
+                                          << " fps=" << 1000.0 * s_spot_frames / ms << " budget=" << lcs::game::LcsDistance::instance().frame_budget()
+                                          << " cars=" << tr.read_diag().vehicles_used << " peds=" << tr.read_diag().peds_used << " draws="
+                                          << (bridge.get_draw_call_count() - s_spot_draws0) / static_cast<uint64_t>(s_spot_frames) << "\n" << std::flush;
+                            }
                             if (++s_spot >= kSpotCount) {
                                 bench_progress(kSpotCount, kSpotCount, "done");
                                 std::cout << "[Benchmark] done\n" << std::flush;
                                 lcs::perf::bench_finish();
                                 break;
                             }
-                            const BSpot& spot = kSpots[s_spot % kSpotsPerLap];
+                            const auto* own = s_own_spots.empty() ? nullptr : &s_own_spots[static_cast<size_t>(s_spot % kSpotsPerLap)];
+                            const BSpot spot = own ? BSpot{(*own)[0], (*own)[1], (*own)[2], "own"} : kSpots[s_spot % kSpotsPerLap];
                             bench_progress(s_spot, kSpotCount, spot.name);
-                            tr.set_time_of_day(20);
+                            static const int s_hour = std::getenv("LCS_BENCH_HOUR") ? std::atoi(std::getenv("LCS_BENCH_HOUR")) : 20;
+                            tr.set_time_of_day(s_hour);
                             tr.set_weather(0);
                             tr.teleport_to(spot.x, spot.y, spot.z, "Benchmark");
+                            s_spot_frames = 0;
                             s_bmark = BClock::now();
                         } else if (since_mark > 0.3 * kSpotSec) {
                             lcs::perf::bench_measure(true);
+                            if (s_spot_frames++ == 0) {
+                                s_spot_t0 = BClock::now();
+                                s_spot_draws0 = bridge.get_draw_call_count();
+                                own_cpu_gpu(s_spot_cpu0, s_spot_gpu0);
+                            }
 #if defined(LCS_ENABLE_D3D12) || defined(LCS_ENABLE_VULKAN)
                             // LCS_BENCH_SHOTS=prefix: one capture near the end of each spot (prefix_N.bmp), to
                             // compare renderer changes
@@ -3170,6 +3229,9 @@ int main(int argc, char* argv[]) {
                             }
 #endif
                         }
+                    }
+                    if (s_bstage == 2 && !s_own_spots.empty() && s_spot >= 0 && s_spot < kSpotCount && since_mark < 0.3 * kSpotSec) {
+                        tr.set_player_heading(s_own_spots[static_cast<size_t>(s_spot % kSpotsPerLap)][3]);
                     }
                     if (since_start > 240.0 + kSpotSec * kSpotCount) {
                         std::cout << "[Benchmark] timed out (stage " << s_bstage << ")\n" << std::flush;
@@ -6086,7 +6148,8 @@ int main(int argc, char* argv[]) {
                 }
             }
             {
-                static const bool s_benchmark = std::getenv("LCS_BENCHMARK") != nullptr; // it measures the player's own values
+                // The benchmark measures the player's own values, unless LCS_DIAG_FPS_TARGET asks for the budget too.
+                static const bool s_benchmark = std::getenv("LCS_BENCHMARK") != nullptr && std::getenv("LCS_DIAG_FPS_TARGET") == nullptr;
                 static auto s_last_frame = std::chrono::steady_clock::now();
                 const auto now_frame = std::chrono::steady_clock::now();
                 const double period_ms = std::chrono::duration<double, std::milli>(now_frame - s_last_frame).count();
