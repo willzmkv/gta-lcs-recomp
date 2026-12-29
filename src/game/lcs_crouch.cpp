@@ -127,7 +127,8 @@ struct Motion {
     int roll = 0;                 // which way
     float roll_time = 0;
     float fade = 0;               // seconds left from the pose last drawn into the new one
-    bool ducking = false;
+    bool ducking = false, aiming = false;
+    int weapon = 0;
     int count = 0;
     std::array<float, gore::kMaxBones * 16> drawn{}, own{}, from{}; // as drawn, in the world and in the ped's space; the fade's start
     void change() { from = own, fade = kFade; }
@@ -159,6 +160,7 @@ void on_update_position(uint64_t ped) {
     const int weapon = at<int32_t>(ped + 0x6a8 + at<uint8_t>(ped + 0x7cc) * 0x1cULL);
     const bool aiming = weapon >= 12 && (g_cpu->call_nested(g_get_target, {pad}) & 0xff) != 0; // blades do not aim
     const bool firing = (g_cpu->call_nested(g_get_weapon, {pad}) & 0xff) != 0;
+    m.aiming = aiming || firing, m.weapon = weapon;
     if (aiming || firing || m.roll) m.heading = heading;
     crouch::Command want = crouch::command_of(right, forward, aiming);
     if (firing && !m.roll) want = {}, m.walk = 0;
@@ -180,9 +182,8 @@ void on_update_position(uint64_t ped) {
             m.heading = std::remainder(m.heading + std::clamp(off, -turn, turn), 2 * crouch::kPi);
         }
         heading = at<float>(ped + 0x5cc) = m.heading;
-        if (m.walk != 0) { // slower steps are shorter and rarer
-            const float rate = std::max(0.6f, std::fabs(m.walk));
-            m.phase = std::fmod(m.phase + dt * rate / crouch::kCycle, 1.0f);
+        if (m.walk != 0) {
+            m.phase = std::fmod(m.phase + dt / crouch::cycle_of(m.walk), 1.0f);
             along = m.walk * (m.walk > 0 ? crouch::kForward : crouch::kBackward);
         }
         if ((m.walk != 0) != walked) m.change();
@@ -240,27 +241,45 @@ void write_motion(const Motion& move, uint64_t ped, float* m, const gore::Skelet
     const Vec body = place_at(m + pelvis * 16);
     const crouch::Roll roll = move.roll ? crouch::roll_at(move.roll_time) : crouch::Roll{};
 
-    // The body above the feet, a little up and down with each step.
-    Vec to = ground + own.out({0, 0.02f, 0.56f + 0.018f * std::cos(4 * crouch::kPi * (move.phase - crouch::kStance / 2))});
-    if (move.roll) to = body + (ground + Vec{0, 0, 0.27f} - body) * roll.tuck;
+    const auto turn_under = [&](int tag, Vec axis, float angle) { // a bone and all it carries, about its own joint
+        const int root = s.index(tag);
+        if (root < 0) return;
+        const Vec joint = place_at(m + root * 16);
+        for (int i = root; i < s.count; ++i) {
+            if (!s.under(i, root)) continue;
+            const Basis b = basis_at(m + i * 16);
+            put_bone(m + i * 16, {gore::turned(b.right, axis, angle), gore::turned(b.up, axis, angle), gore::turned(b.at, axis, angle)},
+                     joint + gore::turned(place_at(m + i * 16) - joint, axis, angle));
+        }
+    };
+    const float much = std::fabs(move.walk), fast = std::max(0.0f, move.walk), stance = crouch::stance_of(move.walk);
+    const float swing = std::cos(2 * crouch::kPi * move.phase), over = std::sin(2 * crouch::kPi * (move.phase - stance / 2 + 0.25f)); // the left foot is in front; stands
+
+    // The body above the feet: lowest as a foot takes the weight, over the foot that stands.
+    Vec to = ground + own.out({-0.03f * much * over, 0.02f + 0.05f * fast, 0.57f + 0.03f * fast - (0.015f + 0.02f * much) * std::cos(4 * crouch::kPi * (move.phase - stance * 0.35f))});
+    if (move.roll) to = body + (ground + Vec{0, 0, 0.3f} - body) * roll.tuck;
     const Vec shift = to - body;
     for (int i = 0; i < s.count; ++i) {
         const Vec p = place_at(m + i * 16) + shift;
         m[i * 16 + 12] = p.x, m[i * 16 + 13] = p.y, m[i * 16 + 14] = p.z;
     }
-    if (move.roll) { // the back and the neck round, the head in
-        for (const int tag : {2, 3, 4}) {
-            const int root = s.index(tag);
-            if (root < 0) continue;
-            const Vec joint = place_at(m + root * 16);
-            const float angle = -0.45f * roll.tuck; // forward, about the ped's right
-            for (int i = root; i < s.count; ++i) {
-                if (!s.under(i, root)) continue;
-                const Basis b = basis_at(m + i * 16);
-                put_bone(m + i * 16, {gore::turned(b.right, own.right, angle), gore::turned(b.up, own.right, angle), gore::turned(b.at, own.right, angle)},
-                         joint + gore::turned(place_at(m + i * 16) - joint, own.right, angle));
-            }
+    if (!move.roll) { // the hips go with the leg in front, the shoulders against them, the head stays
+        const float hips = -0.2f * much * swing, tip = 0.05f * much * over, lean = -0.2f * fast;
+        turn_under(1, own.at, hips);
+        turn_under(1, own.up, tip);
+        if (!move.aiming) {
+            const float back = -hips * 2.0f;
+            turn_under(2, own.right, lean), turn_under(2, own.up, -tip * 1.6f);
+            turn_under(2, own.at, back * 0.5f), turn_under(3, own.at, back * 0.5f);
+            turn_under(4, own.at, -(hips + back) * 0.9f), turn_under(4, own.right, -lean * 0.8f), turn_under(4, own.up, tip * 0.6f);
+            const float arm = 0.45f * fast * swing; // the left arm against the left leg
+            if (move.weapon < 19) turn_under(32, own.right, -arm), turn_under(33, own.right, 0.35f * std::max(0.0f, -arm) + 0.15f * fast), turn_under(22, own.right, arm * 0.35f);
+        } else {
+            turn_under(2, own.up, -tip), turn_under(2, own.at, -hips); // the gun stays where it points
         }
+    }
+    if (move.roll) { // the back and the neck round, the head in
+        for (const int tag : {2, 3, 4}) turn_under(tag, own.right, (tag == 4 ? -0.55f : -0.22f) * roll.tuck);
         const Vec chest = place_at(m + std::max(0, s.index(3)) * 16);
         for (int side = 0; side < 2; ++side) { // the hands before the chest, the elbows in
             const float out = side ? 1.0f : -1.0f;
@@ -285,33 +304,42 @@ void write_motion(const Motion& move, uint64_t ped, float* m, const gore::Skelet
     }
     for (int side = 0; side < 2; ++side) {
         const float out = side ? 1.0f : -1.0f;
-        const Vec hip = limb[side].at[0] + shift;
+        const Vec hip = place_at(m + limb[side].bone[0] * 16);
         Vec target, toes;
         if (move.roll) {
-            const Vec tucked = hip + own.out({0.02f * out, 0.24f, -0.26f});
+            const Vec tucked = hip + own.out({0.05f * out, side == (move.roll > 0) ? 0.1f : 0.2f, side == (move.roll > 0) ? -0.42f : -0.33f});
             target = limb[side].at[2] + shift + (tucked - limb[side].at[2] - shift) * roll.tuck;
             const Vec old = gore::unit(limb[side].at[3] - limb[side].at[2], {0, 1, 0});
             toes = old + (own.out({0, 0.8f, -0.6f}) - old) * roll.tuck;
         } else {
             const float speed = move.walk * (move.walk > 0 ? crouch::kForward : crouch::kBackward);
             const crouch::Foot foot = crouch::foot_at(move.phase + 0.5f * static_cast<float>(side), speed,
-                                                      crouch::kCycle / std::max(0.6f, std::fabs(move.walk)));
+                                                      crouch::cycle_of(move.walk), stance);
             const float slope = -0.42f + foot.pitch; // a flat foot's ankle is above its toes
             toes = own.out({0.12f * out, std::cos(slope), std::sin(slope)});
             // on its toes the ankle is higher
             const float raised = foot.pitch < 0 ? 0.16f * std::sin(-foot.pitch) : 0.0f;
-            target = ground + own.out({0.12f * out, 0.04f + foot.along, 0.1f + foot.lift + raised});
+            target = ground + own.out({(0.12f - 0.05f * fast) * out, 0.02f + foot.along, 0.1f + foot.lift + raised});
         }
         limb[side].put(m, hip, target, own.out({0.18f * out, 1, 0.1f}), toes, own.right * -1.0f);
     }
     if (!move.roll) return;
-    const Vec centre = to + own.out({0, 0.14f, 0.06f});
-    const float angle = 2 * crouch::kPi * roll.turn * static_cast<float>(move.roll); // to the right: clockwise from behind
+    // Down along the ground, the head forward, and round the length of the body; the chest goes first, the hips follow.
+    const float down = -1.15f * roll.tuck, side = static_cast<float>(move.roll);
+    const Vec pivot = place_at(m + pelvis * 16);
+    float low = 1e9f;
     for (int i = 0; i < s.count; ++i) {
+        const bool upper = s.under(i, spine);
+        const float angle = 2 * crouch::kPi * side * (upper ? roll.chest : roll.hips);
+        const auto round = [&](Vec v) { return gore::turned(gore::turned(v, own.right, down), own.up, angle); };
+        const Vec middle = pivot + own.out({0, 0.0f, 0.02f});
         const Basis b = basis_at(m + i * 16);
-        put_bone(m + i * 16, {gore::turned(b.right, own.up, angle), gore::turned(b.up, own.up, angle), gore::turned(b.at, own.up, angle)},
-                 centre + gore::turned(place_at(m + i * 16) - centre, own.up, angle));
+        const Vec p = middle + round(place_at(m + i * 16) - middle);
+        put_bone(m + i * 16, {round(b.right), round(b.up), round(b.at)}, p);
+        low = std::min(low, p.z);
     }
+    const float lift = (ground.z + 0.09f - low) * roll.tuck + std::max(0.0f, ground.z + 0.04f - low) * (1.0f - roll.tuck); // it lies on the ground, whatever is lowest
+    for (int i = 0; i < s.count; ++i) m[i * 16 + 14] += lift;
 }
 
 } // namespace

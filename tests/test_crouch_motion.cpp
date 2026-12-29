@@ -19,11 +19,12 @@ int main() {
     CHECK(command_of(0.7f, 0.7f, true).roll == 0 && command_of(0, -1, true).walk == -1);
 
     // A standing foot does not slide, and the path has no jumps.
-    for (const float speed : {kForward, -kBackward, 1.0f}) {
+    for (const float walk : {1.0f, 0.5f, 0.2f, -1.0f, -0.4f}) {
+        const float speed = walk * (walk > 0 ? kForward : kBackward), cycle = cycle_of(walk), stance = stance_of(walk);
         for (int i = 0; i < 1000; ++i) {
             const float a = i / 1000.0f, b = a + 0.001f;
-            const Foot p = foot_at(a, speed, kCycle), q = foot_at(b, speed, kCycle);
-            if (b < kStance) CHECK(std::fabs(q.along - p.along + speed * kCycle * 0.001f) < 1e-4f && p.lift == 0);
+            const Foot p = foot_at(a, speed, cycle, stance), q = foot_at(b, speed, cycle, stance);
+            if (b < stance) CHECK(std::fabs(q.along - p.along + speed * cycle * 0.001f) < 1e-4f && p.lift == 0);
             CHECK(std::fabs(q.along - p.along) < 0.02f && std::fabs(q.lift - p.lift) < 0.02f && std::fabs(q.pitch - p.pitch) < 0.05f);
         }
     }
@@ -41,7 +42,7 @@ int main() {
     CHECK(gore::length(carry({}, f, f).up - Vec{0, 1, 0}) < 1e-4f);
 
     // A roll starts and ends as the crouched pose.
-    CHECK(roll_at(0).turn == 0 && roll_at(0).tuck == 0 && roll_at(kRollTime).turn == 1 && roll_at(kRollTime).tuck == 0);
+    CHECK(roll_at(0).chest == 0 && roll_at(0).hips == 0 && roll_at(0).tuck == 0 && roll_at(kRollTime).chest == 1 && roll_at(kRollTime).hips == 1 && roll_at(kRollTime).tuck == 0);
     CHECK(roll_at(kRollTime / 2).tuck == 1 && std::fabs(roll_at(kRollTime).way - 1) < 1e-5f);
     return g_failed ? 1 : 0;
 }

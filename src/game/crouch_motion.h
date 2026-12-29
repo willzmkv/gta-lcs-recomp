@@ -13,10 +13,13 @@ using gore::Vec;
 using execution::Basis;
 
 constexpr float kPi = 3.14159265f;
-constexpr float kForward = 2.8f, kBackward = 1.8f; // at full stick
-constexpr float kCycle = 0.62f;                    // both feet once, at full stick
-constexpr float kStance = 0.56f;                   // the part of it a foot stands
-constexpr float kRollTime = 0.9f, kRollLength = 2.6f;
+// San Andreas' pace: long low strides forward, slow careful steps back.
+constexpr float kForward = 3.7f, kBackward = 1.85f;  // at full stick
+constexpr float kRollTime = 0.93f, kRollLength = 2.8f;
+inline float cycle_of(float walk) { // seconds for both feet once; slower steps are shorter and rarer
+    return (walk < 0 ? 1.0f : 0.73f) / std::max(0.6f, std::fabs(walk));
+}
+inline float stance_of(float walk) { return walk < 0 ? 0.6f : 0.56f - 0.17f * std::min(1.0f, walk); } // the part of it a foot stands: a run at last
 
 inline float smooth(float t) {
     t = std::clamp(t, 0.0f, 1.0f);
@@ -40,15 +43,16 @@ struct Foot {
     float pitch = 0;           // radians, toes up
 };
 // phase: 0..1 of the cycle. A standing foot goes back exactly as fast as the ped goes forward: it does not slide.
-inline Foot foot_at(float phase, float speed, float cycle) {
+inline Foot foot_at(float phase, float speed, float cycle, float stance) {
     phase -= std::floor(phase);
-    const float half = speed * cycle * kStance * 0.5f;
-    if (phase < kStance) {
-        const float t = phase / kStance;
-        return {half * (1.0f - 2.0f * t), 0, -0.55f * smooth((t - 0.7f) / 0.3f) * (speed > 0 ? 1.0f : 0.0f)};
+    const float half = speed * cycle * stance * 0.5f, fast = std::clamp(speed / kForward, 0.0f, 1.0f);
+    if (phase < stance) { // the heel first, off the toes at last
+        const float t = phase / stance;
+        return {half * (1.0f - 2.0f * t), 0, speed > 0 ? 0.22f * fast * (1.0f - smooth(t / 0.25f)) - 0.75f * smooth((t - 0.6f) / 0.4f) : 0.0f};
     }
-    const float t = (phase - kStance) / (1.0f - kStance), up = std::sin(kPi * t);
-    return {half * (2.0f * smooth(t) - 1.0f), 0.13f * up, speed > 0 ? -0.55f * (1.0f - smooth(t * 1.6f)) + 0.15f * up : 0.1f * up};
+    const float t = (phase - stance) / (1.0f - stance), up = std::sin(kPi * std::pow(t, 0.8f));
+    return {half * (2.0f * smooth(t) - 1.0f), (speed > 0 ? 0.1f + 0.1f * fast : 0.09f) * up,
+            speed > 0 ? -0.75f * (1.0f - smooth(t * 1.5f)) + 0.22f * fast * smooth((t - 0.5f) * 2.0f) : -0.12f * up};
 }
 
 struct Leg {
@@ -72,13 +76,14 @@ inline Basis carry(const Basis& bone, const Basis& from, const Basis& to) {
     return {to.out(from.in(bone.right)), to.out(from.in(bone.up)), to.out(from.in(bone.at))};
 }
 
-// A roll at `t`: how far it has turned and gone, 0..1, and how tucked in the body is.
+// A roll at `t`: over the shoulder, the back and up again. How far the chest and, after it, the hips have turned; how
+// far it has gone; how low and tucked in the body is; all 0..1.
 struct Roll {
-    float turn = 0, way = 0, tuck = 0;
+    float chest = 0, hips = 0, way = 0, tuck = 0;
 };
 inline Roll roll_at(float t) {
     const float k = std::clamp(t / kRollTime, 0.0f, 1.0f);
-    return {smooth(k), 0.35f * k + 0.65f * smooth(k), std::min(smooth(k / 0.25f), smooth((1.0f - k) / 0.25f))};
+    return {smooth((k - 0.06f) / 0.76f), smooth((k - 0.16f) / 0.78f), 0.3f * k + 0.7f * smooth(k / 0.92f), std::min(smooth(k / 0.24f), smooth((1.0f - k) / 0.3f))};
 }
 
 } // namespace lcs::game::crouch
