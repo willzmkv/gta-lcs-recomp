@@ -85,7 +85,7 @@ constexpr Style kStyles[] = {
 lcs::cpu::DynarmicCore* g_cpu = nullptr;
 uint64_t g_get_pad = 0, g_get_target = 0, g_wanted = 0, g_is_gang = 0, g_objective = 0, g_move_state = 0, g_weapon_info = 0,
          g_shot_effects = 0, g_register_event = 0, g_reload = 0, g_play_sound = 0,
-         g_stop_aiming = 0, g_stop_attack = 0, g_reset_anim = 0;
+         g_stop_aiming = 0, g_stop_attack = 0, g_reset_anim = 0, g_time_scale = 0;
 uint64_t g_bias = 0, g_time_ms = 0, g_find_player = 0, g_inflict = 0, g_set_near = 0, g_line_thunk = 0;
 std::minstd_rand g_random{20031120u};
 
@@ -131,6 +131,11 @@ struct Running {
     std::vector<Cut> cuts;
     std::shared_ptr<const moves::Move> move; // the port's own
     size_t next_spurt = 0, next_noise = 0;
+    std::vector<moves::Cut> own_cuts;
+    std::vector<float> beats;
+    size_t cut = 0;
+    bool cut_new = true;
+    float nearer = 1;
 };
 Running g_run;
 std::vector<Actor> g_corpses; // they stay as the animation left them
@@ -358,23 +363,103 @@ void arms_down(uint64_t player) {
     g_cpu->call_nested(g_reset_anim, {player}); // the raised arms of the long guns are an animation of their own
 }
 
-void choose_view(const moves::Move& move, const Place& place) {
-    g_run.cuts.clear();
-    const unsigned first = g_random() % 6u;
-    int best = 0;
-    for (unsigned n = 0; n < 6 && best < 4; ++n) {
-        const unsigned which = (first + n) % 6u;
-        std::vector<Running::Cut> cuts;
-        int clear = 0;
-        for (int k = 0; k < 4; ++k) {
-            const moves::View& v = moves::kViews[which % 3][k];
-            const float side = which < 3 ? 1.0f : -1.0f;
-            const Vec from = place.out({v.from.x * side, v.from.y, v.from.z - kHigh}), to = place.out({v.to.x, v.to.y, v.to.z - kHigh});
-            if (clear_line(to, from)) ++clear;
-            cuts.push_back({move.length * std::array{0.0f, 0.24f, 0.5f, 0.76f}[static_cast<size_t>(k)], {{from.x, from.y, from.z}, {to.x, to.y, to.z}, v.fov, 0}});
+// ---- blades ----
+
+constexpr uint64_t kGotPlayOneShotRva = 0x8015b0, kGotPlayHitSoundRva = 0x8063a0;
+constexpr bool is_blade(int weapon) { return weapon >= 0 && weapon <= 10 && ((0x724 >> weapon) & 1); } // the game's own list for its cutting sound
+
+// Something wet: short grains of noise, each ringing at a falling pitch, over a dull thud. Made here, from no recording.
+std::vector<int16_t> wet_sound() {
+    constexpr float kRate = 22050;
+    std::uniform_real_distribution<float> any(0, 1);
+    std::vector<float> out(static_cast<size_t>(kRate * 0.42f));
+    for (int grain = 0; grain < 16; ++grain) {
+        const float from = 0.01f + 0.24f * std::pow(any(g_random), 1.7f), decay = 0.007f + 0.02f * any(g_random), loud = (0.4f + 0.6f * any(g_random)) * (1.0f - 2.6f * from);
+        const float pitch = 450.0f + 1500.0f * any(g_random);
+        float y1 = 0, y2 = 0;
+        for (size_t i = static_cast<size_t>(from * kRate); i < out.size(); ++i) {
+            const float t = static_cast<float>(i) / kRate - from, env = std::exp(-t / decay) * std::min(1.0f, t * 900.0f);
+            if (t > decay * 7) break;
+            const float w = 6.2831853f * pitch * (1.0f - std::min(0.5f, t * 9.0f)) / kRate, y = 1.88f * std::cos(w) * y1 - 0.8836f * y2 + (any(g_random) - 0.5f);
+            y2 = y1, y1 = y;
+            out[i] += y * env * loud;
         }
-        if (clear > best) best = clear, g_run.cuts = cuts;
     }
+    float peak = 1e-6f;
+    for (const float v : out) peak = std::max(peak, std::fabs(v));
+    std::vector<int16_t> samples(out.size());
+    for (size_t i = 0; i < out.size(); ++i) {
+        const float t = static_cast<float>(i) / kRate, thud = 0.35f * std::sin(6.2831853f * (95.0f - 60.0f * t) * t) * std::exp(-t * 26.0f);
+        samples[i] = static_cast<int16_t>(std::clamp(out[i] / peak * 0.65f + thud, -1.0f, 1.0f) * 32000.0f);
+    }
+    return samples;
+}
+// A melee weapon in somebody, as the game asks for it: 3 is flesh. The two requests are two recordings for a blade.
+void hit_sound(uint32_t source, int weapon, bool near_by) {
+    g_cpu->call_nested_f(g_play_sound, {at<uint64_t>(g_bias + kGotAudioRva), source, is_blade(weapon) && g_random() % 2u ? 0x32ULL : 0x33ULL},
+                         {static_cast<float>(weapon * 256 + 3)});
+    if (near_by && is_blade(weapon))
+        lcs::audio::OpenALBridge::instance().play_clip(wet_sound(), 22050, 0.55f * static_cast<float>(lcs::settings::get().audio_sfx) * 0.01f);
+}
+// Many of the game's fight moves sound like a fist whatever is in it: on somebody down, a knife too.
+struct {
+    bool on = false;
+    uint64_t ped = 0;
+    uint32_t time = 0;
+} g_cut;
+uint64_t on_hit_sound(const uint64_t* a) {
+    g_cut = {a[0] && is_blade(weapon_of(a[0])), a[0], now()};
+    return 0;
+}
+uint64_t on_one_shot(const uint64_t* a) {
+    if (!g_cut.on) return 0;
+    const uint32_t sound = static_cast<uint32_t>(a[2]) & 0xffffu;
+    if (now() != g_cut.time) g_cut.on = false;
+    if (!g_cut.on || sound < 0x25 || sound > 0x33 || static_cast<uint32_t>(a[1]) != at<uint32_t>(g_cut.ped + kAudioOff)) return 0;
+    g_cut.on = false;
+    hit_sound(static_cast<uint32_t>(a[1]), weapon_of(g_cut.ped), at<uint32_t>(g_cut.ped + kTypeOff) == 0);
+    return 1; // instead of the fist
+}
+
+// The clock runs slow for a moment around the last blow; everything here goes by the game's own time.
+float g_scale_was = 0;
+void slow(bool on) {
+    if (!g_time_scale || on == (g_scale_was > 0)) return;
+    float& scale = at<float>(g_time_scale);
+    if (on) g_scale_was = std::max(0.05f, scale), scale = g_scale_was * 0.3f;
+    else scale = g_scale_was, g_scale_was = 0;
+}
+
+bool own_shot(float t, Shot& shot) {
+    Running& r = g_run;
+    while (r.cut + 1 < r.own_cuts.size() && r.own_cuts[r.cut + 1].time <= t) ++r.cut, r.cut_new = true;
+    if (r.own_cuts.empty()) return false;
+    moves::Cut& cut = r.own_cuts[r.cut];
+    const auto victim_at = [&](float s) { return posed(r.victim, std::clamp(s, 0.0f, r.victim.end)); };
+    const moves::Posed v0 = victim_at(cut.time), a0 = posed(r.attacker, cut.time), v = victim_at(t), a = posed(r.attacker, t);
+    const auto world = [&](Vec p) { return r.victim.place.out(p - Vec{0, 0, kHigh}); };
+    if (r.cut_new) { // from the other side, or nearer, if something stands in between
+        r.cut_new = false;
+        r.nearer = 1;
+        const auto clear = [&](float near_by) {
+            const moves::View w = moves::view_of(cut, 0, v0, a0, v0, a0);
+            return clear_line(world(w.to), world(w.to + (w.from - w.to) * (near_by * 1.15f)));
+        };
+        if (!clear(1)) {
+            cut.side = -cut.side;
+            if (!clear(1)) for (r.nearer = 0.8f; r.nearer > 0.45f && !clear(r.nearer);) r.nearer -= 0.15f;
+        }
+    }
+    moves::View w = moves::view_of(cut, t - cut.time, v0, a0, v, a);
+    float shake = 0;
+    for (const float beat : r.beats)
+        if (beat <= t) shake = std::max(shake, std::exp((beat - t) * 8.0f));
+    const auto drift = [&](float speed, float from) { return std::sin(t * speed + from); };
+    const float saw = t >= r.move->victim.shake_from && t < r.move->victim.shake_to ? 0.012f : 0.0f, hard = 0.06f * shake + saw;
+    const Vec from = world(w.to + (w.from - w.to) * r.nearer) + Vec{drift(61, 1), drift(53, 3), drift(47, 4)} * hard + Vec{drift(1.7f, 0), drift(1.3f, 2), drift(1.5f, 1)} * 0.02f;
+    const Vec to = world(w.to) + Vec{drift(47, 5), drift(41, 0), drift(57, 2)} * hard;
+    shot = {{from.x, from.y, from.z}, {to.x, to.y, to.z}, w.fov - 8.0f * shake, w.roll + 0.8f * drift(1.1f, 3) + 3.0f * shake * drift(43, 1)};
+    return true;
 }
 
 // The port's own.
@@ -408,7 +493,8 @@ bool start_own(uint64_t player, uint64_t victim, int level, uint64_t pad) {
     run.armour = at<float>(player + kArmourOff);
     run.on = true;
     g_run = std::move(run);
-    choose_view(*move, g_run.victim.place);
+    g_run.own_cuts = moves::cuts_of(*move, g_random() % 2u ? 1.0f : -1.0f);
+    g_run.beats = moves::beats_of(*move);
     arms_down(player);
     if (pad) at<uint16_t>(pad + kPadDisabledOff) |= kPadOurs;
     return true;
@@ -575,6 +661,7 @@ void release_player() {
 }
 
 void stop() {
+    slow(false);
     release_player();
     g_witnesses.clear();
     lcs::audio::OpenALBridge::instance().stop_clip();
@@ -583,13 +670,19 @@ void stop() {
 
 void run_frame(uint64_t player, Shot& shot, bool& has_shot) {
     Running& r = g_run;
-    if (player != r.attacker.ped || !r.victim.here() || dying(player)) return stop();
+    if (player != r.attacker.ped || !r.victim.here() || dying(player)) {
+        if (player && player == r.attacker.ped && !dying(player)) arms_down(player);
+        return stop();
+    }
     const float t = seconds_of(r.victim);
     Skeleton s, s2;
     const float* v = write_pose(r.victim, t, s);
     if (v && r.attacker.animation) find_holds(v, s, t);
     const float* a = r.killed ? nullptr : write_pose(r.attacker, t, s2);
-    if (!v) return stop();
+    if (!v) {
+        arms_down(player);
+        return stop();
+    }
     for (; r.next_burst < r.bursts.size() && r.bursts[r.next_burst].time <= t; ++r.next_burst) {
         const Burst& b = r.bursts[r.next_burst];
         const float* m = b.attacker ? a : v;
@@ -616,10 +709,14 @@ void run_frame(uint64_t player, Shot& shot, bool& has_shot) {
         for (; a && r.next_noise < r.move->noises.size() && r.move->noises[r.next_noise].first <= t; ++r.next_noise) {
             const moves::Noise noise = r.move->noises[r.next_noise].second;
             const bool cuts = t >= r.move->victim.shake_from && t < r.move->victim.shake_to;
-            // the game's own: a hit with this weapon, with nothing in the hand, the saw's motor, the saw in somebody
+            const uint32_t source = at<uint32_t>(player + kAudioOff);
+            if (noise == moves::Noise::Hit && r.weapon <= 10) {
+                hit_sound(source, r.weapon, true);
+                continue;
+            }
+            // the game's own: a fist, the saw's motor, the saw in somebody
             const uint64_t sound = noise == moves::Noise::Saw ? (cuts ? 0x36 : 0x34) : 0x2d;
-            const float with = noise == moves::Noise::Hit ? static_cast<float>(r.weapon * 256) : 0.0f;
-            g_cpu->call_nested_f(g_play_sound, {at<uint64_t>(g_bias + kGotAudioRva), at<uint32_t>(player + kAudioOff), sound}, {with});
+            g_cpu->call_nested_f(g_play_sound, {at<uint64_t>(g_bias + kGotAudioRva), source, sound}, {0.0f});
         }
     }
     for (; a && r.next_shot < r.shots.size() && r.shots[r.next_shot] <= t; ++r.next_shot) shoot(player, a, s2, v, s);
@@ -642,24 +739,14 @@ void run_frame(uint64_t player, Shot& shot, bool& has_shot) {
         at<float>(player + kArmourOff) = r.armour;
         for (const Running::Cut& c : r.cuts)
             if (c.time <= t || &c == &r.cuts.front()) shot = c.shot, has_shot = true;
-        if (has_shot && r.move) { // held by somebody: it breathes, and a blow or a shot shakes it
-            // on the two of them, also when one is on the ground
-            const Vec of_victim = posed(r.victim, std::clamp(t, 0.0f, r.victim.end)).chest_at, of_attacker = posed(r.attacker, t).chest_at;
-            const Vec look = r.victim.place.out((of_victim + of_attacker) * 0.5f + Vec{0, 0, 0.12f - kHigh});
-            shot.look[0] = look.x, shot.look[1] = look.y, shot.look[2] = look.z;
-            shot.fov += 16.0f * moves::ease((1.05f - of_victim.z) / 0.6f); // one high, one low: more of the picture
-            float shake = 0;
-            const auto struck = [&](float at_s, float hard) { if (at_s <= t) shake = std::max(shake, hard * std::exp((at_s - t) * 9.0f)); };
-            for (const auto& [at_s, noise] : r.move->noises) struck(at_s, noise == moves::Noise::Saw ? 0.012f : 0.045f);
-            for (const float at_s : r.shots) struck(at_s, 0.055f);
-            const auto drift = [&](float speed, float from) { return std::sin(t * speed + from); };
-            shot.pos[0] += 0.02f * drift(1.7f, 0) + shake * drift(61, 1), shot.pos[1] += 0.02f * drift(1.3f, 2) + shake * drift(53, 3);
-            shot.look[0] += 0.015f * drift(1.9f, 4) + shake * drift(47, 5), shot.look[2] += 0.015f * drift(2.3f, 1) + shake * drift(57, 2);
-            shot.roll += 0.7f * drift(1.1f, 3) + shake * 25.0f * drift(43, 1);
+        if (r.move) {
+            has_shot = own_shot(t, shot);
+            slow(!r.beats.empty() && t > r.beats.back() - 0.05f && t < r.beats.back() + 0.16f);
         }
     }
     if (!r.killed && t >= r.length) {
         r.killed = true;
+        slow(false);
         has_shot = false;
         put(player, r.attacker.place.out(r.attacker_end), r.attacker.place.axes.up);
         arms_down(player);
@@ -793,7 +880,7 @@ void test_frame(uint64_t player) {
                       << time - g_behind.since << " ms, player state " << at<uint32_t>(player + kStateOff) << "\n";
             std::cout << "[Exec] case " << t.next << " weapon " << weapon << " (in hand " << weapon_of(player) << ") level " << level
                       << (g_run.on ? ": started, " : ": NOT STARTED, ") << (g_run.victim.ped == t.victim ? "the one" : "ANOTHER") << ", "
-                      << g_run.cuts.size() << " shots, " << g_run.length << " / " << g_run.victim.end << " s\n" << std::flush;
+                      << (g_run.move ? g_run.own_cuts.size() : g_run.cuts.size()) << " shots, " << g_run.length << " / " << g_run.victim.end << " s\n" << std::flush;
             if (g_run.on) t.step = 2, t.at = time;
             else ++t.next, t.step = 0;
         }
@@ -908,6 +995,7 @@ void install(const lcs::cpu::ElfImage& image_game, lcs::cpu::DynarmicCore& cpu) 
 
     g_bias = image_game.get_load_bias();
     g_time_ms = image_game.find_symbol("_ZN6CTimer22m_snTimeInMillisecondsE");
+    g_time_scale = image_game.find_symbol("_ZN6CTimer13ms_fTimeScaleE");
     g_find_player = image_game.find_symbol("_Z13FindPlayerPedv");
     g_inflict = image_game.find_symbol("_ZN4CPed13InflictDamageEPv11eWeaponTypef14ePedPieceTypesh");
     g_set_near = image_game.find_symbol("_Z25RslCameraSetNearClipPlaneP9RslCameraf");
@@ -947,7 +1035,13 @@ void install(const lcs::cpu::ElfImage& image_game, lcs::cpu::DynarmicCore& cpu) 
     if (at<uint64_t>(react))
         gore::write_stub(page + 0x80, lcs::cpu::HLEManager::instance().register_function("__lcs_execution_react",
             [](const uint64_t* a) -> uint64_t { return a[0] && (a[0] == g_behind.victim || owns(a[0])); }), at<uint64_t>(react));
-    for (const auto& [where, stub] : {std::pair{slot, page}, std::pair{react, page + 0x80}}) {
+    const uint64_t hit = g_bias + kGotPlayHitSoundRva, ask = g_bias + kGotPlayOneShotRva;
+    if (at<uint64_t>(hit) && at<uint64_t>(ask)) {
+        gore::write_stub(page + 0x200, lcs::cpu::HLEManager::instance().register_function("__lcs_hit_sound", on_hit_sound), at<uint64_t>(hit));
+        gore::write_stub(page + 0x280, lcs::cpu::HLEManager::instance().register_function("__lcs_one_shot", on_one_shot), at<uint64_t>(ask));
+    }
+    cpu.invalidate_cache(reinterpret_cast<uint64_t>(page), 0x1000);
+    for (const auto& [where, stub] : {std::pair{slot, page}, std::pair{react, page + 0x80}, std::pair{hit, page + 0x200}, std::pair{ask, page + 0x280}}) {
         if (!at<uint64_t>(where)) continue;
         const uint64_t target = reinterpret_cast<uint64_t>(stub);
         DWORD prot = 0;

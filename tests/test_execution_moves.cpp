@@ -61,7 +61,7 @@ int main(int, char**) {
             check(m.length > 1.5f && m.length < 7 && m.victim_end >= m.length, "length", weapon, level, m.length);
             check(gun == !m.shots.empty(), "shots", weapon, level, 0);
             Posed before_a, before_v;
-            float worst[2]{}, when[2]{}, low = 1, low_at = 0; int low_bone = 0;
+            float worst[2]{}, when[2]{}, low = 1, low_at = 0; int low_bone = 0; float crossed = 1, crossed_at = 0, inside = 1, inside_at = 0;
             for (int f = 0; f <= static_cast<int>(m.victim_end * 60); ++f) {
                 const float t = static_cast<float>(f) / 60.0f;
                 const Posed v = solve(m.victim, s, t, nullptr, false), a = solve(m.attacker, s, t, &v, gun);
@@ -81,9 +81,21 @@ int main(int, char**) {
                 for (int side = 0; side < 2; ++side)
                     if (t <= m.length && a.miss[side] > worst[side]) worst[side] = a.miss[side], when[side] = t;
                 if (gore::length({a.chest_at.x - v.chest_at.x, a.chest_at.y - v.chest_at.y, a.chest_at.z - v.chest_at.z}) < 0.2f) check(false, "bodies in one place", weapon, level, t);
+                if (t <= m.length) {
+                    const auto fore = [&](int k) { return a.arm[k + 1] + (a.arm[k + 2] - a.arm[k + 1]) * 0.75f; };
+                    const float arms = std::min(apart(a.arm[1], fore(0), a.arm[4], fore(3)), std::min(apart(a.arm[1], fore(0), a.arm[3], a.arm[4]), apart(a.arm[0], a.arm[1], a.arm[4], fore(3))));
+                    if (arms < crossed) crossed = arms, crossed_at = t;
+                    for (const int k : {0, 3}) {
+                        const float d = apart(a.arm[k + 1], fore(k), a.hips_at, a.chest_at + a.chest.at * 0.15f);
+                        if (d < inside) inside = d, inside_at = t;
+                    }
+                }
                 before_a = a, before_v = v;
             }
             if (g_talk) std::printf("weapon %2d level %d: %.1f s, hands short %.2f at %.2f, %.2f at %.2f, lowest %.2f at %.2f (%d)\n", weapon, level, m.length, worst[0], when[0], worst[1], when[1], low, low_at, low_bone);
+            if (g_talk) std::printf("arms %d:%d apart %.2f at %.2f, from the chest %.2f at %.2f\n", weapon, level, crossed, crossed_at, inside, inside_at);
+            check(crossed > 0.065f, "arms through each other", weapon, level, crossed_at, crossed);
+            check(inside > 0.12f, "arm in the own chest", weapon, level, inside_at, inside);
             check(worst[0] < 0.1f, "left hand short", weapon, level, when[0], worst[0]);
             check(worst[1] < 0.1f, "right hand short", weapon, level, when[1], worst[1]);
             check(low > -0.06f, "in the ground", weapon, level, low_at, low);

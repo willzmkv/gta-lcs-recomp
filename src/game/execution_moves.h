@@ -162,7 +162,8 @@ struct Bone {
 struct Posed {
     std::array<Bone, gore::kMaxBones> bone{};
     Basis chest, head; // as right, forward, up
-    Vec chest_at, head_at;
+    Vec chest_at, head_at, hips_at;
+    std::array<Vec, 6> arm{};  // left: shoulder, elbow, hand; right
     float miss[2]{};   // metres a hand stays short of its goal
 };
 
@@ -175,7 +176,24 @@ inline Vec bent(Vec from, Vec to, Vec way, float a, float b, Vec& end) { // the 
     return from + n * x + across * std::sqrt(std::max(0.0f, a * a - x * x));
 }
 
-inline Posed solve(const Body& b, const Shape& s, float t, const Posed* victim, bool gun, float ground = 0) { // `ground`: higher than the victim's
+inline Vec nearest_on(Vec p, Vec a, Vec b) {
+    const Vec d = b - a;
+    return a + d * std::clamp(gore::dot(p - a, d) / std::max(1e-6f, gore::dot(d, d)), 0.0f, 1.0f);
+}
+inline float apart(Vec a, Vec b, Vec c, Vec d) { // two segments
+    float least = 100;
+    for (int i = 0; i <= 8; ++i) {
+        const Vec p = a + (b - a) * (static_cast<float>(i) / 8.0f);
+        least = std::min(least, gore::length(p - nearest_on(p, c, d)));
+    }
+    return least;
+}
+struct Solid { // a body part an arm does not go through
+    Vec a, b;
+    float radius;
+};
+
+inline Posed solve_once(const Body& b, const Shape& s, float t, const Posed* victim, bool gun, float ground = 0, const std::array<Vec, 2>* elbows = nullptr) { // `ground`: higher than the victim's
     Posed out;
     // The back follows the hips and the head the back, a little late. Whoever is held fights it; nobody stands quite still.
     float fight = 0;
@@ -197,6 +215,15 @@ inline Posed solve(const Body& b, const Shape& s, float t, const Posed* victim, 
     const Basis neck = leaning(turned_left(out.chest, turn * 0.4f), nod * 0.5f);
     out.head = leaning(turned_left(out.chest, turn), nod);
 
+    // Not into the victim: the hips stay back as far as the two chests need.
+    Vec aside;
+    if (victim) {
+        const Vec hips_at = b.hips.at(t) + Vec{0, 0, ground}, back = hips_at + out.chest.at * 0.42f, front = victim->hips_at;
+        const float gap = apart(hips_at, back, front, victim->chest_at + victim->chest.at * 0.18f);
+        const Vec off{hips_at.x - front.x, hips_at.y - front.y, 0};
+        aside = gore::unit(off, {0, -1, 0}) * std::clamp(0.33f - gap, 0.0f, 0.16f);
+    }
+
     // From the hips out; then the limbs over it.
     const auto follow = [&](int first, const auto& given) {
         for (int i = first; i < s.count; ++i) {
@@ -211,7 +238,7 @@ inline Posed solve(const Body& b, const Shape& s, float t, const Posed* victim, 
     follow(0, [&](int i) {
         Bone& o = out.bone[i];
         switch (i ? s.id[i] : 0) {
-        case 0: o = {{}, b.hips.at(t) + Vec{0, 0, ground} + pulls + sway * 0.3f - (hips ? s.offset[hips] : Vec{})}; break;
+        case 0: o = {{}, b.hips.at(t) + Vec{0, 0, ground} + pulls + aside + sway * 0.3f - (hips ? s.offset[hips] : Vec{})}; break;
         case 1: o.axes = bone_of(pelvis); break;
         case 2: o.axes = bone_of(low); break;
         case 3: o.axes = bone_of(out.chest); break;
@@ -222,6 +249,7 @@ inline Posed solve(const Body& b, const Shape& s, float t, const Posed* victim, 
     });
     out.chest_at = out.bone[std::max(0, s.index(3))].at;
     out.head_at = out.bone[std::max(0, s.index(5))].at;
+    out.hips_at = out.bone[std::max(0, s.index(1))].at;
 
     const auto limb = [&](int first, int tip, Vec joint, Vec end, const Basis& last) { // sets three bones, then what hangs on them
         const int mid = s.index(first + 1), third = s.index(first + 2), top = s.index(first);
@@ -283,18 +311,52 @@ inline Posed solve(const Body& b, const Shape& s, float t, const Posed* victim, 
             return way ? f.axes.out(g.at) : f.at + f.axes.out(g.at);
         });
     };
+    std::array<Solid, 6> solids;
+    size_t solid = 0;
+    const Vec top = out.chest_at + out.chest.at * 0.2f;
+    solids[solid++] = {out.hips_at, top, 0.185f};
+    solids[solid++] = {out.head_at, out.head_at + out.head.at * 0.1f, 0.15f};
+    if (victim) solids[solid++] = {victim->hips_at, victim->chest_at + victim->chest.at * 0.16f, 0.17f}, solids[solid++] = {victim->head_at, victim->head_at + victim->head.at * 0.1f, 0.13f};
     for (const int side : {1, 0}) { // the right hand first: the left one may hold the weapon too
         const int upper = side ? 22 : 32;
         const float outward = side ? 1.0f : -1.0f;
         if (s.index(upper) < 0 || s.index(upper + 1) < 0 || s.index(upper + 2) < 0) continue;
-        const Vec goal = (b.hand[side].empty() ? out.chest_at + out.chest.out({0.27f * outward, 0.06f, -0.24f}) : goal_at(b.hand[side], false)) + sway +
+        Vec goal = (b.hand[side].empty() ? out.chest_at + out.chest.out({0.27f * outward, 0.06f, -0.24f}) : goal_at(b.hand[side], false)) + sway +
                          Vec{wild(11.3f, side * 2.0f), wild(9.7f, 1.0f + side), wild(10.9f, 4.0f - side)} * (0.035f * fight);
+        for (const Vec on = nearest_on(goal, out.hips_at, top), off = goal - on; gore::length(off) < 0.2f;) { // not in the own chest
+            goal = on + gore::unit(off + out.chest.up * 0.05f, out.chest.up) * 0.2f;
+            break;
+        }
         Vec hand;
         // The shoulder goes a little with a far reach.
         Vec& shoulder = out.bone[s.index(upper)].at;
         shoulder = shoulder + gore::unit(goal - shoulder, {}) * std::clamp(gore::length(goal - shoulder) - 0.42f, 0.0f, 0.08f);
         const float hangs = ease(gore::dot(gore::unit(goal - shoulder, {}), out.chest.at) * -1.0f); // then the elbow is behind, else below
-        const Vec elbow = bent(shoulder, goal, out.chest.out({0.55f * outward, -0.9f * hangs, -0.8f}), size(upper + 1), size(upper + 2), hand);
+        Vec elbow = bent(shoulder, goal, out.chest.out({0.55f * outward, -0.9f * hangs, -0.8f}), size(upper + 1), size(upper + 2), hand);
+        if (elbows) { // chosen already
+            const Vec n = gore::unit(hand - shoulder, {0, 0, -1}), middle = shoulder + n * gore::dot(elbow - shoulder, n), way = (*elbows)[static_cast<size_t>(side)];
+            elbow = middle + gore::unit(way - n * gore::dot(way, n), elbow - middle) * gore::length(elbow - middle);
+        } else { // The elbow turns about the line from the shoulder to the hand to where the arm goes through nothing.
+            const Vec n = gore::unit(hand - shoulder, {0, 0, -1}), middle = shoulder + n * gore::dot(elbow - shoulder, n), u = elbow - middle, w = gore::cross(n, u);
+            std::array<std::pair<float, Vec>, 23> ways;
+            float least = 1e9f;
+            for (int k = -11; k <= 11; ++k) {
+                const float angle = static_cast<float>(k) * 0.16f;
+                const Vec at = middle + u * std::cos(angle) + w * std::sin(angle);
+                float cost = angle * angle * 0.8f;
+                for (size_t q = 0; q < solid; ++q)
+                    for (const Vec p : {at, at + (hand - at) * 0.3f, at + (hand - at) * 0.6f, at + (shoulder - at) * 0.35f})
+                        cost += 70.0f * std::max(0.0f, solids[q].radius - gore::length(p - nearest_on(p, solids[q].a, solids[q].b)));
+                ways[static_cast<size_t>(k + 11)] = {cost, at - middle};
+                least = std::min(least, cost);
+            }
+            Vec sum;
+            for (const auto& [cost, way] : ways) sum = sum + way * std::exp((least - cost) / 0.4f);
+            if (gore::length(sum) > 1e-3f) elbow = middle + sum * (gore::length(u) / gore::length(sum));
+        }
+        const size_t of = side ? 3 : 0;
+        out.arm[of] = shoulder, out.arm[of + 1] = elbow, out.arm[of + 2] = hand;
+        if (side) solids[solid++] = {shoulder, elbow, 0.1f}, solids[solid++] = {elbow, hand + (elbow - hand) * 0.2f, 0.1f}; // the left one goes round it
         out.miss[side] = gore::length(goal - hand);
         const Vec fore = gore::unit(hand - elbow, {0, 0, -1});
         const float mirror = side ? 1.0f : -1.0f; // the thumb is the third axis of the right hand, against it on the left
@@ -323,6 +385,34 @@ inline Posed solve(const Body& b, const Shape& s, float t, const Posed* victim, 
         }
     }
     return out;
+}
+
+// Where the elbow goes is smoothed over a third of a second: else it changes sides from one frame to the next.
+inline Posed solve(const Body& b, const Shape& s, float t, const Posed* victim, bool gun, float ground = 0) {
+    constexpr int kEach = 6;
+    std::array<std::array<Vec, 2>, 2 * kEach + 1> along, way;
+    for (int k = -kEach; k <= kEach; ++k) {
+        const Posed p = solve_once(b, s, std::max(0.0f, t + 0.025f * static_cast<float>(k)), victim, gun, ground);
+        for (size_t side = 0; side < 2; ++side) {
+            const Vec from = p.arm[side * 3], elbow = p.arm[side * 3 + 1], n = gore::unit(p.arm[side * 3 + 2] - from, {0, 0, -1});
+            along[static_cast<size_t>(k + kEach)][side] = n;
+            way[static_cast<size_t>(k + kEach)][side] = gore::unit(elbow - from - n * gore::dot(elbow - from, n), {0, 0, -1});
+        }
+    }
+    std::array<Vec, 2> elbows;
+    for (size_t side = 0; side < 2; ++side) {
+        float sum = 0;
+        for (const int step : {-1, 1}) {
+            float angle = 0;
+            for (int k = kEach + step; k >= 0 && k <= 2 * kEach; k += step) {
+                const Vec n = along[static_cast<size_t>(k)][side], to = way[static_cast<size_t>(k)][side], was = way[static_cast<size_t>(k - step)][side];
+                angle += std::atan2(gore::dot(gore::cross(was, to), n), gore::dot(was, to));
+                sum += angle;
+            }
+        }
+        elbows[side] = gore::turned(way[kEach][side], along[kEach][side], sum / (2 * kEach + 1));
+    }
+    return solve_once(b, s, t, victim, gun, ground, &elbows);
 }
 
 // ---- what happens ----
@@ -462,6 +552,7 @@ inline void knife(Move& m, int level) {
         a.reach(1, 1.55f, To::VictimHead, {0.2f, 0.27f, 0.0f}), a.point(1.0f, To::Ground, {0, 1, 0.2f}), a.point(1.55f, To::VictimHead, {-0.75f, 0.1f, 0.65f}); // before the eyes
         a.reach(1, 2.1f, To::VictimHead, {0.17f, 0.24f, 0.01f}), a.point(2.1f, To::VictimHead, {-0.85f, 0.1f, 0.5f});
         a.reach(1, 2.4f, To::VictimHead, {-0.02f, 0.18f, -0.12f}), a.point(2.4f, To::VictimHead, {-1, 0.05f, 0.05f});
+        a.stay(0, 1.75f), a.reach(0, 2.12f, To::VictimHead, {-0.1f, 0.02f, 0.14f}); // the head back by the hair, off the throat
         v.nod.go(2.15f, 2.45f, -36);
         a.reach(1, 2.62f, To::VictimHead, {0.27f, 0.1f, -0.06f}, true), a.point(2.62f, To::VictimHead, {-0.8f, 0.7f, 0.1f}, true);
         a.twist.go(2.4f, 2.62f, -20, true), a.twist.key(3.0f, 0);
@@ -528,7 +619,9 @@ inline void swing(Move& m, float t, const Swing& s, bool both, float wind = 0.3f
     a.reach(1, t - 0.17f, To::Ground, s.back + by + (s.back - s.hit) * 0.06f), a.point(t - 0.17f, To::Ground, s.back_way);
     a.reach(1, t, To::Ground, s.hit + by), a.point(t, To::Ground, s.hit_way);
     a.reach(1, t + 0.14f, To::Ground, s.after + by), a.point(t + 0.14f, To::Ground, s.after_way);
-    if (both) a.reach(0, t - wind, To::Weapon, {0, -0.09f, 0}), a.reach(0, t + 0.14f, To::Weapon, {0, -0.09f, 0});
+    if (both) a.reach(0, t - wind, To::Weapon, {0, -0.09f, 0}), a.reach(0, t - 0.02f, To::Weapon, {0, -0.09f, 0});
+    else a.reach(0, t - 0.17f, To::Own, {-0.36f, 0.16f, 0.02f});
+    a.reach(0, t + 0.25f, To::Own, {-0.4f, 0.35f, 0.1f}); // it lets go: across the body the arms would go through each other
     const float turn = s.back.x > s.after.x ? 1.0f : -1.0f;
     a.twist.go(t - wind - 0.12f, t - 0.17f, -32 * turn), a.twist.key(t + 0.02f, 16 * turn), a.twist.key(t + 0.14f, 26 * turn), a.twist.key(t + 0.6f, 5 * turn);
     a.lean.go(t - wind - 0.12f, t - 0.17f, -8), a.lean.key(t + 0.02f, 18), a.lean.key(t + 0.14f, 22), a.lean.key(t + 0.6f, 6);
@@ -564,13 +657,13 @@ inline void club(Move& m, int level) {
         struck_head(m, 0.85f, 1);
         stagger(v, 0.92f, 1.55f, 0.04f, 0.2f), hold_head(v, 1.0f);
         step(a, 1.15f, 1.6f, 0.02f, -0.56f);
-        swing(m, 2.05f, kBackhand, true, 0.38f, 0, 0.2f);
+        swing(m, 2.05f, kBackhand, false, 0.38f, 0, 0.2f);
         struck_head(m, 2.05f, -1);
         collapse(v, 2.14f, Lands::Side, 0.55f, -1);
         lower_weapon(a, 2.95f);
         m.length = 3.2f, m.victim_end = 3.4f;
     } else if (level == 2) { // the ribs, the club across the throat, the head
-        swing(m, 0.82f, kRibs, true, 0.34f);
+        swing(m, 0.82f, kRibs, false, 0.34f);
         jolt(v.bend, 0.82f, -24), jolt(v.lean, 0.82f, 17);
         hands_to(v, 0.95f, To::Own, {0.02f, 0.16f, -0.12f}, {0.16f, 0.12f, -0.14f});
         a.reach(1, 1.35f, To::Ground, {0.3f, -0.4f, 1.72f}), a.point(1.35f, To::Ground, {-0.9f, 0.5f, 0.1f});
@@ -595,7 +688,7 @@ inline void club(Move& m, int level) {
         lower_weapon(a, 5.4f);
         m.length = 5.6f, m.victim_end = 5.8f;
     } else { // the legs, the head, and on the ground until there is nothing left to hit
-        swing(m, 0.8f, kLegs, true, 0.34f);
+        swing(m, 0.8f, kLegs, false, 0.34f);
         jolt(v.lean, 0.8f, -15), jolt(v.bend, 0.8f, -12);
         kneel(v, 0.84f, 0.34f), hands_to(v, 1.1f, To::Own, {-0.16f, 0.2f, -0.3f}, {0.2f, 0.14f, -0.3f});
         v.fights = {{1.15f, 1.85f, 0.35f}, {2.9f, 3.4f, 0.3f}};
@@ -606,7 +699,7 @@ inline void club(Move& m, int level) {
         const float times[] = {3.4f, 4.05f, 4.95f};
         for (int i = 0; i < 3; ++i) {
             const float t = times[i];
-            swing(m, t, kLying, true, i == 2 ? 0.55f : 0.33f);
+            swing(m, t, kLying, false, i == 2 ? 0.55f : 0.33f);
             a.lean.go(t - 0.17f, t + 0.02f, 45, true), a.lean.key(t + 0.14f, 47), a.lean.key(t + 0.33f, 20);
             a.hips.go(t - 0.17f, t + 0.02f, {0.44f, 0, 0.77f}, true), a.hips.key(t + 0.14f, {0.44f, 0, 0.76f}), a.hips.key(t + 0.38f, {0.44f, 0, 0.93f});
             jolt(v.tilt, t, -5, 0.12f);
@@ -632,7 +725,7 @@ inline void blade(Move& m, int level) {
         hands_to(v, 0.86f, To::Own, {-0.42f, 0.05f, 0.05f}, {0.42f, 0.0f, 0.1f});
         bleed(m, 0.82f, 1.9f, To::VictimChest, {0, -0.13f, 0.08f}, {-0.3f, -1, 0.2f});
         step(v, 1.0f, 1.45f, 0, 0.12f, 0.86f, 1);
-        swing(m, 1.65f, up, true, 0.36f, 0, 0.08f);
+        swing(m, 1.65f, up, false, 0.36f, 0, 0.08f);
         jolt(v.lean, 1.65f, -17, 0.4f), jolt(v.twist, 1.65f, -22, 0.4f);
         bleed(m, 1.65f, 2.5f, To::VictimChest, {0, -0.13f, 0}, {0.4f, -1, 0.4f});
         kneel(v, 1.85f, 0.42f), v.lean.go(2.1f, 2.4f, 10), v.nod.go(2.0f, 2.4f, 25);
@@ -981,17 +1074,64 @@ inline Kind kind_of(int weapon) {
 }
 inline bool has(int weapon) { return (weapon >= 2 && weapon <= 11) || (weapon >= 17 && weapon <= 29); }
 
+// ---- the cameras: cut by what happens ----
+
 struct View {
     Vec from, to; // over the ground
-    float fov;
+    float fov, roll;
 };
-// Three cuts each: the approach, the deed, the end. The other three are these from the other side.
-// Four cuts each, close: the approach, the hold, the deed, the end. The other three are these from the other side.
-constexpr View kViews[3][4] = {
-    {{{1.7f, 1.3f, 1.6f}, {0, -0.35f, 1.35f}, 60}, {{-1.0f, 1.2f, 1.45f}, {0, -0.2f, 1.4f}, 58}, {{1.5f, 0.7f, 1.0f}, {0, -0.2f, 1.2f}, 66}, {{1.9f, 1.5f, 0.45f}, {0, 0, 0.75f}, 66}},
-    {{{-1.9f, 0.3f, 1.35f}, {0, -0.4f, 1.3f}, 62}, {{0.7f, 1.5f, 1.55f}, {0, -0.2f, 1.4f}, 58}, {{-1.6f, 0.8f, 1.5f}, {0, -0.2f, 1.15f}, 64}, {{1.6f, 1.5f, 1.9f}, {0, 0.1f, 0.6f}, 66}},
-    {{{0.9f, -2.1f, 1.8f}, {0, -0.2f, 1.35f}, 62}, {{1.5f, 0.5f, 1.55f}, {0, -0.3f, 1.35f}, 60}, {{-0.4f, 1.9f, 0.9f}, {0, -0.2f, 1.2f}, 64}, {{-2.0f, 1.2f, 0.6f}, {0, 0, 0.7f}, 66}},
+enum class Shows { Wide, Struggle, Face, Strike, Over, Low };
+struct Cut {
+    float time;
+    Shows what;
+    float side;
 };
+inline std::vector<float> beats_of(const Move& m) { // when it hits
+    std::vector<float> beats;
+    for (const auto& [t, noise] : m.noises)
+        if (noise != Noise::Saw) beats.push_back(t);
+    for (const float t : m.shots) beats.push_back(t);
+    if (m.victim.shake > 0) beats.push_back(m.victim.shake_from);
+    if (m.head_at >= 0) beats.push_back(m.head_at);
+    std::sort(beats.begin(), beats.end());
+    beats.erase(std::unique(beats.begin(), beats.end(), [](float a, float b) { return b - a < 0.12f; }), beats.end());
+    return beats;
+}
+inline std::vector<Cut> cuts_of(const Move& m, float side) {
+    const std::vector<float> beats = beats_of(m);
+    std::vector<Cut> cuts{{0, Shows::Wide, side}};
+    const auto cut = [&](float t, Shows what, float on) {
+        if (t - cuts.back().time > 0.55f && t < m.length - 0.45f) cuts.push_back({t, what, on});
+    };
+    constexpr Shows kHits[] = {Shows::Strike, Shows::Low, Shows::Over};
+    if (!beats.empty() && beats[0] > 1.25f) cut(0.6f, Shows::Struggle, -side);
+    for (size_t i = 0; i < beats.size(); ++i) {
+        const bool last = i + 1 == beats.size();
+        cut(beats[i] - 0.24f, last && beats.size() > 1 ? Shows::Low : kHits[i % 3], i % 2 ? -side : side);
+        const float free = (last ? m.length : beats[i + 1]) - beats[i];
+        if (!last && free > 1.5f) cut(beats[i] + 0.55f, i % 2 ? Shows::Struggle : Shows::Face, -side);
+        if (last && free > 1.4f) cut(beats[i] + 0.7f, Shows::Wide, -side);
+    }
+    return cuts;
+}
+// `v0`, `a0`: the two at the cut, where the camera stands; `v`, `a`: now, where it looks. `u`: seconds since.
+inline View view_of(const Cut& c, float u, const Posed& v0, const Posed& a0, const Posed& v, const Posed& a) {
+    const float s = c.side, in = 1.0f - 0.07f * std::min(u, 2.0f); // it creeps nearer
+    const Vec mid = (v.chest_at + a.chest_at) * 0.5f, mid0 = (v0.chest_at + a0.chest_at) * 0.5f;
+    const float wide = std::clamp(gore::length(v.head_at - a.head_at) - 0.45f, 0.0f, 1.2f); // one stands over the other: both in the picture
+    const auto ends = [&](Vec from, Vec to, float fov, float roll) { return View{to + (from - to) * (in * (1.0f + 0.4f * wide)), to, fov + 8.0f * wide, roll}; };
+    switch (c.what) {
+    case Shows::Struggle: return ends(v0.head_at + Vec{0.8f * s, 1.05f, -0.05f}, (v.head_at * 0.6f + a.head_at * 0.4f) - Vec{0, 0, 0.12f}, 52, -3 * s);
+    case Shows::Face: return ends(v0.head_at + Vec{0.35f * s, 0.95f, -0.12f}, v.head_at * 0.65f + a.head_at * 0.35f, 50, 4 * s);
+    case Shows::Strike: return ends(mid0 + Vec{1.45f * s, 0.35f, 0.25f}, (v.head_at + a.chest_at) * 0.5f + Vec{0, 0, 0.15f * wide}, 58, 5 * s);
+    case Shows::Over: return ends(a0.head_at + Vec{0.95f * s, -0.55f, 0.2f}, v.head_at * 0.65f + a.head_at * 0.35f, 60, -4 * s);
+    case Shows::Low: {
+        Vec from{v0.head_at.x + 0.85f * s, v0.head_at.y + 1.15f, 0.22f};
+        return ends(from, v.head_at * 0.5f + a.head_at * 0.5f - Vec{0, 0, 0.1f}, 68, 8 * s);
+    }
+    default: return ends(mid0 + Vec{2.0f * s, 1.25f, 0.4f}, mid + Vec{0, 0, 0.1f}, 58, 0);
+    }
+}
 
 inline Move make(int weapon, int level, Vec from = {0, -0.95f, 0}) {
     Move m;
