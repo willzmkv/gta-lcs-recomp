@@ -1,13 +1,68 @@
 # Handoff — estado do projeto em 2026-12-29
 
-> **2026-12-29:** os defeitos relatados em 27/12 estão corrigidos no branch `feature/vulkan`: missão "Assassinato", rádio na
-> pausa, fumaça do escapamento, carros deixados com o motor ligado, freio de mão das motos, direção com teclas rápidas,
-> minimapa, costuras do chão, câmera nas paredes e entrada na mira. O FSR 3.1 e o 4.1 funcionam em Vulkan e D3D12
-> ([CONFIGURACAO.md](CONFIGURACAO.md)). `VERSION` já é 1.0.0; faltam juntar à `main`, a tag e a publicação.
->
-> - **Sem confirmação em jogo:** a direção com teclas rápidas só tem teste unitário.
-> - **Aberto:** com o mouse solto por 1,25 s, a câmera do veículo volta ao lugar com um salto de 2 a 4 m; cabos muito finos
->   ficam pontilhados em movimento com o FSR; e a lista "Aberto" de 27/12, abaixo.
+## 0. Retomar aqui (2026-12-29)
+
+**Meta:** publicar a 1.0.0 em 31/12/2026. O código está pronto no branch `feature/vulkan`; o último commit de código é
+`3d2ac27`. Falta o usuário testar e autorizar a publicação. **Nada do que está em "Publicar" foi autorizado ainda.**
+
+### Feito desde 27/12
+
+| Item | Commit | Conferido |
+| --- | --- | --- |
+| Missão "Assassinato" falhava no fim da ligação | `78984a4` | pelo usuário, jogando |
+| Rádio tocava com o jogo pausado | `4d4ae97` | só por testes nossos |
+| Freio de mão das motos | `32e2110` | só por testes nossos; o efeito não foi medido em separado |
+| Direção com esquerda/direita rápidas | `219b260` | só por teste unitário; o defeito não foi reproduzido em jogo |
+| Fumaça do escapamento acelerada | `dadf90e` | só por testes nossos |
+| Carros deixados com motor ligado | `f16686a`, `925124c` | só por testes nossos; o som do carro não foi medido |
+| Minimapa tremia | `daf83bb` | só por testes nossos |
+| Costuras do chão | `48b0906` | só por testes nossos |
+| Câmera nas paredes | `516c186` | só por testes nossos; o custo dos raios não foi medido |
+| Entrada e saída da mira livre | `6699106` | só por testes nossos |
+| FSR 3.1 e 4.1 em Vulkan | `6f5dd54` | só com janela oculta |
+| FSR 3.1 e 4.1 em D3D12 | `c14d6cf` | só pelo Proton, com janela oculta |
+| Versão 1.0.0 e notas ([NOTAS_1.0.0.md](NOTAS_1.0.0.md)) | `dd3c1ce` | |
+| Estimativa do launcher com o FSR | `3d2ac27` | |
+
+Decisões do usuário que não devem ser desfeitas:
+
+- O freio de mão da moto deve permitir cavalo de pau, mas a moto não pode "deslizar loucamente", como no primeiro código.
+- O jogo guarda de propósito os dois últimos carros usados: eles ficam, só que com o motor desligado.
+
+Em `3d2ac27` o GitHub Actions passou inteiro, com MSVC, e os 4 pacotes não têm arquivo do jogo. Os 20 testes unitários
+passaram em `c14d6cf`. O pacote Linux montado localmente foi extraído numa pasta limpa e compilou o jogo.
+
+### Próximos passos
+
+1. **Teste do usuário** no `lcs` já instalado na pasta do jogo: FSR 3.1 e 4.1 em tela cheia, esquerda/direita rápidas no
+   carro e freio de mão da moto. Corrigir o que falhar.
+2. **Publicar, só com a autorização do usuário:**
+   1. juntar `feature/vulkan` à `main` e enviar;
+   2. esperar o GitHub Actions da `main`, baixar os pacotes dele e rodar
+      `python3 -I tools/release.py --check ARQUIVOS --game-files LISTA`. Não publique o launcher compilado no PC de
+      desenvolvimento: ele exige GLIBC 2.38;
+   3. criar a tag `v1.0.0` e, em 31/12, a release com os 4 pacotes, os `.sha256` e o texto de `NOTAS_1.0.0.md`;
+   4. trocar "Vulkan 1.4" por "Vulkan 1.3" na descrição do repositório;
+   5. fechar a issue #6 (Vulkan) e deixar a #1 (HD World) aberta.
+3. **Depois da 1.0.0:** a lista abaixo.
+
+### Aberto
+
+- Com o mouse solto por 1,25 s, a câmera do veículo volta ao lugar com um salto de 2 a 4 m.
+- Cabos muito finos ficam pontilhados em movimento com o FSR. O custo do FSR por quadro não foi medido.
+- O FSR 4.1 em Vulkan gera 8 erros de validação, todos nos shaders da AMD (formato de imagem); sem efeito visto na imagem.
+- O halo ao girar a câmera não é do FSR: é o rastro do efeito de PS2 e some com `ps2.pipeline=0`.
+- A travessia da origem de setor com o FSR não foi vista em jogo.
+- O `build.py` sempre roda a configuração; por leitura, uma compilação sem internet baixa a DLL da AMD na próxima vez.
+- O uso de memória cresce pelo Proton; o usuário acha o crescimento normal.
+- A lista "Aberto" de 27/12, abaixo: troca de ilha (meta: menos de 50 ms), fechamentos de 18/12, história completa e Windows real.
+
+### Como trabalhar
+
+- Compile no clone separado: `LCS_BUILD_DIR=$HOME/.cache/lcs-recomp-projetos python3 -I tools/build.py [--quick] [--launcher]`.
+- Rode o jogo sempre com `LCS_HIDDEN_WINDOW=1`. Não compile nem instale com o jogo aberto.
+- Enviar o branch de trabalho não precisa de autorização; `main`, tags e releases precisam. Isto substitui a regra de
+  `git push` da §1.
 
 > **2026-12-27, rumo à 1.0.0 (31/12):** o desenvolvimento passou para o Linux (CachyOS); não há mais PC com Windows.
 >
