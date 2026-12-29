@@ -3,7 +3,7 @@
 ## 0. Retomar aqui (2026-12-29)
 
 **Meta:** publicar a 1.0.0 em 31/12/2026. O código está pronto no branch `feature/vulkan`; o último commit de código é
-`3d2ac27`. Falta o usuário testar e autorizar a publicação. **Nada do que está em "Publicar" foi autorizado ainda.**
+`0f025d5`. Falta o usuário testar e autorizar a publicação. **Nada do que está em "Publicar" foi autorizado ainda.**
 
 ### Feito desde 27/12
 
@@ -26,6 +26,8 @@
 | Instrução de mirar a câmera mostrava Espaço | `304db83` | por captura no rig; os botões de controle só por teste unitário |
 | Fundos dos textos pretos, faixa das legendas, cores e rolagem dos menus | `6828da0` | por capturas; arrastar a rolagem não foi testado |
 | Modo de câmera (V) gravado a pé e em veículo | `3767960` | no rig, com `CCamera::Init` e reabrindo o jogo; entrar em apartamento não foi testado |
+| Detalhe distante do HD World que o prédio de longe já cobre | `0f025d5` | medido e comparado em capturas em 1282,-691 e em Harwood; dirigindo, não foi testado |
+| Benchmark em pontos escolhidos (`LCS_BENCH_SPOTS`) | `b3af982` | |
 
 Decisões do usuário que não devem ser desfeitas:
 
@@ -34,8 +36,14 @@ Decisões do usuário que não devem ser desfeitas:
 - Balões, avisos, contador de FPS e caixas do mapa: preto simples, sem borda e sem linha carmim.
 - O modo de câmera escolhido com V vale até o próximo V.
 
-Em `3d2ac27` o GitHub Actions passou inteiro, com MSVC, e os 4 pacotes não têm arquivo do jogo. Os 20 testes unitários
-passaram em `3767960`. O pacote Linux montado localmente foi extraído numa pasta limpa e compilou o jogo.
+Em `3d2ac27` o GitHub Actions passou inteiro, com MSVC, e os 4 pacotes não têm arquivo do jogo. Os 21 testes unitários
+passaram em `0f025d5`. O pacote Linux montado localmente foi extraído numa pasta limpa e compilou o jogo.
+
+Desempenho em 1282,-691 olhando para 30° (queixa do usuário, 58 FPS): o limite é a CPU, com três custos somados. O detalhe do
+HD World custa de 2 a 3 ms, e `0f025d5` recupera cerca de 1. Uma multidão de 85 pedestres (`world.ped_density=100`) custa de
+3 a 6 ms. O resto é a vista em si (13 ms, contra 7,5 ms olhando para 270°). Com vsync a 75 Hz o quadro precisa caber em 13,3 ms.
+Controles ligados ao PC mexem na câmera mesmo com a janela oculta: para medir, passe `SDL_GAMEPAD_IGNORE_DEVICES`,
+`SDL_JOYSTICK_BLACKLIST_DEVICES` (os dois com `0xVID/0xPID`) e `SDL_JOYSTICK_HIDAPI=0`.
 
 ### Próximos passos
 
