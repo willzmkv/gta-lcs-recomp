@@ -99,6 +99,11 @@ Correr, pular ou entrar num carro levanta. A tecla C deixou de olhar para trás 
 - Pneus (`lcs_tyres.cpp`): o jogo só põe os pneus no caminho da bala nas armas em primeira pessoa; nas outras, um pneu só
   estourava por sorteio num acerto na lataria. Agora vale para todo tiro do jogador, também de dentro do carro (este sem
   teste). A escopeta não passa por `DoBulletImpact`: `watch_pellets` olha a linha de cada chumbo.
+- Alcance dos tiros (`LongShot`, mesmo arquivo): a bala do jogo é uma linha do tamanho do alcance da arma no `weapon.dat`
+  (pistolas, Tec9, Ingram e SPAS 30 m, Uzi e MP5 45, escopeta 40, a de cano curto 15, M60 e minigun 75, fuzis 90), e quem está à
+  vista além disso não era atingido. Só durante os tiros do jogador ela vai a 200 m (escopetas 60); os outros personagens e a
+  mira automática ficam como eram. A sniper usa um projétil próprio e não depende disso.
+- Pedestre ainda não desenhado tem os ossos longe de onde está, e nenhuma bala o atinge: isso só acontece fora da tela.
 - Nas execuções ninguém tem a colisão do jogo: `find_room` confere o caminho dos dois e afasta a cena da parede em até 1,2 m; sem
   espaço, sai o ataque comum do jogo.
 - Não conferido: paredes, escadas e rampas agachado, meio direcional, teclado e controle de verdade.
