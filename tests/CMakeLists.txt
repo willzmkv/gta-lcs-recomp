@@ -101,6 +101,10 @@ add_executable(test_execution_data test_execution_data.cpp)
 target_include_directories(test_execution_data PRIVATE "${LCS_SRC_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}")
 add_test(NAME execution_data COMMAND test_execution_data)
 
+add_executable(test_crouch_motion test_crouch_motion.cpp)
+target_include_directories(test_crouch_motion PRIVATE "${LCS_SRC_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}")
+add_test(NAME crouch_motion COMMAND test_crouch_motion)
+
 add_executable(test_options test_options.cpp "${LCS_SRC_DIR}/settings/settings_io.cpp")
 target_include_directories(test_options PRIVATE "${LCS_SRC_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}")
 add_test(NAME options COMMAND test_options)

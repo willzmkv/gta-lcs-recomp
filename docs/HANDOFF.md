@@ -68,7 +68,16 @@ ligada por padrão, sem efeito quando não há as pastas do mod em `modloader/`.
 ### Agachar
 
 `src/game/lcs_crouch.cpp`: C, ou L3 no controle. O LCS tem toda a mecânica do Vice City; só `CPad::DuckJustDown` devolvia 0.
-Como no Vice City, agachado não se anda; correr, pular ou entrar num carro levanta. A tecla C deixou de olhar para trás a pé.
+Correr, pular ou entrar num carro levanta. A tecla C deixou de olhar para trás a pé.
+
+- Andar e rolar: `crouch_motion.h` (passadas, joelhos e rolamento calculados, com teste) e `lcs_crouch.cpp`. Nenhum arquivo de
+  animação: funciona no pacote de lançamento. O `ped.ifp` do San Andreas não pode entrar no repositório nem no pacote.
+- As regras são as do San Andreas (conferidas no gta-reversed, sem copiar código): sem mirar, vira e anda para onde o
+  direcional aponta; mirando, avança e recua, e o direcional todo para o lado rola. Atirar para; rolando não se atira.
+- A velocidade vai em `ped+0x5c0` antes de `CPed::UpdatePosition`, então paredes e rampas são do jogo. O jogo vira o agachado para
+  a câmera a cada quadro; `Motion::heading` guarda a direção dele.
+- No `LCS_DIAG_CROUCH`, use `LCS_BENCH_SPOT_SEC` de até 21: o benchmark segura a direção nos primeiros 30% desse tempo.
+- Não conferido: paredes, escadas e rampas agachado, meio direcional, teclado e controle de verdade.
 
 ### Desmembramento (branch `exp/dismemberment`, fora da 1.0.0)
 

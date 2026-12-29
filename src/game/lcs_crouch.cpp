@@ -1,21 +1,28 @@
 // Liberty City Stories still has all of Vice City's crouching: CPlayerPed::ProcessPlayerWeapon, PlayerControlM16 and
 // PlayerControlSniper crouch and stand up again (also by sprinting, jumping or getting into a car), the weapons have
 // their crouched shots and reloads, the police and gangs use it. Only the button is gone: CPad::DuckJustDown returns 0.
+// Neither game walks crouched. The rules here are San Andreas' (command_of), the movement is our own (crouch_motion.h).
 #include "game/lcs_crouch.h"
 
 #include "cpu/callbacks.h"
 #include "cpu/dynarmic_core.h"
 #include "cpu/elf_loader.h"
+#include "game/crouch_motion.h"
+#include "game/lcs_execution.h"
+#include "game/lcs_gore.h"
 #include "game/lcs_trainer.h"
 #include "graphics/gfx_backend.h"
 #include "input/input_system.h"
 #include "input/pc_controls.h"
 
+#include <array>
 #include <cstdlib>
 #include <cstring>
+#include <initializer_list>
 #include <iostream>
 #include <iterator>
 #include <string>
+#include <utility>
 
 #if defined(LCS_PLATFORM_WINDOWS)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -29,10 +36,13 @@
 namespace lcs::game {
 namespace {
 
+template <class T> T& at(uint64_t address) { return *reinterpret_cast<T*>(address); }
+
 constexpr uint64_t kGotDuckJustDownRva = 0x802fd0ULL;
+uint64_t g_get_pad = 0, g_get_target = 0, g_get_weapon = 0, g_left_right = 0, g_up_down = 0, g_time_step = 0, g_camera = 0;
 uint64_t g_frame = 0; // CTimer::m_FrameCounter
 
-// LCS_DIAG_CROUCH=weapon: crouches, walks, aims and shoots, stands up by the button, crouches and sprints ([Crouch],
+// LCS_DIAG_CROUCH=weapon: crouches, walks, turns, aims, shoots, backs off, rolls, stands up by the button, crouches and sprints ([Crouch],
 // scratch/crouch_<n>.bmp).
 bool g_test = false;
 int g_test_weapon = 0;
@@ -55,20 +65,24 @@ bool test_held() {
     }
     struct Step { uint32_t at; const char* what; };
     static constexpr Step kSteps[] = {
-        {2000, "weapon"}, {4000, "standing"}, {4100, "down"}, {4200, "up"}, {5500, "crouched"}, {5600, "walk"}, {7000, "walking"},
-        {7100, "stop"}, {7600, "aim"}, {8600, "aiming"}, {8700, "fire"}, {9200, "firing"}, {9700, "rest"}, {10700, "still crouched"},
-        {10800, "down"}, {10900, "up"}, {12000, "after the button"}, {12100, "aim"}, {12900, "aiming"}, {13000, "fire"}, {13400, "firing"}, {13800, "rest"},
-        {14300, "after shooting"}, {14400, "walk"}, {15400, "walking"}, {15500, "stop"}, {16000, "after walking"}, {16100, "down"}, {16200, "up"},
-        {17200, "button again"}, {17300, "sprint"}, {18300, "sprinting"}, {18400, "stop"},
+        {2000, "weapon"}, {4000, "standing"}, {4100, "down"}, {4200, "up"}, {5500, "crouched"}, {5600, "walk"}, {6300, "walking 1"}, {6500, "walking 2"}, {6700, "walking 3"}, {6900, "walking 4"},
+        {7000, "side"}, {7150, "side 1"}, {7300, "side 2"}, {7600, "side 3"}, {8100, "side 4"}, {8600, "side 5"}, {9100, "side 6"},
+        {9200, "stop"}, {9800, "aim"}, {10400, "aiming"}, {10500, "fire"}, {10700, "firing"}, {10900, "hold"}, {11000, "back"},
+        {11500, "back 1"}, {11700, "back 2"}, {11800, "stop"}, {12200, "side"}, {12400, "roll 1"}, {12550, "roll 2"}, {12700, "roll 3"}, {12800, "stop"},
+        {12900, "roll 4"}, {13050, "roll 5"}, {13400, "rest"}, {14000, "still crouched"}, {14100, "down"}, {14200, "up"}, {15300, "after the button"},
+        {15400, "down"}, {15500, "up"}, {16500, "button again"}, {16600, "sprint"}, {17600, "sprinting"}, {17700, "stop"},
     };
-    for (; s_next < std::size(kSteps) && time - s_start >= kSteps[s_next].at; ++s_next) {
-        const std::string what = kSteps[s_next].what;
+    if (s_next < std::size(kSteps) && time - s_start >= kSteps[s_next].at) { // one a frame: a press must be seen
+        const std::string what = kSteps[s_next++].what;
         if (what == "weapon") LCSTrainer::instance().give_weapon(g_test_weapon, 200);
         else if (what == "down") s_down = true;
         else if (what == "up") s_down = false;
         else if (what == "walk") input.queue_joy_axis(0, 1, -1.0f);
         else if (what == "sprint") input.queue_joy_axis(0, 1, -1.0f), input.queue_joy_button_down(0, 0);
-        else if (what == "stop") input.queue_joy_axis(0, 1, 0.0f), input.queue_joy_button_up(0, 0);
+        else if (what == "back") input.queue_joy_axis(0, 1, 1.0f);
+        else if (what == "side") input.queue_joy_axis(0, 1, 0.0f), input.queue_joy_axis(0, 0, 1.0f);
+        else if (what == "hold") input.queue_joy_button_up(0, 1);
+        else if (what == "stop") input.queue_joy_axis(0, 0, 0.0f), input.queue_joy_axis(0, 1, 0.0f), input.queue_joy_button_up(0, 0);
         else if (what == "aim") input.queue_joy_button_down(0, 7);
         else if (what == "fire") input.queue_joy_button_down(0, 1);
         else if (what == "rest") input.queue_joy_button_up(0, 1), input.queue_joy_button_up(0, 7);
@@ -77,7 +91,13 @@ bool test_held() {
             const auto* p = reinterpret_cast<const float*>(ped + 0x40);
             const uint64_t weapon = ped + 0x6a8 + *reinterpret_cast<const uint8_t*>(ped + 0x7cc) * 0x1cULL;
             std::cout << "[Crouch] " << what << ": ducking " << (*reinterpret_cast<const uint64_t*>(ped + 0x1c0) >> 36 & 1) << ", at " << p[0]
-                      << " " << p[1] << " " << p[2] << ", rounds " << *reinterpret_cast<const int32_t*>(weapon + 0xc) << "\n" << std::flush;
+                      << " " << p[1] << " " << p[2] << ", heading " << at<float>(ped + 0x5c8) << ", camera " << at<float>(g_camera + 0x160) << ", rounds " << *reinterpret_cast<const int32_t*>(weapon + 0xc) << "\n" << std::flush;
+            gore::Skeleton s;
+            if (const float* m = gore::skeleton_of(ped, s)) {
+                std::cout << "[Crouch]   above the ped's lowest point: pelvis, left and right ankle and toes";
+                for (const int tag : {1, 43, 54, 53, 55}) std::cout << " " << m[std::max(0, s.index(tag)) * 16 + 14] - p[2] + 1.0f;
+                std::cout << "\n" << std::flush;
+            }
             static int s_picture = 0;
             lcs::graphics::gfx::request_screenshot(("scratch/crouch_" + std::to_string(s_picture++) + ".bmp").c_str());
         }
@@ -99,7 +119,228 @@ bool just_down() {
     return s_pressed;
 }
 
+constexpr float kFade = 0.16f;
+struct Motion {
+    uint64_t ped = 0;             // the player
+    float heading = 0;            // the game would face the camera all the time
+    float walk = 0, phase = 0;    // -1..1 of the full speed; 0..1 of the cycle
+    int roll = 0;                 // which way
+    float roll_time = 0;
+    float fade = 0;               // seconds left from the pose last drawn into the new one
+    bool ducking = false;
+    int count = 0;
+    std::array<float, gore::kMaxBones * 16> drawn{}, own{}, from{}; // as drawn, in the world and in the ped's space; the fade's start
+    void change() { from = own, fade = kFade; }
+};
+Motion g_move;
+
+bool ducking(uint64_t ped) { return (at<uint64_t>(ped + 0x1c0) >> 36 & 1) != 0; }
+
+// Before CPed::UpdatePosition, which makes +0x5c0 (metres in 1/50 s) the ped's speed: walls and slopes stay the game's.
+void on_update_position(uint64_t ped) {
+    if (!ped || at<uint32_t>(ped + 0x650) != 0) return; // the player
+    Motion& m = g_move;
+    const float step = std::clamp(at<float>(g_time_step), 0.0f, 3.0f), dt = step / 50.0f;
+    m.ped = ped;
+    m.fade = std::max(0.0f, m.fade - dt);
+    const bool was = m.walk != 0 || m.roll != 0, walked = m.walk != 0;
+    if (!ducking(ped) || execution::owns(ped)) {
+        if (was) m.change();
+        m.walk = 0, m.roll = 0;
+        m.ducking = false;
+        return;
+    }
+    float& heading = at<float>(ped + 0x5c8);
+    if (!m.ducking) m.heading = heading;
+    m.ducking = true;
+    const uint64_t pad = g_cpu->call_nested(g_get_pad, {0});
+    const auto stick = [&](uint64_t f) { return static_cast<float>(static_cast<int16_t>(g_cpu->call_nested(f, {pad}))) / 128.0f; };
+    const float right = stick(g_left_right), forward = -stick(g_up_down);
+    const int weapon = at<int32_t>(ped + 0x6a8 + at<uint8_t>(ped + 0x7cc) * 0x1cULL);
+    const bool aiming = weapon >= 12 && (g_cpu->call_nested(g_get_target, {pad}) & 0xff) != 0; // blades do not aim
+    const bool firing = (g_cpu->call_nested(g_get_weapon, {pad}) & 0xff) != 0;
+    if (aiming || firing || m.roll) m.heading = heading;
+    crouch::Command want = crouch::command_of(right, forward, aiming);
+    if (firing && !m.roll) want = {}, m.walk = 0;
+
+    if (!m.roll && want.roll) m.roll = want.roll, m.roll_time = 0, m.walk = 0, m.change();
+    float along = 0, aside = 0; // m/s
+    if (m.roll) {
+        const float before = crouch::roll_at(m.roll_time).way;
+        m.roll_time += dt;
+        if (dt > 0) aside = static_cast<float>(m.roll) * (crouch::roll_at(m.roll_time).way - before) * crouch::kRollLength / dt;
+        if (m.roll_time >= crouch::kRollTime) m.roll = 0, m.change();
+    } else {
+        const float most = step * 0.07f;
+        m.walk += std::clamp(want.walk - m.walk, -most, most);
+        if (std::fabs(m.walk) < 0.01f && want.walk == 0) m.walk = 0;
+        if (!aiming && want.walk > 0) {
+            const float to = std::atan2(-right, forward) - at<float>(g_camera + 0x160);
+            const float off = std::remainder(to - m.heading, 2 * crouch::kPi), turn = 9.0f * dt;
+            m.heading = std::remainder(m.heading + std::clamp(off, -turn, turn), 2 * crouch::kPi);
+        }
+        heading = at<float>(ped + 0x5cc) = m.heading;
+        if (m.walk != 0) { // slower steps are shorter and rarer
+            const float rate = std::max(0.6f, std::fabs(m.walk));
+            m.phase = std::fmod(m.phase + dt * rate / crouch::kCycle, 1.0f);
+            along = m.walk * (m.walk > 0 ? crouch::kForward : crouch::kBackward);
+        }
+        if ((m.walk != 0) != walked) m.change();
+    }
+    if (along == 0 && aside == 0) return;
+    const float s = std::sin(heading), c = std::cos(heading);
+    at<float>(ped + 0x5c0) = (-s * along + c * aside) / 50.0f;
+    at<float>(ped + 0x5c4) = (c * along + s * aside) / 50.0f;
+}
+
+using gore::Vec;
+using execution::Basis;
+Basis basis_at(const float* m) { return {{m[0], m[1], m[2]}, {m[4], m[5], m[6]}, {m[8], m[9], m[10]}}; }
+Vec place_at(const float* m) { return {m[12], m[13], m[14]}; }
+void put_bone(float* m, const Basis& b, Vec p) {
+    const Vec rows[4] = {b.right, b.up, b.at, p};
+    for (int r = 0; r < 4; ++r) m[r * 4] = rows[r].x, m[r * 4 + 1] = rows[r].y, m[r * 4 + 2] = rows[r].z;
+}
+
+struct Limb { // hip, knee, ankle, toes
+    int bone[4];
+    Vec at[4];
+    bool find(const float* m, const gore::Skeleton& s, int thigh, int toe) {
+        const int tags[4] = {thigh, thigh + 1, thigh + 2, toe};
+        for (int i = 0; i < 4; ++i) {
+            if ((bone[i] = s.index(tags[i])) < 0) return false;
+            at[i] = place_at(m + bone[i] * 16);
+        }
+        return true;
+    }
+    // The hip there, the ankle at `target`, the knee towards `knee_way`, the toes towards `toes`.
+    void put(float* m, Vec hip, Vec target, Vec knee_way, Vec toes, Vec hinge) const {
+        const crouch::Leg leg = crouch::bend(hip, target, knee_way, gore::length(at[1] - at[0]), gore::length(at[2] - at[1]));
+        const Vec to[4] = {hip, leg.knee, leg.ankle, leg.ankle + gore::unit(toes, {0, 1, 0}) * gore::length(at[3] - at[2])};
+        const Vec old_hinge = gore::cross(at[1] - at[0], at[2] - at[1]);
+        const Vec new_hinge = gore::cross(to[1] - to[0], to[2] - to[1]);
+        for (int i = 0; i < 3; ++i) {
+            float* b = m + bone[i] * 16;
+            put_bone(b, crouch::carry(basis_at(b), crouch::frame(at[i + 1] - at[i], old_hinge),
+                                      crouch::frame(to[i + 1] - to[i], i == 2 ? hinge : new_hinge)), to[i]);
+        }
+        float* toe = m + bone[3] * 16; // with the foot
+        put_bone(toe, crouch::carry(basis_at(toe), crouch::frame(at[3] - at[2], old_hinge), crouch::frame(to[3] - to[2], hinge)), to[3]);
+    }
+};
+
+void write_motion(const Motion& move, uint64_t ped, float* m, const gore::Skeleton& s) {
+    Limb limb[2]; // left, right
+    const int pelvis = s.index(1), spine = s.index(2);
+    if (pelvis < 0 || spine < 0 || !limb[0].find(m, s, 41, 54) || !limb[1].find(m, s, 51, 55)) return;
+    const float heading = at<float>(ped + 0x5c8), sn = std::sin(heading), cs = std::cos(heading);
+    const Basis own{{cs, sn, 0}, {-sn, cs, 0}, {0, 0, 1}};
+    const Vec ped_at = place_at(reinterpret_cast<const float*>(ped + 0x10));
+    const Vec ground = ped_at - Vec{0, 0, 1.0f};
+    const Vec body = place_at(m + pelvis * 16);
+    const crouch::Roll roll = move.roll ? crouch::roll_at(move.roll_time) : crouch::Roll{};
+
+    // The body above the feet, a little up and down with each step.
+    Vec to = ground + own.out({0, 0.02f, 0.56f + 0.018f * std::cos(4 * crouch::kPi * (move.phase - crouch::kStance / 2))});
+    if (move.roll) to = body + (ground + Vec{0, 0, 0.27f} - body) * roll.tuck;
+    const Vec shift = to - body;
+    for (int i = 0; i < s.count; ++i) {
+        const Vec p = place_at(m + i * 16) + shift;
+        m[i * 16 + 12] = p.x, m[i * 16 + 13] = p.y, m[i * 16 + 14] = p.z;
+    }
+    if (move.roll) { // the back and the neck round, the head in
+        for (const int tag : {2, 3, 4}) {
+            const int root = s.index(tag);
+            if (root < 0) continue;
+            const Vec joint = place_at(m + root * 16);
+            const float angle = -0.45f * roll.tuck; // forward, about the ped's right
+            for (int i = root; i < s.count; ++i) {
+                if (!s.under(i, root)) continue;
+                const Basis b = basis_at(m + i * 16);
+                put_bone(m + i * 16, {gore::turned(b.right, own.right, angle), gore::turned(b.up, own.right, angle), gore::turned(b.at, own.right, angle)},
+                         joint + gore::turned(place_at(m + i * 16) - joint, own.right, angle));
+            }
+        }
+        const Vec chest = place_at(m + std::max(0, s.index(3)) * 16);
+        for (int side = 0; side < 2; ++side) { // the hands before the chest, the elbows in
+            const float out = side ? 1.0f : -1.0f;
+            const int upper = s.index(side ? 22 : 32), fore = s.index(side ? 23 : 33), hand = s.index(side ? 24 : 34);
+            if (upper < 0 || fore < 0 || hand < 0) continue;
+            const Vec shoulder = place_at(m + upper * 16), elbow = place_at(m + fore * 16), old = place_at(m + hand * 16);
+            const Vec want = old + (chest + own.out({0.1f * out, 0.26f, -0.04f}) - old) * roll.tuck;
+            const execution::Arm arm = execution::reach(shoulder, elbow, old, want);
+            const auto turn = [&](int bone, Vec from, Vec onto, Vec joint) {
+                from = gore::unit(from, {0, 0, 1}), onto = gore::unit(onto, {0, 0, 1});
+                const Basis b = basis_at(m + bone * 16);
+                put_bone(m + bone * 16, {execution::turn_onto(b.right, from, onto), execution::turn_onto(b.up, from, onto), execution::turn_onto(b.at, from, onto)}, joint);
+            };
+            turn(upper, elbow - shoulder, arm.elbow - shoulder, shoulder);
+            turn(fore, old - elbow, arm.hand - arm.elbow, arm.elbow);
+            for (int i = hand; i < s.count; ++i) {
+                if (!s.under(i, hand)) continue;
+                const Vec p = place_at(m + i * 16) + arm.hand - old;
+                m[i * 16 + 12] = p.x, m[i * 16 + 13] = p.y, m[i * 16 + 14] = p.z;
+            }
+        }
+    }
+    for (int side = 0; side < 2; ++side) {
+        const float out = side ? 1.0f : -1.0f;
+        const Vec hip = limb[side].at[0] + shift;
+        Vec target, toes;
+        if (move.roll) {
+            const Vec tucked = hip + own.out({0.02f * out, 0.24f, -0.26f});
+            target = limb[side].at[2] + shift + (tucked - limb[side].at[2] - shift) * roll.tuck;
+            const Vec old = gore::unit(limb[side].at[3] - limb[side].at[2], {0, 1, 0});
+            toes = old + (own.out({0, 0.8f, -0.6f}) - old) * roll.tuck;
+        } else {
+            const float speed = move.walk * (move.walk > 0 ? crouch::kForward : crouch::kBackward);
+            const crouch::Foot foot = crouch::foot_at(move.phase + 0.5f * static_cast<float>(side), speed,
+                                                      crouch::kCycle / std::max(0.6f, std::fabs(move.walk)));
+            const float slope = -0.42f + foot.pitch; // a flat foot's ankle is above its toes
+            toes = own.out({0.12f * out, std::cos(slope), std::sin(slope)});
+            // on its toes the ankle is higher
+            const float raised = foot.pitch < 0 ? 0.16f * std::sin(-foot.pitch) : 0.0f;
+            target = ground + own.out({0.12f * out, 0.04f + foot.along, 0.1f + foot.lift + raised});
+        }
+        limb[side].put(m, hip, target, own.out({0.18f * out, 1, 0.1f}), toes, own.right * -1.0f);
+    }
+    if (!move.roll) return;
+    const Vec centre = to + own.out({0, 0.14f, 0.06f});
+    const float angle = 2 * crouch::kPi * roll.turn * static_cast<float>(move.roll); // to the right: clockwise from behind
+    for (int i = 0; i < s.count; ++i) {
+        const Basis b = basis_at(m + i * 16);
+        put_bone(m + i * 16, {gore::turned(b.right, own.up, angle), gore::turned(b.up, own.up, angle), gore::turned(b.at, own.up, angle)},
+                 centre + gore::turned(place_at(m + i * 16) - centre, own.up, angle));
+    }
+}
+
 } // namespace
+
+void pose_crouch(uint64_t ped) {
+    Motion& move = g_move;
+    if (!ped || ped != move.ped || (!move.ducking && move.fade <= 0)) return;
+    gore::Skeleton s;
+    float* m = gore::skeleton_of(ped, s);
+    const size_t size = static_cast<size_t>(s.count) * 16;
+    if (!m || (s.count == move.count && !std::memcmp(m, move.drawn.data(), size * sizeof(float)))) return; // done in this frame
+    if (move.walk != 0 || move.roll) write_motion(move, ped, m, s);
+    const float heading = at<float>(ped + 0x5c8), sn = std::sin(heading), cs = std::cos(heading);
+    const Basis own{{cs, sn, 0}, {-sn, cs, 0}, {0, 0, 1}};
+    const Vec origin = place_at(reinterpret_cast<const float*>(ped + 0x10));
+    if (s.count == move.count && move.fade > 0) {
+        const float k = crouch::smooth(1.0f - move.fade / kFade);
+        for (size_t i = 0; i < size; i += 4) {
+            const Vec v{move.from[i], move.from[i + 1], move.from[i + 2]}, old = i % 16 == 12 ? origin + own.out(v) : own.out(v);
+            m[i] = old.x + (m[i] - old.x) * k, m[i + 1] = old.y + (m[i + 1] - old.y) * k, m[i + 2] = old.z + (m[i + 2] - old.z) * k;
+        }
+    }
+    std::memcpy(move.drawn.data(), m, size * sizeof(float));
+    for (size_t i = 0; i < size; i += 4) {
+        const Vec v{m[i], m[i + 1], m[i + 2]}, in = own.in(i % 16 == 12 ? v - origin : v);
+        move.own[i] = in.x, move.own[i + 1] = in.y, move.own[i + 2] = in.z;
+    }
+    move.count = s.count;
+}
 
 void install_crouch(const lcs::cpu::ElfImage& image_game, lcs::cpu::DynarmicCore& cpu) {
     const uint64_t slot = image_game.get_load_bias() + kGotDuckJustDownRva;
@@ -122,6 +363,34 @@ void install_crouch(const lcs::cpu::ElfImage& image_game, lcs::cpu::DynarmicCore
     std::memcpy(reinterpret_cast<void*>(slot), &hook, 8);
     VirtualProtect(reinterpret_cast<void*>(slot), 8, prot, &prot);
     cpu.invalidate_cache(slot, 8);
+
+    const uint64_t bias = image_game.get_load_bias(), move_slot = bias + 0x805d90ULL, weapon_slot = bias + 0x801bd8ULL;
+    const uint64_t update = image_game.find_symbol("_ZN4CPed14UpdatePositionEv");
+    bool found = update && g_find_player && at<uint64_t>(move_slot) == update && at<uint64_t>(weapon_slot);
+    for (const auto& [address, name] : std::initializer_list<std::pair<uint64_t*, const char*>>{
+             {&g_get_pad, "_ZN4CPad6GetPadEi"}, {&g_get_target, "_ZN4CPad9GetTargetEv"}, {&g_left_right, "_ZN4CPad19GetPedWalkLeftRightEv"},
+             {&g_up_down, "_ZN4CPad16GetPedWalkUpDownEv"}, {&g_camera, "TheCamera"}, {&g_time_step, "_ZN6CTimer12ms_fTimeStepE"}})
+        found = (*address = image_game.find_symbol(name)) != 0 && found;
+    auto* page = found ? static_cast<uint8_t*>(VirtualAlloc(nullptr, 0x1000, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE)) : nullptr;
+    if (!page) {
+        g_time_step = 0;
+        std::cerr << "[Crouch] Symbols not found: crouched, the player stays where they are.\n";
+        return;
+    }
+    std::memset(page, 0, 0x1000);
+    auto& hle = lcs::cpu::HLEManager::instance();
+    gore::write_stub(page, hle.register_function("__lcs_crouch_move", [](const uint64_t* a) -> uint64_t { on_update_position(a[0]); return 0; }), update);
+    cpu.invalidate_cache(reinterpret_cast<uint64_t>(page), 0x1000);
+    g_get_weapon = at<uint64_t>(weapon_slot);
+    const uint64_t no_shots = hle.register_function("__lcs_crouch_weapon", [](const uint64_t* a) -> uint64_t { // none while rolling
+        return g_move.roll ? 0 : g_cpu->call_nested(g_get_weapon, {a[0]}) & 0xff;
+    });
+    for (const auto& [where, target] : {std::pair{move_slot, reinterpret_cast<uint64_t>(page)}, std::pair{weapon_slot, no_shots}}) {
+        VirtualProtect(reinterpret_cast<void*>(where), 8, PAGE_EXECUTE_READWRITE, &prot);
+        std::memcpy(reinterpret_cast<void*>(where), &target, 8);
+        VirtualProtect(reinterpret_cast<void*>(where), 8, prot, &prot);
+        cpu.invalidate_cache(where, 8);
+    }
 }
 
 } // namespace lcs::game

@@ -8,6 +8,7 @@
 // the joint; the part is the same ped drawn once more, with every other bone shrunk into that joint and the part's own
 // bones moved to where it flies or lies. The bones are copied at each draw, so one array serves both.
 #include "game/lcs_gore.h"
+#include "game/lcs_crouch.h"
 
 #include "cpu/callbacks.h"
 #include "cpu/dynarmic_core.h"
@@ -378,6 +379,7 @@ void test_step(uint64_t ped) {
 
 void on_pre_render(uint64_t ped) {
     if (!g_test.cases.empty()) test_step(ped);
+    pose_crouch(ped);
     const bool executed = execution::pose(ped); // the bones as they are shown, for the blood below
     if (g_bodies.empty()) return;
     Body* body = known(ped);
@@ -439,6 +441,7 @@ void shrink(float* matrix, Vec into) {
 void on_render(uint64_t ped) {
     static bool s_inside = false; // the nested draw of a part comes in here too
     if (s_inside) return;
+    pose_crouch(ped);
     execution::pose(ped);
     if (g_bodies.empty() || !g_bodies.count(ped) || !on()) return;
     const Body* body = known(ped);
