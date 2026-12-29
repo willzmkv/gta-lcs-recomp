@@ -74,6 +74,7 @@ int main() {
     check(part_killed_at(17, 6, 0) == kHead && part_killed_at(17, 0, 0) == 0, "pistol: head, chest");
     check(part_killed_at(10, 0, 0) == kHead && part_killed_at(10, 0, 3) == kArmR, "a blade rolls");
     check(part_killed_at(0, 6, 0) == 0 && part_killed_at(7, 0, 0) == 0 && part_killed_at(39, 0, 0) == 0, "fists, hammer, blast");
+    check(hits_needed(17) > 1 && hits_needed(22) > hits_needed(17) && hits_needed(19) > 5, "no gun takes a part off with one shot");
     if (!g_failed) std::printf("ok\n");
     return g_failed != 0;
 }

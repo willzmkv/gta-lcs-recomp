@@ -42,6 +42,7 @@ namespace {
 using namespace gore;
 
 constexpr uint64_t kGotInflictDamageRva = 0x802610ULL;
+constexpr uint64_t kGotBulletImpactRva = 0x807778ULL; // CWeapon::DoBulletImpact
 constexpr uint64_t kGotRemoveBodyPartRva = 0x8063a8ULL;
 constexpr uint64_t kGotEntityRenderRva = 0x802020ULL; // CEntity::Render: a ped's model, without its weapon
 constexpr uint64_t kGotPedPoolRva = 0x7f9a38ULL;      // CPools::ms_pPedPool
@@ -105,26 +106,29 @@ void stain(Vec at, float size) {
 }
 
 void write_stub(uint8_t* stub, uint64_t pre, uint64_t orig) {
-    // pre(x0..x5), then the game's function with its own arguments (x0..x5, s0).
-    static constexpr uint32_t kStub[14] = {
+    // pre(x0..x5); if it returns 0, the game's function with its own arguments (x0..x5, s0).
+    static constexpr uint32_t kStub[17] = {
         0xa9bb7bfdu, // 0x00: stp x29, x30, [sp, #-0x50]!
         0xa90107e0u, // 0x04: stp x0, x1, [sp, #0x10]
         0xa9020fe2u, // 0x08: stp x2, x3, [sp, #0x20]
         0xa90317e4u, // 0x0c: stp x4, x5, [sp, #0x30]
         0x3d8013e0u, // 0x10: str q0, [sp, #0x40]
-        0x58000170u, // 0x14: ldr x16, #0x40 (pre)
+        0x580001b0u, // 0x14: ldr x16, #0x48 (pre)
         0xd63f0200u, // 0x18: blr x16
-        0x3dc013e0u, // 0x1c: ldr q0, [sp, #0x40]
-        0xa94317e4u, // 0x20: ldp x4, x5, [sp, #0x30]
-        0xa9420fe2u, // 0x24: ldp x2, x3, [sp, #0x20]
-        0xa94107e0u, // 0x28: ldp x0, x1, [sp, #0x10]
-        0xa8c57bfdu, // 0x2c: ldp x29, x30, [sp], #0x50
-        0x580000d0u, // 0x30: ldr x16, #0x48 (orig)
-        0xd61f0200u, // 0x34: br x16
+        0xb5000100u, // 0x1c: cbnz x0, #0x3c
+        0x3dc013e0u, // 0x20: ldr q0, [sp, #0x40]
+        0xa94317e4u, // 0x24: ldp x4, x5, [sp, #0x30]
+        0xa9420fe2u, // 0x28: ldp x2, x3, [sp, #0x20]
+        0xa94107e0u, // 0x2c: ldp x0, x1, [sp, #0x10]
+        0xa8c57bfdu, // 0x30: ldp x29, x30, [sp], #0x50
+        0x580000f0u, // 0x34: ldr x16, #0x50 (orig)
+        0xd61f0200u, // 0x38: br x16
+        0xa8c57bfdu, // 0x3c: ldp x29, x30, [sp], #0x50
+        0xd65f03c0u, // 0x40: ret
     };
     const uint64_t literals[2] = {pre, orig};
     std::memcpy(stub, kStub, sizeof(kStub));
-    std::memcpy(stub + 0x40, literals, sizeof(literals));
+    std::memcpy(stub + 0x48, literals, sizeof(literals));
 }
 } // namespace gore
 
@@ -155,6 +159,7 @@ struct Hit {
 struct Body {
     uint8_t owner = 0; // the pool's flag byte: another ped in the same place has another
     uint16_t model = 0;
+    std::array<uint8_t, 7> hits{}; // of guns, by ePedPieceTypes
     bool fresh = false; // `hit` not looked at since the ped died
     Hit hit;
     std::vector<Part> parts;
@@ -175,7 +180,8 @@ bool dying(uint64_t ped) {
 // LCS_DIAG_GORE=weapon:piece,...: one deadly hit after another through CPed::InflictDamage, on people put in front of
 // the player; each result goes to the log, with a picture in scratch/.
 struct Test {
-    std::vector<std::pair<int, int>> cases;
+    std::vector<std::array<int, 3>> cases; // weapon, piece, hits
+    int hits = 0;
     size_t next = 0;
     uint64_t ped = 0; // the one under test
     uint8_t owner = 0;
@@ -276,17 +282,31 @@ void take_off(uint64_t ped, int node, const Hit& hit) {
 }
 
 void on_inflict(uint64_t ped, uint64_t attacker, int weapon, int piece) {
-    if (!on() || !ped || is_player(ped) || dying(ped)) return;
+    if (!on() || !ped || is_player(ped)) return;
     Body& body = body_of(ped);
     body.hit = {weapon, piece, now(), attacker && attacker != ped, {}};
     if (body.hit.attacked) body.hit.from = position(attacker);
     body.fresh = true;
+    if (is_gun(weapon) && piece >= 0 && piece < 7 && body.hits[piece] < 255) ++body.hits[piece];
 }
 
-void on_remove(uint64_t ped, int node) {
-    if (!on() || !ped || is_player(ped) || in_vehicle(ped)) return; // in a vehicle: the game's own (the head only)
-    const Hit hit = body_of(ped).hit;
+// CWeapon::DoBulletImpact(shooter, victim, from, to, point, ahead): the game does not hurt who is dying or dead, but
+// the bullets still count.
+void on_impact(uint64_t weapon, uint64_t shooter, uint64_t victim, uint64_t point) {
+    if (!victim || !point || (rd<uint32_t>(victim + 0x58) & 0xeu) != 6u || !dying(victim)) return; // a ped
+    on_inflict(victim, shooter, rd<int32_t>(weapon), rd<uint8_t>(point + 0x27));
+}
+
+bool g_ours = false; // the call below, not the game's
+
+// True: the part stays on.
+bool on_remove(uint64_t ped, int node) {
+    if (!on() || !ped || is_player(ped) || in_vehicle(ped)) return false; // in a vehicle: the game's own (the head only)
+    const Body& body = body_of(ped);
+    const Hit hit = body.hit;
+    if (!g_ours && is_gun(hit.weapon) && hit.piece >= 0 && hit.piece < 7 && body.hits[hit.piece] < hits_needed(hit.weapon)) return true;
     take_off(ped, node, hit);
+    return false;
 }
 
 constexpr uint32_t kTestMs = 3500;
@@ -297,7 +317,14 @@ void test_step(uint64_t ped) {
     const uint64_t player = g_cpu->call_nested(g_find_player, {});
     if (!player) return;
     if (t.ped) {
-        const auto& [weapon, piece] = t.cases[t.next];
+        const auto& [weapon, piece, hits] = t.cases[t.next];
+        if (t.hits < hits && time - t.start > static_cast<uint32_t>(t.hits) * 100u) { // the next bullets, on the dying ped
+            uint32_t fake_weapon[8] = {static_cast<uint32_t>(weapon)};
+            uint8_t fake_point[0x30] = {};
+            fake_point[0x27] = static_cast<uint8_t>(piece);
+            on_impact(reinterpret_cast<uint64_t>(fake_weapon), player, t.ped, reinterpret_cast<uint64_t>(fake_point));
+            ++t.hits;
+        }
         if (time - t.start > kTestMs - 700 && !t.pictured) {
             t.pictured = true;
             lcs::graphics::gfx::request_screenshot(
@@ -325,7 +352,8 @@ void test_step(uint64_t ped) {
     }
     if (t.next >= t.cases.size() || time < t.start + kTestMs + 500 || is_player(ped) || in_vehicle(ped) || dying(ped)) return;
     if (length(position(ped) - position(player)) > 200.0f || rd<uint32_t>(ped + kStateOff) == 0) return;
-    const auto [weapon, piece] = t.cases[t.next];
+    const int weapon = t.cases[t.next][0], piece = t.cases[t.next][1];
+    t.hits = 1;
     if (const Body* b = known(ped)) {
         if (!b->parts.empty()) std::cout << "[Gore] FAIL: a living ped with a part off\n";
     }
@@ -365,10 +393,18 @@ void on_pre_render(uint64_t ped) {
     }
     if (body->fresh) {
         body->fresh = false;
-        const int node = body->parts.empty() && time - body->hit.time < 1000u && !(rd<uint32_t>(ped + kPedFlags2Off) & 2u)
+        const Hit& hit = body->hit;
+        const bool gun = is_gun(hit.weapon);
+        const bool enough = gun ? hit.piece >= 0 && hit.piece < 7 && body->hits[hit.piece] >= hits_needed(hit.weapon) : body->parts.empty();
+        const int node = enough && time - body->hit.time < 1000u && !(rd<uint32_t>(ped + kPedFlags2Off) & 2u)
                              ? part_killed_at(body->hit.weapon, body->hit.piece, g_random())
                              : 0;
-        if (node) g_cpu->call_nested(g_remove_hooked, {ped, static_cast<uint64_t>(node), 0});
+        const bool off = std::any_of(body->parts.begin(), body->parts.end(), [&](const Part& p) { return p.node == node; });
+        if (node && !off) {
+            g_ours = true;
+            g_cpu->call_nested(g_remove_hooked, {ped, static_cast<uint64_t>(node), 0});
+            g_ours = false;
+        }
         body = known(ped);
     }
     if (!body || body->parts.empty()) return;
@@ -463,8 +499,9 @@ void install_gore(const lcs::cpu::ElfImage& image_game, lcs::cpu::DynarmicCore& 
     const uint64_t inflict = image_game.find_symbol("_ZN4CPed13InflictDamageEPv11eWeaponTypef14ePedPieceTypesh");
     const uint64_t remove = image_game.find_symbol("_ZN4CPed14RemoveBodyPartEia");
     const uint64_t pre_render = image_game.find_symbol("_ZN4CPed9PreRenderEv");
+    const uint64_t impact = image_game.find_symbol("_ZN7CWeapon14DoBulletImpactEP7CEntityS1_P7CVectorS3_P9CColPoint9CVector2D");
     if (!g_time_ms || !g_tree_of || !g_find_player || !g_entity_render || !g_particle || !g_shadow || !ground || !inflict ||
-        !remove || !pre_render) {
+        !remove || !pre_render || !impact) {
         std::cerr << "[Gore] Symbols not found: no dismemberment.\n";
         return;
     }
@@ -487,11 +524,13 @@ void install_gore(const lcs::cpu::ElfImage& image_game, lcs::cpu::DynarmicCore& 
         {inflict, hle.register_function("__lcs_gore_inflict", [](const uint64_t* a) -> uint64_t {
              on_inflict(a[0], a[1], static_cast<int>(a[2]), static_cast<int>(a[3])); return 0; }), {kGotInflictDamageRva}},
         {remove, hle.register_function("__lcs_gore_remove", [](const uint64_t* a) -> uint64_t {
-             on_remove(a[0], static_cast<int>(a[1])); return 0; }), {kGotRemoveBodyPartRva}},
+             return on_remove(a[0], static_cast<int>(a[1])); }), {kGotRemoveBodyPartRva}},
         {pre_render, hle.register_function("__lcs_gore_prerender", [](const uint64_t* a) -> uint64_t {
              on_pre_render(a[0]); return 0; }), {std::begin(kPreRenderSlots), std::end(kPreRenderSlots)}},
         {g_entity_render, hle.register_function("__lcs_gore_render", [](const uint64_t* a) -> uint64_t {
              on_render(a[0]); return 0; }), {kGotEntityRenderRva}},
+        {impact, hle.register_function("__lcs_gore_impact", [](const uint64_t* a) -> uint64_t {
+             on_impact(a[0], a[1], a[2], a[5]); return 0; }), {kGotBulletImpactRva}},
     };
     for (const Hook& h : hooks) // all or none
         for (const uint64_t rva : h.slots)
@@ -522,8 +561,10 @@ void install_gore(const lcs::cpu::ElfImage& image_game, lcs::cpu::DynarmicCore& 
     if (const char* cases = std::getenv("LCS_DIAG_GORE")) {
         int weapon = 0, piece = 0, used = 0;
         while (std::sscanf(cases, "%d:%d%n", &weapon, &piece, &used) == 2) {
-            g_test.cases.push_back({weapon, piece});
             cases += used;
+            int hits = 1;
+            if (std::sscanf(cases, ":%d%n", &hits, &used) == 1) cases += used;
+            g_test.cases.push_back({weapon, piece, hits});
             if (*cases == ',') ++cases;
         }
     }

@@ -114,6 +114,18 @@ inline int bone_of(int node) {
 inline bool is_blade(int weapon) { return weapon >= 8 && weapon <= 11; }
 inline bool is_gun(int weapon) { return (weapon >= 17 && weapon <= 29) || weapon == 32 || weapon == 33; }
 
+// How many hits of a gun on the same part it takes until it comes off (a shotgun's pellets count one by one).
+inline int hits_needed(int weapon) {
+    switch (weapon) {
+    case 17: return 3;                   // pistol
+    case 18: return 2;                   // python
+    case 19: case 20: case 21: return 8; // shotguns: about two shots
+    case 28: case 29: return 2;          // sniper rifles
+    case 26: case 27: return 4;          // assault rifles
+    default: return 5;                   // sub-machine guns, M60, minigun
+    }
+}
+
 // The part the killing hit takes off; 0 none. Melee hits name the torso, so a blade rolls (0..3).
 inline int part_killed_at(int weapon, int piece, unsigned roll) {
     constexpr int kNodes[] = {0, 0, kArmL, kArmR, kLegL, kLegR, kHead};
