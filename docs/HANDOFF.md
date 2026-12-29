@@ -63,7 +63,10 @@ Ultra Violence, que o jogador baixa; as próprias do port saíram por decisão d
 - Só começa com a mira segurada na vítima (`CPad::GetTarget`); quem está na mira por trás não levanta as mãos
   (gancho em `CPed::ReactToPointGun`).
 - Testemunhas: até 12, a 15 m, com linha de visão, param e assistem (`mh2watch.ifp`); depois gangues atacam, os outros
-  fogem, um policial entre elas dá uma estrela. O crime e cada tiro entram na lista de eventos do jogo.
+  fogem. O crime e cada tiro entram na lista de eventos do jogo.
+- Polícia (`police_sees`): qualquer policial vivo, a pé ou em viatura, a até 40 m, virado para a cena (ou a menos de 8 m) e com
+  linha de visão (veículos e objetos não tapam) dá uma estrela na morte; duas se a vítima é policial. Vale até a cena acabar.
+- Corpos (`lay`): no fim da animação, cada corpo é inclinado e baixado (ou erguido) até encostar no chão que tem embaixo.
 - Cada tiro: `FireInstantHitParticles` (clarão, luz, fumaça) e uma bala a menos.
 - Mãos: `.hands` (`MHH2`/`MHH4`) diz onde cada mão segura; o alvo é corrigido pela diferença entre a vítima de lá e a
   daqui, e o braço dobra até ele. A grossura do corpo (40 números no começo do arquivo) não é usada.

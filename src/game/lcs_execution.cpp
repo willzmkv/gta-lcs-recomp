@@ -101,7 +101,7 @@ struct Actor {
     Shape shape;
     float end = 0;                              // seconds
     uint32_t start = 0;
-    bool loops = false;
+    bool loops = false, laid = false;           // laid: on the ground that is really there
     float blend = 0;                            // seconds from the game's own pose into the animation
     bool here() const { return ped && gore::owner_of(ped) == owner; }
 };
@@ -111,6 +111,7 @@ struct Running {
     int weapon = 0;
     float length = 0, head_at = -1;
     bool head_bursts = false;
+    bool police_saw = false;
     std::vector<Burst> bursts;
     size_t next_burst = 0;
     std::vector<float> shots; // when the gun goes off
@@ -128,6 +129,7 @@ struct Running {
     std::vector<Cut> cuts;
 };
 Running g_run;
+bool g_testing = false;        // LCS_DIAG_EXEC
 std::vector<Actor> g_corpses; // they stay as the animation left them
 std::vector<Actor> g_witnesses; // who stands and watches
 uint32_t g_looked = 0;          // when witnesses were last looked for
@@ -298,10 +300,10 @@ void set_near_plane(float metres) {
     if (camera) g_cpu->call_nested_f(g_set_near, {camera}, {metres});
 }
 
-bool clear_line(Vec a, Vec b) {
+bool clear_line(Vec a, Vec b, bool vehicles = true) {
     alignas(16) const float from[4] = {a.x, a.y, a.z, 0}, to[4] = {b.x, b.y, b.z, 0};
     // buildings, vehicles, objects; not peds, dummies; the camera's own exceptions
-    return g_cpu->call_nested(g_line_thunk, {reinterpret_cast<uint64_t>(from), reinterpret_cast<uint64_t>(to), 1, 1, 0, 1, 0, 0}) & 1u;
+    return g_cpu->call_nested(g_line_thunk, {reinterpret_cast<uint64_t>(from), reinterpret_cast<uint64_t>(to), 1, vehicles, 0, vehicles, 0, 0}) & 1u;
 }
 
 // cameras.ini: fixed shots with cuts, in the victim's space; one of the tracks whose shots nothing stands in front of.
@@ -536,17 +538,27 @@ void find_witnesses(uint64_t player) {
     });
 }
 
-// It is over: gangs and criminals attack, everybody else runs; a police officer among them makes the player wanted.
+// A police officer, on foot or in a car, with the two in view: ahead of them, or anywhere around from close by.
+bool police_sees(Vec there) {
+    bool seen = false;
+    each_ped([&](uint64_t ped) {
+        if (seen || at<uint32_t>(ped + kTypeOff) != kTypeCop || ped == g_run.victim.ped || dying(ped)) return;
+        const Vec to = there - position(ped);
+        const float distance = gore::length(to), *f = &at<float>(ped + kForwardOff);
+        if (distance > 40.0f || (distance > 8.0f && to.x * f[0] + to.y * f[1] < 0)) return;
+        seen = clear_line(position(ped) + Vec{0, 0, 0.7f}, there + Vec{0, 0, 0.5f}, false); // over and through cars
+    });
+    return seen;
+}
+
+// It is over: gangs and criminals attack, everybody else runs. The police have the wanted level.
 void send_witnesses(uint64_t player) {
     const std::vector<Actor> all = std::move(g_witnesses);
     g_witnesses.clear();
     for (const Actor& a : all) {
         if (!a.here() || dying(a.ped)) continue;
         const uint32_t type = at<uint32_t>(a.ped + kTypeOff);
-        if (type == kTypeCop) {
-            g_cpu->call_nested(g_wanted, {player, 1});
-            continue; // the game's police take it from there
-        }
+        if (type == kTypeCop) continue;
         const bool fights = type == kTypeCriminal || (g_cpu->call_nested(g_is_gang, {a.ped}) & 1u);
         g_cpu->call_nested(g_objective, {a.ped, fights ? 8u : 10u, player}); // kill, flee from: on foot
         if (!fights) g_cpu->call_nested(g_move_state, {a.ped, 4}); // running
@@ -587,6 +599,70 @@ void stop() {
     g_witnesses.clear();
     lcs::audio::OpenALBridge::instance().stop_clip();
     g_run = {};
+}
+
+void make_wanted(uint64_t player) {
+    g_cpu->call_nested(g_wanted, {player, at<uint32_t>(g_run.victim.ped + kTypeOff) == kTypeCop ? 2u : 1u});
+}
+
+// How high the ground is under a place.
+float ground_under(Vec p) {
+    const Vec top = p + Vec{0, 0, 0.8f};
+    float clear = 0, blocked = 5.0f;
+    if (clear_line(top, top - Vec{0, 0, blocked})) return p.z - 100.0f;
+    for (int i = 0; i < 10; ++i) {
+        const float middle = (clear + blocked) * 0.5f;
+        (clear_line(top, top - Vec{0, 0, middle}) ? clear : blocked) = middle;
+    }
+    return top.z - blocked;
+}
+
+// The animations end on a floor that is flat and as high as where they began. Once the dead body lies still: tilted as the
+// ground under it, and down (or up) until it touches.
+void lay(Actor& a) {
+    a.laid = true;
+    constexpr struct { int tag; float thick; } kParts[] = {{0, 0.12f}, {3, 0.12f}, {4, 0.08f}, {5, 0.1f}, {24, 0.04f}, {34, 0.04f}, {42, 0.07f}, {43, 0.05f}, {52, 0.07f}, {53, 0.05f}};
+    const auto look = [&](Vec* places, float* grounds, float* over) {
+        Skeleton s;
+        const float* m = write_pose(a, a.end, s);
+        int count = 0;
+        if (m)
+            for (const auto& part : kParts)
+                if (const int bone = s.index(part.tag); bone >= 0) {
+                    places[count] = place_at(m + bone * 16);
+                    grounds[count] = ground_under(places[count]);
+                    over[count] = places[count].z - part.thick - grounds[count];
+                    ++count;
+                }
+        return count;
+    };
+    Vec places[std::size(kParts)];
+    float grounds[std::size(kParts)], over[std::size(kParts)];
+    int count = look(places, grounds, over);
+    if (count < 4) return;
+    const float before = *std::min_element(over, over + count);
+    // the plane through the ground under it: height = middle.z + slope . (x, y)
+    Vec middle;
+    for (int i = 0; i < count; ++i) middle = middle + Vec{places[i].x, places[i].y, grounds[i]} * (1.0f / static_cast<float>(count));
+    float xx = 0.05f, xy = 0, yy = 0.05f, xz = 0, yz = 0;
+    for (int i = 0; i < count; ++i) {
+        const float x = places[i].x - middle.x, y = places[i].y - middle.y, z = grounds[i] - middle.z;
+        xx += x * x, xy += x * y, yy += y * y, xz += x * z, yz += y * z;
+    }
+    const float all = xx * yy - xy * xy;
+    const Vec up = gore::unit({-(xz * yy - yz * xy) / all, -(yz * xx - xz * xy) / all, 1}, {0, 0, 1});
+    if (const float steep = std::sqrt(up.x * up.x + up.y * up.y); steep > 0.02f && steep < 0.6f) {
+        const Vec axis{-up.y / steep, up.x / steep, 0};
+        const float angle = std::asin(steep);
+        const Vec centre{middle.x, middle.y, a.place.origin.z - 1.0f};
+        a.place.origin = centre + gore::turned(a.place.origin - centre, axis, angle);
+        for (Vec* v : {&a.place.axes.right, &a.place.axes.up, &a.place.axes.at}) *v = gore::turned(*v, axis, angle);
+        look(places, grounds, over);
+    }
+    const float down = std::clamp(*std::min_element(over, over + count), -1.0f, 3.0f);
+    a.place.origin.z -= down;
+    if (g_testing) std::cout << "[Exec]   the body was " << before << " m over the ground, slope " << 1 - up.z << ", moved by " << -down << "\n";
+    if (g_testing) lcs::graphics::gfx::request_screenshot(("scratch/exec_dead_" + std::to_string(now()) + ".bmp").c_str());
 }
 
 void run_frame(uint64_t player, Shot& shot, bool& has_shot) {
@@ -631,6 +707,13 @@ void run_frame(uint64_t player, Shot& shot, bool& has_shot) {
         for (const Running::Cut& c : r.cuts)
             if (c.time <= t || &c == &r.cuts.front()) shot = c.shot, has_shot = true;
     }
+    static uint32_t s_police = 0;
+    if (!r.police_saw && now() - s_police >= 200u) {
+        s_police = now();
+        r.police_saw = police_sees(r.victim.place.origin);
+        if (r.police_saw && g_testing) std::cout << "[Exec]   the police saw it at " << t << " s\n";
+        if (r.police_saw && r.killed) make_wanted(player);
+    }
     if (!r.killed && t >= r.length) {
         r.killed = true;
         has_shot = false;
@@ -639,6 +722,7 @@ void run_frame(uint64_t player, Shot& shot, bool& has_shot) {
         arms_down(player);
         release_player();
         send_witnesses(player);
+        if (r.police_saw) make_wanted(player);
         const uint64_t event = at<uint32_t>(r.victim.ped + kTypeOff) == kTypeCop ? kEventShotCop : kEventShotPed;
         g_cpu->call_nested(g_register_event, {event, 1, r.victim.ped, player, 10000}); // the crime: seen, reported
         // the original function: no part comes off for this hit
@@ -691,6 +775,7 @@ void on_player_weapon(uint64_t player, uint64_t pad) {
 // LCS_DIAG_EXEC=weapon:level,...: one execution after another on people put in front of the player, with pictures in
 // scratch/exec_<case>_<n>.bmp.
 constexpr int kTestAim = 7, kTestFire = 1;
+float g_test_cop = 0; // LCS_DIAG_EXEC_COP=metres: a police officer that far ahead of the victim; below 0: with the back turned
 float g_test_apart = 1.0f, g_test_turn = 0; // LCS_DIAG_EXEC_APART=metres:degrees: from the player to the victim, who faces that much to the right
 struct Test {
     std::vector<std::pair<int, int>> cases;
@@ -757,6 +842,18 @@ void test_frame(uint64_t player) {
                 float* m = &at<float>(ped + 0x10); // right, forward
                 m[0] = -t.faces.y, m[1] = t.faces.x, m[4] = -t.faces.x, m[5] = -t.faces.y;
             }
+        if (g_test_cop != 0) {
+            uint64_t cop = 0;
+            each_ped([&](uint64_t ped) { if (!cop && at<uint32_t>(ped + kTypeOff) == kTypeCop && calm(ped)) cop = ped; });
+            const Vec way = t.faces * (g_test_cop < 0 ? 1.0f : -1.0f);
+            if (cop) {
+                put(cop, t.stands + t.faces * std::fabs(g_test_cop), way);
+                float* m = &at<float>(cop + 0x10); // right, forward
+                m[0] = way.y, m[1] = -way.x, m[4] = way.x, m[5] = way.y;
+            }
+            static bool s_had = false;
+            if (std::exchange(s_had, cop != 0) != s_had) std::cout << "[Exec]   police officer " << (s_had ? "there" : "gone") << "\n";
+        }
         // the pad's own buttons: R1 aims (not for level 0, which must start nothing), Circle attacks
         auto& input = lcs::input::InputSystem::instance();
         const uint32_t press = level == 3 ? 5600u : level == 2 ? 2600u : 800u;
@@ -856,6 +953,8 @@ bool frame(Shot& shot) {
         return false;
     }
     if (!g_test.cases.empty()) test_frame(player);
+    for (Actor& c : g_corpses)
+        if (!c.laid && c.here() && dying(c.ped) && seconds_of(c) >= c.end) lay(c);
     bool has_shot = false;
     static bool s_had_shot = false;
     if (g_run.on) {
@@ -943,6 +1042,8 @@ void install(const lcs::cpu::ElfImage& image_game, lcs::cpu::DynarmicCore& cpu) 
     }
     g_cpu = &cpu;
 
+    g_testing = std::getenv("LCS_DIAG_EXEC") != nullptr;
+    if (const char* cop = std::getenv("LCS_DIAG_EXEC_COP")) g_test_cop = static_cast<float>(std::atof(cop));
     if (const char* apart = std::getenv("LCS_DIAG_EXEC_APART")) {
         g_test_apart = static_cast<float>(std::atof(apart));
         if (const char* turn = std::strchr(apart, ':')) g_test_turn = static_cast<float>(std::atof(turn + 1)) * 0.0174533f;
