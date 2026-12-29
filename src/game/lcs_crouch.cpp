@@ -41,7 +41,7 @@ namespace {
 template <class T> T& at(uint64_t address) { return *reinterpret_cast<T*>(address); }
 
 constexpr uint64_t kGotDuckJustDownRva = 0x802fd0ULL;
-uint64_t g_get_pad = 0, g_get_target = 0, g_get_weapon = 0, g_left_right = 0, g_up_down = 0, g_time_step = 0, g_camera = 0;
+uint64_t g_clear_duck = 0, g_get_pad = 0, g_get_target = 0, g_get_weapon = 0, g_left_right = 0, g_up_down = 0, g_time_step = 0, g_camera = 0;
 uint64_t g_association = 0, g_blend = 0; // RslAnimBlendElementGroupGetAssociation, CAnimManager::BlendAnimation
 uint64_t g_frame = 0; // CTimer::m_FrameCounter
 
@@ -103,7 +103,7 @@ bool test_held() {
             }
             g_test_part = what.substr(2);
         }
-        else if (what == "weapon") LCSTrainer::instance().give_weapon(g_test_weapon, 200);
+        else if (what == "weapon") LCSTrainer::instance().give_weapon(g_test_weapon, 200), std::getenv("LCS_DIAG_TYRES") ? LCSTrainer::instance().spawn_vehicle("kuruma", 152) : void();
         else if (what == "down") s_down = g_test_way != 's';
         else if (what == "up") s_down = false;
         else if (what == "walk") input.queue_joy_axis(0, 1, g_test_way == 'b' ? 1.0f : -1.0f);
@@ -231,6 +231,14 @@ void on_update_position(uint64_t ped) {
     const int weapon = at<int32_t>(ped + 0x6a8 + at<uint8_t>(ped + 0x7cc) * 0x1cULL);
     const bool aiming = weapon >= 12 && (g_cpu->call_nested(g_get_target, {pad}) & 0xff) != 0; // blades do not aim
     const bool firing = (g_cpu->call_nested(g_get_weapon, {pad}) & 0xff) != 0;
+    // Rocket launcher, flamethrower, M60 and minigun: the game has no crouched shot for them, so he gets up.
+    if (weapon >= 30 && weapon <= 33 && (aiming || firing)) {
+        g_cpu->call_nested(g_clear_duck, {ped, 1});
+        m.change();
+        m.walk = 0, m.roll = 0;
+        m.ducking = m.aiming = false;
+        return;
+    }
     m.aiming = aiming || firing, m.weapon = weapon;
     if (!m.aiming && at<uint32_t>(ped + 0x3dc) == 1) keep_crouched(ped); // neither pointing a weapon (22) nor attacking (16)
     complete_crouch(ped);
@@ -457,7 +465,7 @@ void install_crouch(const lcs::cpu::ElfImage& image_game, lcs::cpu::DynarmicCore
     const uint64_t update = image_game.find_symbol("_ZN4CPed14UpdatePositionEv");
     bool found = update && g_find_player && at<uint64_t>(move_slot) == update && at<uint64_t>(weapon_slot);
     for (const auto& [address, name] : std::initializer_list<std::pair<uint64_t*, const char*>>{
-             {&g_get_pad, "_ZN4CPad6GetPadEi"}, {&g_get_target, "_ZN4CPad9GetTargetEv"}, {&g_left_right, "_ZN4CPad19GetPedWalkLeftRightEv"},
+             {&g_get_pad, "_ZN4CPad6GetPadEi"}, {&g_clear_duck, "_ZN4CPed9ClearDuckEb"}, {&g_get_target, "_ZN4CPad9GetTargetEv"}, {&g_left_right, "_ZN4CPad19GetPedWalkLeftRightEv"},
              {&g_up_down, "_ZN4CPad16GetPedWalkUpDownEv"}, {&g_camera, "TheCamera"}, {&g_time_step, "_ZN6CTimer12ms_fTimeStepE"}})
         found = (*address = image_game.find_symbol(name)) != 0 && found;
     auto* page = found ? static_cast<uint8_t*>(VirtualAlloc(nullptr, 0x1000, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE)) : nullptr;
