@@ -4,6 +4,7 @@
 #include "cpu/dynarmic_core.h"
 #include "cpu/elf_loader.h"
 #include "game/fixed_rate_30hz.h"
+#include "game/lcs_aim_walk.h"
 #include "game/near_stub_page.h"
 #include "input/input_system.h"
 #include "settings/settings.h"
@@ -364,6 +365,7 @@ void LCSFreeAim::update_frame_input(bool enabled,
 // dummy - so no ped ever reacted. The ped the reticle's line passes through (within 0.6 m of its
 // body, nearest first, up to 40 m) gets the same two calls.
 void LCSFreeAim::react_aimed_ped(uint64_t player) {
+    const uint64_t last = std::exchange(m_aimed_ped, 0);
     if (!m_cpu || !m_fn_can_see_entity || !m_fn_react_point_gun || !player) return;
     const uint64_t pool = *reinterpret_cast<const uint64_t*>(*reinterpret_cast<const uint64_t*>(m_load_bias + 0x7f9a38ULL));
     if (!pool) return;
@@ -375,8 +377,9 @@ void LCSFreeAim::react_aimed_ped(uint64_t player) {
     const float ox = pp[0], oy = pp[1], oz = pp[2] + kPivotHeight;
     const float cp = std::cos(m_pitch);
     const float dx = cp * std::cos(m_yaw), dy = cp * std::sin(m_yaw), dz = std::sin(m_pitch);
+    aim_walk::test_target(pool, player, last, ox, oy, oz, dx, dy);
     uint64_t best = 0;
-    float best_t = 40.0f;
+    float best_t = 100.0f;
     for (int32_t i = 0; i < size; ++i) {
         if (*reinterpret_cast<const int8_t*>(flags + i) < 0) continue;  // free slot
         const uint64_t p = objs + static_cast<uint64_t>(i) * 0xdc0ULL;
@@ -391,6 +394,10 @@ void LCSFreeAim::react_aimed_ped(uint64_t player) {
         best_t = t;
     }
     if (!best) return;
+    const float eye[3] = {ox, oy, oz};
+    float reached = 0;
+    if (line_free(eye, reinterpret_cast<const float*>(best + kPedPosOffset), true, reached)) m_aimed_ped = best;
+    if (best_t >= 40.0f) return;
     const bool sees = (m_cpu->call_nested_f(m_fn_can_see_entity, {best, player}, {2.0943952f}) & 1) != 0;
     if (sees) m_cpu->call_nested(m_fn_react_point_gun, {best, player});
     // LCS_DIAG_AIMREACT=1: the ped under the reticle, whether it sees Toni, its state ([AimReact])
@@ -643,10 +650,12 @@ bool LCSFreeAim::install(const lcs::cpu::ElfImage& image_game, lcs::cpu::Dynarmi
         dpos[1] = py + dy * kDummyDistance;
         dpos[2] = pz + kPivotHeight + dz * kDummyDistance;
 
-        // Keep player stationary while Free Aim is active and lock facing to reticle yaw.
-        *reinterpret_cast<float*>(ped + kPedMoveBlendRatioOffset) = 0.0f;
-        *reinterpret_cast<float*>(ped + kPedAnimMoveDeltaOffset) = 0.0f;
-        *reinterpret_cast<float*>(ped + kPedAnimMoveDeltaOffset + 4ULL) = 0.0f;
+        // Lock facing to reticle yaw; still, unless he walks while aiming (lcs_aim_walk).
+        if (!aim_walk::walking()) {
+            *reinterpret_cast<float*>(ped + kPedMoveBlendRatioOffset) = 0.0f;
+            *reinterpret_cast<float*>(ped + kPedAnimMoveDeltaOffset) = 0.0f;
+            *reinterpret_cast<float*>(ped + kPedAnimMoveDeltaOffset + 4ULL) = 0.0f;
+        }
         *reinterpret_cast<uint8_t*>(ped + kPedFreeAimActive) = 1;
         *reinterpret_cast<uint64_t*>(ped + kPedTargetEntity) = dummy;
         const float gta_heading = wrap_pi(m_yaw - (kPi * 0.5f));
@@ -899,13 +908,16 @@ bool LCSFreeAim::install(const lcs::cpu::ElfImage& image_game, lcs::cpu::Dynarmi
     // 5b. CPlayerPed::ProcessControl(): keep player stationary and facing the reticle while Free Aim is active.
     install_pre_override(kVtblPlayerProcessCtrl, "_ZN10CPlayerPed14ProcessControlEv", "__aim_ped_ctrl",
         [this](const uint64_t* args) -> uint64_t {
-            if (!m_enabled || !m_active) return 0;
             const uint64_t ped = get_player_ped();
             if (!ped || args[0] != ped) return 0;
+            aim_walk::frame(ped, m_enabled && m_active && m_want_aim);
+            if (!m_enabled || !m_active) return 0;
 
-            *reinterpret_cast<float*>(ped + kPedMoveBlendRatioOffset) = 0.0f;
-            *reinterpret_cast<float*>(ped + kPedAnimMoveDeltaOffset) = 0.0f;
-            *reinterpret_cast<float*>(ped + kPedAnimMoveDeltaOffset + 4ULL) = 0.0f;
+            if (!aim_walk::walking()) {
+                *reinterpret_cast<float*>(ped + kPedMoveBlendRatioOffset) = 0.0f;
+                *reinterpret_cast<float*>(ped + kPedAnimMoveDeltaOffset) = 0.0f;
+                *reinterpret_cast<float*>(ped + kPedAnimMoveDeltaOffset + 4ULL) = 0.0f;
+            }
             const float gta_heading = wrap_pi(m_yaw - (kPi * 0.5f));
             *reinterpret_cast<float*>(ped + kPedCurRotOffset) = gta_heading;
             *reinterpret_cast<float*>(ped + kPedDestRotOffset) = gta_heading;

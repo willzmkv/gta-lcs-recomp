@@ -103,6 +103,9 @@ struct RuntimeSettings {
     int dismemberment = 1;        // 1 = heads and limbs come off (lcs_gore.h)
     int executions = 1;           // 1 = executions from behind, with the player\'s own copy of the Ultra Violence mod; nothing without it (lcs_execution.h)
 
+    int aim_walk = 1;             // 1 = free aiming on foot, the stick walks in every direction; 0 = stands still (lcs_aim_walk.h)
+    int aim_health = 1;           // 1 = an arrow over whoever is aimed at, green to red
+
     // Enhancements
     int skip_intro = 0;           // 0 = Off, 1 = On
     int free_cam_speed = 100;     // 25..400%

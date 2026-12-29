@@ -106,6 +106,8 @@ constexpr Key kKeys[] = {
     {"enhance.driveby_rate", &RuntimeSettings::driveby_rate, 0, 1},
     {"enhance.dismemberment", &RuntimeSettings::dismemberment, 0, 1},
     {"enhance.executions", &RuntimeSettings::executions, 0, 1},
+    {"enhance.aim_walk", &RuntimeSettings::aim_walk, 0, 1},
+    {"enhance.aim_health", &RuntimeSettings::aim_health, 0, 1},
     {"display.skip_intro", &RuntimeSettings::skip_intro, 0, 1},
     {"enhance.free_cam_speed", &RuntimeSettings::free_cam_speed, 25, 400},
     {"mods.enabled", &RuntimeSettings::mods_enabled, 0, 1},

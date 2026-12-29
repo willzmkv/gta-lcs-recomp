@@ -8,6 +8,7 @@
 #include "cpu/dynarmic_core.h"
 #include "cpu/elf_loader.h"
 #include "game/crouch_motion.h"
+#include "game/lcs_aim_walk.h"
 #include "game/lcs_execution.h"
 #include "game/lcs_gore.h"
 #include "game/lcs_trainer.h"
@@ -93,7 +94,12 @@ bool test_held() {
         {12400, "aimed walking 2"}, {12500, "rest"}, {12501, "= lowered walk"}, {12800, "lowered walking"}, {13300, "stop"}, {13600, "= lowered"},
         {14000, "still crouched"}, {14300, "fire"}, {14301, "= shoot"}, {14600, "from the hip"}, {15300, "hold"}, {15800, "= lowered"}, {16300, "end"}, {16400, "= end"},
     };
-    static const std::span<const Step> s_steps = g_test_way == 'm' ? std::span<const Step>(kMoving) : g_test_way == 'a' || g_test_way == 'b' || g_test_way == 's' ? std::span<const Step>(kAiming) : std::span<const Step>(kSteps);
+    static constexpr Step kWalking[] = { // standing, aiming: forward, back, to the sides, diagonally, shooting on the way
+        {2000, "weapon"}, {4000, "aim"}, {5000, "aimed"}, {5100, "walk"}, {5900, "forward 1"}, {6200, "forward 2"}, {6500, "stop"}, {7000, "still"}, {7100, "back"}, {7900, "back 1"},
+        {8200, "back 2"}, {8500, "stop"}, {8700, "wheel"}, {9000, "still"}, {9100, "side"}, {9900, "right 1"}, {10200, "right 2"}, {10500, "left"}, {11300, "left 1"}, {11600, "left 2"},
+        {11700, "diagonal"}, {12300, "diagonal 1"}, {12400, "fire"}, {12700, "firing"}, {13000, "hold"}, {13100, "stop"}, {13600, "still"}, {13700, "rest"}, {13900, "wheel"}, {14300, "lowered"},
+    };
+    static const std::span<const Step> s_steps = g_test_way == 'w' ? std::span<const Step>(kWalking) : g_test_way == 'm' ? std::span<const Step>(kMoving) : g_test_way == 'a' || g_test_way == 'b' || g_test_way == 's' ? std::span<const Step>(kAiming) : std::span<const Step>(kSteps);
     if (s_next < s_steps.size() && time - s_start >= s_steps[s_next].at) { // one a frame: a press must be seen
         const std::string what = s_steps[s_next++].what;
         if (what[0] == '=') {
@@ -103,13 +109,16 @@ bool test_held() {
             }
             g_test_part = what.substr(2);
         }
-        else if (what == "weapon") LCSTrainer::instance().give_weapon(g_test_weapon, 200), std::getenv("LCS_DIAG_TYRES") ? LCSTrainer::instance().spawn_vehicle("kuruma", 152) : void();
-        else if (what == "down") s_down = g_test_way != 's';
+        else if (what == "wheel") lcs::input::PCControls::instance().on_mouse_wheel(120);
+        else if (what == "weapon") g_test_way == 'w' ? (void)LCSTrainer::instance().give_weapon(g_test_weapon == 17 ? 26 : 17, 50) : void(), LCSTrainer::instance().give_weapon(g_test_weapon, 200), std::getenv("LCS_DIAG_TYRES") ? LCSTrainer::instance().spawn_vehicle("kuruma", 152) : void();
+        else if (what == "down") s_down = g_test_way != 's' && g_test_way != 'w';
         else if (what == "up") s_down = false;
         else if (what == "walk") input.queue_joy_axis(0, 1, g_test_way == 'b' ? 1.0f : -1.0f);
         else if (what == "sprint") input.queue_joy_axis(0, 1, -1.0f), input.queue_joy_button_down(0, 0);
         else if (what == "back") input.queue_joy_axis(0, 1, 1.0f);
         else if (what == "side") input.queue_joy_axis(0, 1, 0.0f), input.queue_joy_axis(0, 0, 1.0f);
+        else if (what == "left") input.queue_joy_axis(0, 0, -1.0f);
+        else if (what == "diagonal") input.queue_joy_axis(0, 1, -1.0f);
         else if (what == "hold") input.queue_joy_button_up(0, 1);
         else if (what == "stop") input.queue_joy_axis(0, 0, 0.0f), input.queue_joy_axis(0, 1, 0.0f), input.queue_joy_button_up(0, 0);
         else if (what == "aim") input.queue_joy_button_down(0, 7);
@@ -125,6 +134,10 @@ bool test_held() {
             if (const float* m = gore::skeleton_of(ped, s)) {
                 std::cout << "[Crouch]   above the ped's lowest point: pelvis, left and right ankle and toes";
                 for (const int tag : {1, 43, 54, 53, 55}) std::cout << " " << m[std::max(0, s.index(tag)) * 16 + 14] - p[2] + 1.0f;
+                if (const int arm = s.index(22), hand = s.index(24); arm >= 0 && hand >= 0) {
+                    const float *a = m + arm * 16 + 12, *h = m + hand * 16 + 12;
+                    std::cout << ", right arm up " << std::atan2(h[2] - a[2], std::hypot(h[0] - a[0], h[1] - a[1])) * 57.3f << " degrees";
+                }
                 std::cout << "\n" << std::flush;
             }
             static int s_picture = 0;
@@ -219,6 +232,7 @@ void on_update_position(uint64_t ped) {
         if (was) m.change();
         m.walk = 0, m.roll = 0;
         m.ducking = false;
+        aim_walk::move(ped);
         return;
     }
     float& heading = at<float>(ped + 0x5c8);
@@ -366,7 +380,7 @@ void show_crouch(uint64_t ped) {
     if (!m || (s.count == move.count && !std::memcmp(m, move.drawn.data(), size * sizeof(float)))) return; // done in this frame
     if (move.walk != 0 || move.roll) {
         write_motion(move, ped, m, s);
-    }
+    } else aim_walk::turn_chest(m, s, at<float>(ped + 0x5c8));
     const float heading = at<float>(ped + 0x5c8), sn = std::sin(heading), cs = std::cos(heading);
     const Basis own{{cs, sn, 0}, {-sn, cs, 0}, {0, 0, 1}};
     const Vec origin = place_at(reinterpret_cast<const float*>(ped + 0x10));
@@ -424,6 +438,8 @@ void pose_crouch(uint64_t ped) {
     show_crouch(ped);
     if (g_test_way && ped && ped == g_move.ped) test_table(ped);
 }
+
+void fade_player_pose() { g_move.change(); }
 
 // The test looks at the walk from right behind, then from the side.
 bool crouch_test_shot(execution::Shot& shot) {

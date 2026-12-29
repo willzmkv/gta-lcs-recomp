@@ -105,10 +105,15 @@ Correr, pular ou entrar num carro levanta. A tecla C deixou de olhar para trás 
   mira automática ficam como eram. A sniper usa um projétil próprio e não depende disso.
 - Pedestre fora da tela pode ter os ossos longe de onde está, e aí nenhuma bala o atinge. Das 55 pessoas na tela (de 120 a 200 m)
   conferidas com `LCS_DIAG_TYRES=people`, nenhuma escapou de todas as linhas; 5 escaparam de alguma.
-- Classic AXIS (mod de III e VC), lido em 29/12 no Ghidra para comparar, sem copiar código: câmera livre a pé e na mira, tecla de
-  andar, agachar, levantar com arma sem tiro agachado, virar com a câmera ao mirar e reação de quem é mirado já existem aqui.
-  Não temos o triângulo de vida sobre a cabeça de quem está na mira livre nem o ângulo de braço opcional. Não identificados: uns
-  dez remendos no meio de funções do VC (0x5349db, 0x534d42, 0x537454…), que pedem o executável do VC. O mod não foi rodado.
+- Classic AXIS (mod de III e VC), código público lido em 29/12 (sem licença: só estudo, nada copiado). O que faltava aqui e entrou,
+  em `src/game/lcs_aim_walk.cpp`: andar para todos os lados na mira livre e a seta de vida sobre a cabeça de quem está na mira.
+  - Os passos são do próprio LCS: grupos de animação 0x36 a 0x38 (costas, esquerda, direita), que o jogo não usa. O jogo continua
+    dono da velocidade e das paredes; o código só escolhe o grupo e vira o deslocamento para onde o analógico aponta.
+  - A animação de mirar com as duas mãos (201) segura o corpo todo. Andando, os nós da raiz, da pelve e das pernas ficam sem
+    quadros e os recebem de volta ao parar; o tronco recebe ao desenhar o giro que a raiz dava, metade em cada vértebra.
+  - Já existiam: troca de arma bloqueada na mira, levantar com arma sem tiro agachado, câmera e reação. O ângulo de braço opcional
+    do mod imita o do LCS: aqui é o nativo (pistola a até 4 graus da horizontal com a mira reta).
+  - Não testados no LCS: os consertos do mod para o cano da minigun, a recarga rápida, o pulo e a precisão da mira automática, que são do VC.
 - Aberto, anterior a isto: `LCS_BENCH_SPOTS=-1200,-620,14,270` (salto de ilha) cai em `cWorldStream::SwapToStreamedSector`.
 - Nas execuções ninguém tem a colisão do jogo: `find_room` confere o caminho dos dois e afasta a cena da parede em até 1,2 m; sem
   espaço, sai o ataque comum do jogo.

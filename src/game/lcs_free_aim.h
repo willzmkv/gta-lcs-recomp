@@ -40,6 +40,7 @@ public:
 
     // True while the player is actively in 1:1 free-aim mode on foot with a free-aim gun.
     bool is_active() const { return m_active; }
+    uint64_t aimed_ped() const { return m_active ? m_aimed_ped : 0; } // in plain sight under the reticle, up to 100 m
     void set_kb_look_flags(bool left, bool right, bool behind) {
         m_kb_look_left = left;
         m_kb_look_right = right;
@@ -130,6 +131,7 @@ private:
     uint64_t get_active_cam() const;
     bool is_player_on_foot_with_gun(uint64_t ped) const;
     void react_aimed_ped(uint64_t player);
+    uint64_t m_aimed_ped = 0;
 
     // The camera behind Toni or his vehicle, kept clear of walls (camera_boom.h). False when it is not one of those.
     CameraBoom m_boom;

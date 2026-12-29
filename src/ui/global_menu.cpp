@@ -2842,6 +2842,10 @@ namespace ui
                     const int kExeV[] = {cfg.executions};
                     cycleRow("##exec", "Execuções", cfg.executions, kExeO, kExeV, 1, "EXECUÇÕES", "As execuções vêm do mod Ultra Violence, que não acompanha o jogo. No launcher, abra MODS e escolha Baixar: ele instala sozinho quando o download terminar.");
                 }
+                toggleRow("##aimwalk", "Andar mirando", cfg.aim_walk,
+                          "ANDAR MIRANDO", "Com a mira livre, o personagem anda para todos os lados sem deixar de olhar para a mira. Desligado: fica parado enquanto mira, como no jogo original.");
+                toggleRow("##aimhealth", "Vida de quem está na mira", cfg.aim_health,
+                          "VIDA DE QUEM ESTÁ NA MIRA", "Com a mira livre, uma seta sobre a cabeça da pessoa mirada mostra a vida: verde quando cheia, vermelha perto do fim.");
                 section("INICIALIZAÇÃO");
                 toggleRow("##skip", "Pular vídeos de introdução", cfg.skip_intro,
                           "PULAR INTRODUÇÃO", "Inicia o jogo diretamente na tela principal sem exibir os vídeos de abertura.");
