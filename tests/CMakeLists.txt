@@ -89,6 +89,10 @@ add_executable(test_hd_world_far test_hd_world_far.cpp)
 target_include_directories(test_hd_world_far PRIVATE "${LCS_SRC_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}")
 add_test(NAME hd_world_far COMMAND test_hd_world_far)
 
+add_executable(test_zone_population test_zone_population.cpp)
+target_include_directories(test_zone_population PRIVATE "${LCS_SRC_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}")
+add_test(NAME zone_population COMMAND test_zone_population)
+
 add_executable(test_options test_options.cpp "${LCS_SRC_DIR}/settings/settings_io.cpp")
 target_include_directories(test_options PRIVATE "${LCS_SRC_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}")
 add_test(NAME options COMMAND test_options)

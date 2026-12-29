@@ -58,7 +58,7 @@ e gravadas no perfil de controles `gtalcs/controls.ini` a cada troca.
 | `world.detail_distance` | 0..100 | Distância de troca de LOD e de props |
 | `world.population_distance` | 0..100 | Raio de spawn/remoção de peds e carros |
 | `world.traffic_density` (alias `vehicle_density`) | 0..100 | Densidade de trânsito |
-| `world.ped_density` (alias `pedestrian_density`) | 0..100 | Densidade de pedestres |
+| `world.ped_density` (alias `pedestrian_density`) | 0..100 | Densidade de pedestres. O máximo depende da zona, pelo número de pedestres que o próprio jogo dá a ela em cada hora: inteiro em Chinatown, Red Light e na maior parte de Staunton; menor nas docas e em Portland View (`src/game/zone_population.h`) |
 | `world.fps_target` | 0..240 | Meta de FPS (0 = desligado, padrão). Abaixo dela, reduz distância de visão, detalhe, tráfego e pedestres até o piso; com folga, volta aos valores escolhidos. Nunca passa do limite de FPS nem da tela; desligado no teste de desempenho |
 | `world.streaming_memory` | 64..512 | MiB retidos pelo streaming |
 | `fog.distance` | 10..100 | Fim da neblina (% do far clip base) |

@@ -20,6 +20,7 @@ public:
 
     void install(const lcs::cpu::ElfImage& image_game, lcs::cpu::DynarmicCore& cpu);
     void sync_settings_now();
+    void update_zone_info();
     // world.fps_target: the time between two frames, the most frames a second the limit and the screen allow (0 = no
     // limit), and whether the player is playing (no menu, cutscene or pause).
     void frame_time(double period_ms, int limit_fps, bool playing);
@@ -98,6 +99,10 @@ private:
     uint64_t m_va_scaled_lod_struct = 0;
     uint64_t m_va_scaled_lod_ready  = 0;
     uint64_t m_va_inv_detail_scale  = 0;
+    uint64_t m_va_zone_info         = 0;
+    int  m_zone_wait  = 0; // frames until the zone is asked again
+    int  m_zone_cars  = 0, m_zone_peds = 0;
+    bool m_zone_known = false;
     uint64_t m_va_cam_new_far_clip  = 0;
     uint64_t m_va_set_far_scaled    = 0;
 

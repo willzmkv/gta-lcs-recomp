@@ -1,6 +1,7 @@
 #include "game/lcs_distance.h"
 #include "game/lcs_flicker_probe.h"
 #include "game/frame_budget.h"
+#include "game/zone_population.h"
 #include "game/vehicle_despawn_policy.h"
 #include "game/lcs_world_hd.h"
 
@@ -54,6 +55,8 @@ constexpr uint64_t kGotRendererLodScaleRva    = 0x7f96d8ULL; // float CRenderer:
 constexpr uint64_t kGotDrawLodDistRva         = 0x7f9350ULL; // float CDraw::ms_fLODDistance
 constexpr uint64_t kGotDrawFarClipRva         = 0x7f96e8ULL; // float CDraw::ms_fFarClipZ
 constexpr uint64_t kGotCarNumMultRva          = 0x7f9ae8ULL; // float CIniFile::CarNumberMultiplier
+constexpr uint64_t kGotTheZonesRva            = 0x7f9310ULL; // CTheZones* (pointer variable): +0x10 zones, +0x18 zone infos
+constexpr uint64_t kGetZoneInfoTimeOfDayRva   = 0x380a60ULL; // CTheZones::GetZoneInfoForTimeOfDay(const CVector*, CZoneInfo*)
 constexpr uint64_t kGotPedNumMultRva          = 0x7f9ae0ULL; // float CIniFile::PedNumberMultiplier
 constexpr uint64_t kGotMaxCarsInUseRva        = 0x7faeb8ULL; // uint32_t CCarCtrl::MaxNumberOfCarsInUse
 
@@ -482,6 +485,7 @@ void LcsDistance::install(const lcs::cpu::ElfImage& image_game, lcs::cpu::Dynarm
     m_va_scaled_lod_ready  = base_va + 0x1880ULL; // uint64_t = scaled struct VA when ready, else 0
     m_va_cam_new_far_clip  = base_va + 0x1890ULL; // float = scaled far clip for RslCameraSetFarClipPlane
     m_va_set_far_scaled    = base_va + 0x1898ULL; // float = temp scaled clip in SetFarClipPlane hook
+    m_va_zone_info         = base_va + 0x1900ULL; // CZoneInfo (0x44 bytes) where the camera is
     m_va_inv_detail_scale  = base_va + 0x18a0ULL; // float[6] = {inv_scale, scale, prop_floor, min_raw, max_raw, min_eff}
 
     {
@@ -1640,6 +1644,25 @@ void LcsDistance::frame_time(double period_ms, int limit_fps, bool playing) {
 
 float LcsDistance::frame_budget() const { return g_frame_budget.value(); }
 
+// Car and pedestrian densities the game's scripts gave the zone the camera is in, for the time of day.
+void LcsDistance::update_zone_info() {
+    if (m_zone_wait-- > 0) return;
+    m_zone_wait = 30; // frames
+    auto* cpu = lcs::cpu::DynarmicCore::current();
+    const auto* zones = deref_got<uint64_t>(m_load_bias, kGotTheZonesRva);
+    const uint64_t cam = *reinterpret_cast<const uint64_t*>(m_load_bias + kGotCameraRva);
+    if (!cpu || !cam || !zones || !*zones) return;
+    if (!*reinterpret_cast<const uint64_t*>(*zones + 0x10ULL) || !*reinterpret_cast<const uint64_t*>(*zones + 0x18ULL)) return;
+    cpu->call_nested(m_load_bias + kGetZoneInfoTimeOfDayRva, {*zones, cam + 0x30ULL, m_va_zone_info});
+    const auto* info = reinterpret_cast<const uint16_t*>(m_va_zone_info);
+    const int cars = info[0], peds = info[0x2c / 2];
+    m_zone_known = cars <= 1000 && peds <= 1000 && cars + peds > 0;
+    if (static const bool s_log = std::getenv("LCS_DIAG_ZONE_POP") != nullptr; s_log && (cars != m_zone_cars || peds != m_zone_peds))
+        std::cout << "[ZonePop] zone cars=" << cars << " peds=" << peds << "\n";
+    m_zone_cars = cars;
+    m_zone_peds = peds;
+}
+
 void LcsDistance::sync_settings_now() {
     if (!m_installed) return;
 
@@ -1693,7 +1716,10 @@ void LcsDistance::sync_settings_now() {
         base.PedDist                    *= detail_scale;
         base.PedFadeDist                *= detail_scale;
 
+        const int original_peds = base.MaxPeds;
         base.MaxPeds       = static_cast<int32_t>(std::clamp(std::lround(base.MaxPeds * ped_scale * 1.40f), 8L, 84L));
+        update_zone_info();
+        if (m_zone_known) base.MaxPeds = zone_ped_limit(base.MaxPeds, original_peds, m_zone_cars, m_zone_peds, ped_scale);
         base.MaxRandomCars = static_cast<int32_t>(std::clamp(std::lround(base.MaxRandomCars * traffic_scale * 1.50f), 4L, 56L));
         base.MaxParkedCars = static_cast<int32_t>(std::clamp(std::lround(base.MaxParkedCars * traffic_scale * 1.25f), 2L, 32L));
 
