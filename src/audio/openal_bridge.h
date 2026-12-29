@@ -160,6 +160,9 @@ public:
     // false. Sounds started meanwhile (the menu's) play. The game is not told, so its radio does not skip a track.
     void hold_sources(bool hold);
     void al_source_stop(uint32_t source);
+    // One sound of ours, outside the game's sources: 16 bits, one channel, in the middle. A new one replaces it.
+    void play_clip(std::vector<int16_t> samples, uint32_t rate, float gain);
+    void stop_clip();
     void al_source_queue_buffers(uint32_t source, int nb, const uint32_t* buffers);
     void al_source_unqueue_buffers(uint32_t source, int nb, uint32_t* buffers);
     void al_get_source_i(uint32_t source, int param, int* value);
@@ -176,6 +179,11 @@ private:
     std::unordered_map<uint32_t, ALSource> m_sources;
     std::vector<ALFadeTail> m_fade_tails;
     ALListener m_listener;
+    std::vector<int16_t> m_clip;
+    double m_clip_at = 0.0; // in its samples
+    uint32_t m_clip_rate = 44100;
+    float m_clip_gain = 1.0f;
+    bool m_held = false;
 
     bool is_mono_sfx_source(const ALSource& src) const;
     void enqueue_fade_tail(const ALSource& src);

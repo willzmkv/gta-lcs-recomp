@@ -101,6 +101,7 @@ struct RuntimeSettings {
     int prompt_style = 0;         // 0 = Kenney's icons, 1 = classic, drawn by the port
     int driveby_rate = 1;         // guns fired from a vehicle: 0 = the PS2's pace, 1 = the gun's own rate
     int dismemberment = 1;        // 1 = heads and limbs come off (lcs_gore.h)
+    int executions = 1;           // 1 = Manhunt executions from behind, with the player's own mod files (lcs_execution.h)
 
     // Enhancements
     int skip_intro = 0;           // 0 = Off, 1 = On

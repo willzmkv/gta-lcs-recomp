@@ -13,6 +13,7 @@
 #include "cpu/dynarmic_core.h"
 #include "cpu/elf_loader.h"
 #include "game/gore_math.h"
+#include "game/lcs_execution.h"
 #include "graphics/gfx_backend.h"
 #include "settings/settings.h"
 
@@ -68,6 +69,67 @@ uint64_t g_find_player = 0;
 uint64_t g_ground_thunk = 0;                       // FindGroundZFor3DCoord with its float in w0
 uint64_t g_inflict_hooked = 0, g_remove_hooked = 0; // the stubs: the game's function with the hook before it
 
+} // namespace
+
+namespace gore {
+uint8_t owner_of(uint64_t ped) {
+    const uint64_t var = rd<uint64_t>(g_bias + kGotPedPoolRva);
+    const uint64_t pool = var ? rd<uint64_t>(var) : 0;
+    if (!pool) return 0;
+    const uint64_t entries = rd<uint64_t>(pool), flags = rd<uint64_t>(pool + 8);
+    const uint64_t i = (ped - entries) / kPedStride;
+    return ped >= entries && i < rd<uint32_t>(pool + 0x10) ? rd<uint8_t>(flags + i) : 0;
+}
+
+// RslTAnimTree: +0x04 count, +0x48 the world matrices (16 floats each), +0x58 the nodes.
+float* skeleton_of(uint64_t ped, Skeleton& s) {
+    const uint64_t clump = rd<uint64_t>(ped + kClumpOff);
+    const uint64_t tree = clump ? g_cpu->call_nested(g_tree_of, {clump}) : 0;
+    if (!tree || !s.read(rd<const uint8_t*>(tree + 0x58), rd<int32_t>(tree + 4))) return nullptr;
+    return rd<float*>(tree + 0x48);
+}
+
+void blood(Vec at, Vec direction) {
+    alignas(16) const float p[4] = {at.x, at.y, at.z, 0}, d[4] = {direction.x, direction.y, direction.z, 0};
+    g_cpu->call_nested_f(g_particle, {kBloodSpurt, reinterpret_cast<uint64_t>(p), reinterpret_cast<uint64_t>(d), 0, 0, 0, 0, 0},
+                         {0.0f});
+}
+
+// A stain on the ground, as the game's own under a bleeding ped (CPed::ProcessControl, 0x41f854).
+void stain(Vec at, float size) {
+    const uint64_t var = rd<uint64_t>(g_bias + kGotBloodTextureRva);
+    if (!var || !rd<uint64_t>(var)) return;
+    alignas(16) const float p[4] = {at.x, at.y, at.z + 1.0f, 0};
+    g_cpu->call_nested_f(g_shadow, {1, rd<uint64_t>(var), reinterpret_cast<uint64_t>(p), 255, 255, 0, 0, 30000},
+                         {size, 0.0f, 0.0f, -size, 4.0f, 1.0f});
+}
+
+void write_stub(uint8_t* stub, uint64_t pre, uint64_t orig) {
+    // pre(x0..x5), then the game's function with its own arguments (x0..x5, s0).
+    static constexpr uint32_t kStub[14] = {
+        0xa9bb7bfdu, // 0x00: stp x29, x30, [sp, #-0x50]!
+        0xa90107e0u, // 0x04: stp x0, x1, [sp, #0x10]
+        0xa9020fe2u, // 0x08: stp x2, x3, [sp, #0x20]
+        0xa90317e4u, // 0x0c: stp x4, x5, [sp, #0x30]
+        0x3d8013e0u, // 0x10: str q0, [sp, #0x40]
+        0x58000170u, // 0x14: ldr x16, #0x40 (pre)
+        0xd63f0200u, // 0x18: blr x16
+        0x3dc013e0u, // 0x1c: ldr q0, [sp, #0x40]
+        0xa94317e4u, // 0x20: ldp x4, x5, [sp, #0x30]
+        0xa9420fe2u, // 0x24: ldp x2, x3, [sp, #0x20]
+        0xa94107e0u, // 0x28: ldp x0, x1, [sp, #0x10]
+        0xa8c57bfdu, // 0x2c: ldp x29, x30, [sp], #0x50
+        0x580000d0u, // 0x30: ldr x16, #0x48 (orig)
+        0xd61f0200u, // 0x34: br x16
+    };
+    const uint64_t literals[2] = {pre, orig};
+    std::memcpy(stub, kStub, sizeof(kStub));
+    std::memcpy(stub + 0x40, literals, sizeof(literals));
+}
+} // namespace gore
+
+namespace {
+
 // Game thread only from here on.
 std::minstd_rand g_random{20051024u}; // the game's own random numbers stay as they are
 float roll(float lo, float hi) { return std::uniform_real_distribution<float>(lo, hi)(g_random); }
@@ -110,15 +172,6 @@ bool dying(uint64_t ped) {
     return state == 0x36u || state == 0x37u;
 }
 
-uint8_t owner_of(uint64_t ped) {
-    const uint64_t var = rd<uint64_t>(g_bias + kGotPedPoolRva);
-    const uint64_t pool = var ? rd<uint64_t>(var) : 0;
-    if (!pool) return 0;
-    const uint64_t entries = rd<uint64_t>(pool), flags = rd<uint64_t>(pool + 8);
-    const uint64_t i = (ped - entries) / kPedStride;
-    return ped >= entries && i < rd<uint32_t>(pool + 0x10) ? rd<uint8_t>(flags + i) : 0;
-}
-
 // LCS_DIAG_GORE=weapon:piece,...: one deadly hit after another through CPed::InflictDamage, on people put in front of
 // the player; each result goes to the log, with a picture in scratch/.
 struct Test {
@@ -149,29 +202,6 @@ Body& body_of(uint64_t ped) {
     return b;
 }
 
-// RslTAnimTree: +0x04 count, +0x48 the world matrices (16 floats each), +0x58 the nodes.
-float* read_skeleton(uint64_t ped, Skeleton& s) {
-    const uint64_t clump = rd<uint64_t>(ped + kClumpOff);
-    const uint64_t tree = clump ? g_cpu->call_nested(g_tree_of, {clump}) : 0;
-    if (!tree || !s.read(rd<const uint8_t*>(tree + 0x58), rd<int32_t>(tree + 4))) return nullptr;
-    return rd<float*>(tree + 0x48);
-}
-
-void blood(Vec at, Vec direction) {
-    alignas(16) const float p[4] = {at.x, at.y, at.z, 0}, d[4] = {direction.x, direction.y, direction.z, 0};
-    g_cpu->call_nested_f(g_particle, {kBloodSpurt, reinterpret_cast<uint64_t>(p), reinterpret_cast<uint64_t>(d), 0, 0, 0, 0, 0},
-                         {0.0f});
-}
-
-// A stain on the ground, as the game's own under a bleeding ped (CPed::ProcessControl, 0x41f854).
-void stain(Vec at, float size) {
-    const uint64_t var = rd<uint64_t>(g_bias + kGotBloodTextureRva);
-    if (!var || !rd<uint64_t>(var)) return;
-    alignas(16) const float p[4] = {at.x, at.y, at.z + 1.0f, 0};
-    g_cpu->call_nested_f(g_shadow, {1, rd<uint64_t>(var), reinterpret_cast<uint64_t>(p), 255, 255, 0, 0, 30000},
-                         {size, 0.0f, 0.0f, -size, 4.0f, 1.0f});
-}
-
 // The part's bones as they are now, and its way from there: thrown away from the shot, turning, to lie flat.
 void take_off(uint64_t ped, int node, const Hit& hit) {
     const bool blade = is_blade(hit.weapon), blast = !blade && !is_gun(hit.weapon);
@@ -179,7 +209,7 @@ void take_off(uint64_t ped, int node, const Hit& hit) {
     for (const Part& p : body.parts)
         if (p.node == node) return;
     Skeleton s;
-    const float* m = bone_of(node) >= 0 ? read_skeleton(ped, s) : nullptr;
+    const float* m = bone_of(node) >= 0 ? skeleton_of(ped, s) : nullptr;
     const int root = m ? s.index(bone_of(node)) : -1;
     if (root < 0) return;
     const Vec centre = position(ped);
@@ -305,7 +335,7 @@ void test_step(uint64_t ped) {
     const Vec old = position(ped);
     const Vec at = position(player) + forward * (2.0f + 2.4f * static_cast<float>(t.next / 2 % 3)) + right * (t.next % 2 ? 2.2f : -2.2f);
     Skeleton s;
-    float* m = read_skeleton(ped, s);
+    float* m = skeleton_of(ped, s);
     if (!m || length(vec_at(m + 12) - old) > 3.0f) return; // not drawn yet
     for (int i = 0; i < s.count; ++i) put_vec(m + i * 16 + 12, vec_at(m + i * 16 + 12) + at - old);
     put_vec(reinterpret_cast<float*>(ped + kPosOff), at);
@@ -320,6 +350,7 @@ void test_step(uint64_t ped) {
 
 void on_pre_render(uint64_t ped) {
     if (!g_test.cases.empty()) test_step(ped);
+    const bool executed = execution::pose(ped); // the bones as they are shown, for the blood below
     if (g_bodies.empty()) return;
     Body* body = known(ped);
     if (!body) return;
@@ -328,7 +359,7 @@ void on_pre_render(uint64_t ped) {
         return;
     }
     const uint32_t time = now();
-    if (!dying(ped)) {
+    if (!dying(ped) && !executed) {
         if (!body->parts.empty() && time - body->parts.front().since > 1000u) g_bodies.erase(ped); // revived: whole again
         return;
     }
@@ -343,7 +374,7 @@ void on_pre_render(uint64_t ped) {
     if (!body || body->parts.empty()) return;
     // the stumps bleed for five seconds, less and less
     Skeleton s;
-    const float* m = time - body->spurt >= 66u && time - body->parts.back().since < 5000u ? read_skeleton(ped, s) : nullptr;
+    const float* m = time - body->spurt >= 66u && time - body->parts.back().since < 5000u ? skeleton_of(ped, s) : nullptr;
     if (m) {
         body->spurt = time;
         for (const Part& p : body->parts) {
@@ -371,10 +402,12 @@ void shrink(float* matrix, Vec into) {
 
 void on_render(uint64_t ped) {
     static bool s_inside = false; // the nested draw of a part comes in here too
-    if (s_inside || g_bodies.empty() || !g_bodies.count(ped) || !on()) return;
+    if (s_inside) return;
+    execution::pose(ped);
+    if (g_bodies.empty() || !g_bodies.count(ped) || !on()) return;
     const Body* body = known(ped);
     Skeleton s;
-    float* m = body && !body->parts.empty() ? read_skeleton(ped, s) : nullptr;
+    float* m = body && !body->parts.empty() ? skeleton_of(ped, s) : nullptr;
     if (!m) return;
     const std::vector<float> kept(m, m + s.count * 16);
     for (const Part& p : body->parts) {
@@ -410,6 +443,13 @@ void on_render(uint64_t ped) {
 
 } // namespace
 
+void gore::take_head(uint64_t ped, bool burst) {
+    if (!on()) return;
+    Hit hit;
+    hit.weapon = burst ? 26 : 10; // as a rifle's, as the katana's
+    take_off(ped, kHead, hit);
+}
+
 void install_gore(const lcs::cpu::ElfImage& image_game, lcs::cpu::DynarmicCore& cpu) {
     g_cpu = &cpu;
     g_bias = image_game.get_load_bias();
@@ -433,23 +473,6 @@ void install_gore(const lcs::cpu::ElfImage& image_game, lcs::cpu::DynarmicCore& 
     std::memset(page, 0, 0x1000);
 
     auto& hle = lcs::cpu::HLEManager::instance();
-    // pre(x0..x5), then the game's function with its own arguments (x0..x5, s0).
-    static constexpr uint32_t kStub[14] = {
-        0xa9bb7bfdu, // 0x00: stp x29, x30, [sp, #-0x50]!
-        0xa90107e0u, // 0x04: stp x0, x1, [sp, #0x10]
-        0xa9020fe2u, // 0x08: stp x2, x3, [sp, #0x20]
-        0xa90317e4u, // 0x0c: stp x4, x5, [sp, #0x30]
-        0x3d8013e0u, // 0x10: str q0, [sp, #0x40]
-        0x58000170u, // 0x14: ldr x16, #0x40 (pre)
-        0xd63f0200u, // 0x18: blr x16
-        0x3dc013e0u, // 0x1c: ldr q0, [sp, #0x40]
-        0xa94317e4u, // 0x20: ldp x4, x5, [sp, #0x30]
-        0xa9420fe2u, // 0x24: ldp x2, x3, [sp, #0x20]
-        0xa94107e0u, // 0x28: ldp x0, x1, [sp, #0x10]
-        0xa8c57bfdu, // 0x2c: ldp x29, x30, [sp], #0x50
-        0x580000d0u, // 0x30: ldr x16, #0x48 (orig)
-        0xd61f0200u, // 0x34: br x16
-    };
     // ground(x0, s0..s2) with the float it returns in w0 too: a nested call gives back x0 only.
     static constexpr uint32_t kGroundThunk[6] = {
         0xa9bf7bfdu, // 0x00: stp x29, x30, [sp, #-0x10]!
@@ -478,9 +501,7 @@ void install_gore(const lcs::cpu::ElfImage& image_game, lcs::cpu::DynarmicCore& 
             }
     for (size_t i = 0; i < std::size(hooks); ++i) {
         uint8_t* stub = page + i * 0x60;
-        const uint64_t literals[2] = {hooks[i].pre, hooks[i].orig};
-        std::memcpy(stub, kStub, sizeof(kStub));
-        std::memcpy(stub + 0x40, literals, sizeof(literals));
+        write_stub(stub, hooks[i].pre, hooks[i].orig);
         const uint64_t target = reinterpret_cast<uint64_t>(stub);
         for (const uint64_t rva : hooks[i].slots) {
             void* slot = reinterpret_cast<void*>(g_bias + rva);

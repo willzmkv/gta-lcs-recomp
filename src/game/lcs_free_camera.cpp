@@ -1,5 +1,7 @@
 #include "game/lcs_free_camera.h"
 
+#include "game/lcs_execution.h"
+
 #include "cpu/callbacks.h"
 #include "cpu/dynarmic_core.h"
 #include "cpu/elf_loader.h"
@@ -43,6 +45,8 @@ struct State {
     uint64_t orig_calc_derived = 0;
     bool placed = false;        // the pose is ours (taken from the game's camera when the flight began)
     bool was_flying = false;
+    bool shot = false;          // an execution's camera, this frame
+    float shot_fov = 70.0f;
     Pose pose;
     float fov = 70.0f;
 };
@@ -77,6 +81,24 @@ void write_matrix() {
     std::memcpy(vec(kPos), pos, sizeof(pos));
 }
 
+// A fixed camera, looking at a point; the roll turns it clockwise seen from behind.
+void write_shot(const execution::Shot& s) {
+    const float d[3] = {s.look[0] - s.pos[0], s.look[1] - s.pos[1], s.look[2] - s.pos[2]};
+    const float n = std::max(1e-4f, std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]));
+    const float front[3] = {d[0] / n, d[1] / n, d[2] / n};
+    const float h = std::max(1e-4f, std::sqrt(front[0] * front[0] + front[1] * front[1]));
+    const float side[3] = {front[1] / h, -front[0] / h, 0.0f}; // to the right
+    const float top[3] = {side[1] * front[2], -side[0] * front[2], side[0] * front[1] - side[1] * front[0]};
+    const float c = std::cos(s.roll * 0.0174533f), r = std::sin(s.roll * 0.0174533f);
+    const float up[3] = {top[0] * c + side[0] * r, top[1] * c + side[1] * r, top[2] * c + side[2] * r};
+    const float right[3] = {up[1] * front[2] - up[2] * front[1], up[2] * front[0] - up[0] * front[2],
+                            up[0] * front[1] - up[1] * front[0]};
+    std::memcpy(vec(kRight), right, sizeof(right));
+    std::memcpy(vec(kFront), front, sizeof(front));
+    std::memcpy(vec(kUp), up, sizeof(up));
+    std::memcpy(vec(kPos), s.pos, sizeof(s.pos));
+}
+
 float stick(int axis) {
     const float v = lcs::input::InputSystem::instance().get_pad_axis(0, axis);
     return std::abs(v) < kDeadZone ? 0.0f : std::copysign((std::abs(v) - kDeadZone) / (1.0f - kDeadZone), v);
@@ -96,7 +118,12 @@ void install(const lcs::cpu::ElfImage& image_game, lcs::cpu::DynarmicCore& cpu) 
     const uint64_t hook = lcs::cpu::HLEManager::instance().register_function(
         "__pc_free_camera", [](const uint64_t* args) -> uint64_t {
             const uint64_t self = args[0];
-            if (flying()) {
+            execution::Shot shot;
+            g.shot = execution::frame(shot);
+            if (g.shot) {
+                g.shot_fov = shot.fov;
+                write_shot(shot);
+            } else if (flying()) {
                 if (!g.placed) take_game_camera();
                 write_matrix();
             } else {
@@ -176,7 +203,7 @@ void frame(float look_turn, float look_tilt, float dt, bool hold) {
     g.pose.z += (sp * forward + rise) * step;
 }
 
-float field_of_view(float game_fov) { return flying() && g.placed ? g.fov : game_fov; }
+float field_of_view(float game_fov) { return g.shot ? g.shot_fov : flying() && g.placed ? g.fov : game_fov; }
 
 Pose pose() { return g.pose; }
 

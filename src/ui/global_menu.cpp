@@ -2832,6 +2832,8 @@ namespace ui
                 }
                 toggleRow("##gore", "Desmembramento", cfg.dismemberment,
                           "DESMEMBRAMENTO", "Cabeças e membros são arrancados de quem morre por um tiro ali, uma lâmina ou uma explosão, e ficam onde caírem. Desligado: como no jogo original, em que só as cabeças somem.");
+                toggleRow("##exec", "Execuções", cfg.executions,
+                          "EXECUÇÕES", "De perto e por trás de alguém desprevenido, com uma arma na mão, o botão de atacar executa a pessoa. Quanto mais tempo atrás dela, mais violento: a partir de 2 e de 5 segundos. Precisa das pastas manhunt e manhunt2 do mod Ultra Violence em modloader/.");
                 section("INICIALIZAÇÃO");
                 toggleRow("##skip", "Pular vídeos de introdução", cfg.skip_intro,
                           "PULAR INTRODUÇÃO", "Inicia o jogo diretamente na tela principal sem exibir os vídeos de abertura.");

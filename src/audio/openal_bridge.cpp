@@ -445,8 +445,22 @@ void OpenALBridge::al_source_pause(uint32_t source) {
     it->second.state = AL_PAUSED;
 }
 
+void OpenALBridge::play_clip(std::vector<int16_t> samples, uint32_t rate, float gain) {
+    std::lock_guard<std::recursive_mutex> lock(m_mutex);
+    m_clip = std::move(samples);
+    m_clip_at = 0.0;
+    m_clip_rate = rate;
+    m_clip_gain = gain;
+}
+
+void OpenALBridge::stop_clip() {
+    std::lock_guard<std::recursive_mutex> lock(m_mutex);
+    m_clip.clear();
+}
+
 void OpenALBridge::hold_sources(bool hold) {
     std::lock_guard<std::recursive_mutex> lock(m_mutex);
+    m_held = hold;
     constexpr size_t kFadeInFrames = 441;
     for (auto& [id, src] : m_sources) {
         if (hold && src.state == AL_PLAYING && !src.held) {
@@ -932,6 +946,18 @@ void OpenALBridge::mix_samples(int16_t* out_interleaved, size_t frame_count, uin
         } else {
             ++tail_it;
         }
+    }
+
+    if (!m_clip.empty() && !m_held) {
+        const double step = static_cast<double>(m_clip_rate) / out_rate;
+        for (size_t i = 0; i < frame_count && m_clip_at + 1.0 < static_cast<double>(m_clip.size()); ++i, m_clip_at += step) {
+            const size_t n = static_cast<size_t>(m_clip_at);
+            const float f = static_cast<float>(m_clip_at - static_cast<double>(n));
+            const float v = (m_clip[n] * (1.0f - f) + m_clip[n + 1] * f) * m_clip_gain;
+            acc_l[i] += v;
+            acc_r[i] += v;
+        }
+        if (m_clip_at + 1.0 >= static_cast<double>(m_clip.size())) m_clip.clear();
     }
 
     // Master listener gain and soft-knee limiter (prevents harsh digital clipping/distortion)

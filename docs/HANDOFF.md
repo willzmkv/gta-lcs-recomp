@@ -46,6 +46,19 @@ HD World custa de 2 a 3 ms, e `0f025d5` recupera cerca de 1. Uma multidão de 85
 Controles ligados ao PC mexem na câmera mesmo com a janela oculta: para medir, passe `SDL_GAMEPAD_IGNORE_DEVICES`,
 `SDL_JOYSTICK_BLACKLIST_DEVICES` (os dois com `0xVID/0xPID`) e `SDL_JOYSTICK_HIDAPI=0`.
 
+### Execuções (branch `exp/dismemberment`, fora da 1.0.0)
+
+`src/game/lcs_execution.cpp` (o jogo) e `src/game/execution_data.h` (os formatos, com teste). Opção `enhance.executions`,
+ligada por padrão, sem efeito quando não há as pastas do mod em `modloader/`. **Nada do mod entra no repositório.**
+
+- Os ossos do San Andreas e do LCS têm os mesmos números e eixos (só os dedos dos pés mudam): a pose é a rotação da
+  animação sobre os comprimentos dos ossos do próprio personagem, escrita logo antes de ele ser desenhado.
+- Início: gancho em `CPlayerPed::ProcessPlayerWeapon`. Câmeras: gancho da câmera livre, com o plano próximo em 0,1 m
+  (o de 0,9 m do jogo cortava as cabeças). Som: `OpenALBridge::play_clip`. Morte: `CPed::InflictDamage` no fim.
+- Conferido no Vulkan pelo `LCS_DIAG_EXEC`: armas 3, 5, 6, 7, 8, 10, 11, 17, 19 e 22. Falta: testemunhas e nível de
+  procurado, clarão do tiro, gasto de munição, execuções de salto, armas do Manhunt que não existem no LCS (saco,
+  arame, besta) e o ajuste fino das mãos (`.hands`).
+
 ### Desmembramento (branch `exp/dismemberment`, fora da 1.0.0)
 
 `enhance.dismemberment`, ligado por padrão (pedido do usuário): `src/game/lcs_gore.cpp` e `gore_math.h`, no método do VCS (`vcs_gore.cpp`).
