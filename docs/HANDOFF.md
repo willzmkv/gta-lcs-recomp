@@ -23,14 +23,19 @@
 | FSR 3.1 e 4.1 em D3D12 | `c14d6cf` | só pelo Proton, com janela oculta |
 | Versão 1.0.0 e notas ([NOTAS_1.0.0.md](NOTAS_1.0.0.md)) | `dd3c1ce` | |
 | Estimativa do launcher com o FSR | `3d2ac27` | |
+| Instrução de mirar a câmera mostrava Espaço | `304db83` | por captura no rig; os botões de controle só por teste unitário |
+| Fundos dos textos pretos, faixa das legendas, cores e rolagem dos menus | `6828da0` | por capturas; arrastar a rolagem não foi testado |
+| Modo de câmera (V) gravado a pé e em veículo | `3767960` | no rig, com `CCamera::Init` e reabrindo o jogo; entrar em apartamento não foi testado |
 
 Decisões do usuário que não devem ser desfeitas:
 
 - O freio de mão da moto deve permitir cavalo de pau, mas a moto não pode "deslizar loucamente", como no primeiro código.
 - O jogo guarda de propósito os dois últimos carros usados: eles ficam, só que com o motor desligado.
+- Balões, avisos, contador de FPS e caixas do mapa: preto simples, sem borda e sem linha carmim.
+- O modo de câmera escolhido com V vale até o próximo V.
 
 Em `3d2ac27` o GitHub Actions passou inteiro, com MSVC, e os 4 pacotes não têm arquivo do jogo. Os 20 testes unitários
-passaram em `c14d6cf`. O pacote Linux montado localmente foi extraído numa pasta limpa e compilou o jogo.
+passaram em `3767960`. O pacote Linux montado localmente foi extraído numa pasta limpa e compilou o jogo.
 
 ### Próximos passos
 
