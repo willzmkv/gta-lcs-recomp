@@ -100,7 +100,7 @@ struct RuntimeSettings {
     int button_prompts = 1;       // 1 = Auto, 2 = PlayStation, 3 = Xbox, 4 = Keyboard
     int prompt_style = 0;         // 0 = Kenney's icons, 1 = classic, drawn by the port
     int driveby_rate = 1;         // guns fired from a vehicle: 0 = the PS2's pace, 1 = the gun's own rate
-    int dismemberment = 0;        // 1 = heads and limbs come off (lcs_gore.h)
+    int dismemberment = 1;        // 1 = heads and limbs come off (lcs_gore.h)
 
     // Enhancements
     int skip_intro = 0;           // 0 = Off, 1 = On

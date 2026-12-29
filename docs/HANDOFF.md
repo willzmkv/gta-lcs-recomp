@@ -48,7 +48,7 @@ Controles ligados ao PC mexem na câmera mesmo com a janela oculta: para medir, 
 
 ### Desmembramento (branch `exp/dismemberment`, fora da 1.0.0)
 
-`enhance.dismemberment`, desligado por padrão: `src/game/lcs_gore.cpp` e `gore_math.h`, no método do VCS (`vcs_gore.cpp`).
+`enhance.dismemberment`, ligado por padrão (pedido do usuário): `src/game/lcs_gore.cpp` e `gore_math.h`, no método do VCS (`vcs_gore.cpp`).
 O pedestre é desenhado duas vezes, com os ossos do membro encolhidos em uma e todos os outros na outra. Os hooks entram antes
 de `CPed::InflictDamage`, `RemoveBodyPart`, `PreRender` (só vtables) e `CEntity::Render`; os endereços e campos estão no código.
 

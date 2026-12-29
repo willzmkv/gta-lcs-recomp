@@ -214,6 +214,10 @@ namespace ui
         }
 
         // Layout unit helpers (1920x1080 reference space + user font accessibility scale)
+        // The settings' and the trainer's lists: from under the tabs to above the footer, so that few options are out of
+        // sight even with large text.
+        constexpr float kListTop = 160.0f, kListBottom = 976.0f, kListRow = 52.0f;
+
         struct Layout
         {
             float sw = 1920.0f;
@@ -2233,8 +2237,8 @@ namespace ui
             ImGui::PopFont();
             drawPromptCluster(dl, L, plat, deviceTokenForAction(plat, "E"), px + L.u(6.0f), pillY + pillH * 0.5f, false, fadeA);
 
-            const float listTop = L.u(196.0f);
-            const float listH = L.u(856.0f) - listTop;
+            const float listTop = L.u(kListTop);
+            const float listH = L.u(kListBottom) - listTop;
 
             // Special Sub-Tab 0: ESQUEMA DE CONTROLE (Reference Image 7)
             if (g_cfgSubTab == 0)
@@ -2553,7 +2557,7 @@ namespace ui
             auto &cfg = lcs::settings::get();
             bool dirty = false;
             int rowIdx = 0;
-            const float rowH = L.rf(64.0f);
+            const float rowH = L.rf(kListRow);
             std::string activeTitle = ui::loc::tx("CONFIGURAÇÕES");
             std::string activeDesc = ui::loc::tx("Use as setas ou o mouse para ajustar. Alterações são salvas automaticamente.");
 
@@ -3133,7 +3137,7 @@ namespace ui
 
             // Bottom-left row counter ("1  /  7")
             if (g_cfgLastRows > 0)
-                drawCounter(dl, L, leftX, L.u(880.0f), std::clamp(g_cfgRow + 1, 1, g_cfgLastRows), g_cfgLastRows, fadeA);
+                drawCounter(dl, L, leftX, L.u(kListBottom + 24.0f), std::clamp(g_cfgRow + 1, 1, g_cfgLastRows), g_cfgLastRows, fadeA);
 
             // Right: the selected row's title over a crimson rule, and its description
             ImGui::PushFont(fontCondensed(), L.uf(32.0f));
@@ -3321,8 +3325,8 @@ namespace ui
             ImGui::PopFont();
             drawPromptCluster(dl, L, plat, deviceTokenForAction(plat, "E"), px + L.u(6.0f), pillY + pillH * 0.5f, false, fadeA);
 
-            const float listTop = L.u(196.0f);
-            const float listH = L.u(856.0f) - listTop;
+            const float listTop = L.u(kListTop);
+            const float listH = L.u(kListBottom) - listTop;
             const float leftX = L.ux(32.0f) + slideOff;
             const float leftW = L.u(936.0f);
             const float divX = leftX + leftW + L.u(14.0f);
@@ -3359,7 +3363,7 @@ namespace ui
 
             auto &tr = lcs::game::LCSTrainer::instance();
             int rowIdx = 0;
-            const float rowH = L.rf(64.0f);
+            const float rowH = L.rf(kListRow);
             std::string activeTitle = "LCS TRAINER";
             std::string activeDesc = ui::loc::tx("Os códigos do jogo original, sem digitar.");
 
@@ -3612,7 +3616,7 @@ namespace ui
             drawListTrack(dl, L, "##trainer_track", divX, listTop, listH, listScroll, listMax, g_trainerDrag, fadeA);
 
             if (g_trainerLastRows > 0)
-                drawCounter(dl, L, leftX, L.u(880.0f), std::clamp(g_trainerRow + 1, 1, g_trainerLastRows), g_trainerLastRows, fadeA);
+                drawCounter(dl, L, leftX, L.u(kListBottom + 24.0f), std::clamp(g_trainerRow + 1, 1, g_trainerLastRows), g_trainerLastRows, fadeA);
 
             ImGui::PushFont(fontCondensed(), L.uf(32.0f));
             dl->AddText(nullptr, 0.0f, ImVec2(descX, listTop), u32(kWhite, fadeA), upperUtf8(activeTitle.c_str()).c_str(), nullptr, descW);
