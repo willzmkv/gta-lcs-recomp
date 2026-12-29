@@ -84,7 +84,8 @@ constexpr Style kStyles[] = {
 
 lcs::cpu::DynarmicCore* g_cpu = nullptr;
 uint64_t g_get_pad = 0, g_get_target = 0, g_wanted = 0, g_is_gang = 0, g_objective = 0, g_move_state = 0, g_weapon_info = 0,
-         g_shot_effects = 0, g_register_event = 0, g_reload = 0, g_play_sound = 0;
+         g_shot_effects = 0, g_register_event = 0, g_reload = 0, g_play_sound = 0,
+         g_stop_aiming = 0, g_stop_attack = 0, g_reset_anim = 0;
 uint64_t g_bias = 0, g_time_ms = 0, g_find_player = 0, g_inflict = 0, g_set_near = 0, g_line_thunk = 0;
 std::minstd_rand g_random{20031120u};
 
@@ -350,6 +351,13 @@ void choose_camera(const Game& game, const std::string& section, const Place& pl
     if (best <= 0) g_run.cuts.clear(); // walls all round: the game's own camera
 }
 
+// The pad goes off in the middle of the game's own aiming and attack: without this the arm stays up afterwards.
+void arms_down(uint64_t player) {
+    g_cpu->call_nested(g_stop_attack, {player});
+    g_cpu->call_nested(g_stop_aiming, {player});
+    g_cpu->call_nested(g_reset_anim, {player}); // the raised arms of the long guns are an animation of their own
+}
+
 void choose_view(const moves::Move& move, const Place& place) {
     g_run.cuts.clear();
     const unsigned first = g_random() % 6u;
@@ -401,6 +409,7 @@ bool start_own(uint64_t player, uint64_t victim, int level, uint64_t pad) {
     run.on = true;
     g_run = std::move(run);
     choose_view(*move, g_run.victim.place);
+    arms_down(player);
     if (pad) at<uint16_t>(pad + kPadDisabledOff) |= kPadOurs;
     return true;
 }
@@ -463,6 +472,7 @@ bool start(uint64_t player, uint64_t victim, int level, uint64_t pad) {
         lcs::audio::OpenALBridge::instance().play_clip(std::move(samples), rate,
                                                        track * static_cast<float>(lcs::settings::get().audio_sfx) * 0.01f);
     }
+    arms_down(player);
     if (pad) at<uint16_t>(pad + kPadDisabledOff) |= kPadOurs;
     return true;
 }
@@ -652,6 +662,7 @@ void run_frame(uint64_t player, Shot& shot, bool& has_shot) {
         r.killed = true;
         has_shot = false;
         put(player, r.attacker.place.out(r.attacker_end), r.attacker.place.axes.up);
+        arms_down(player);
         release_player();
         send_witnesses(player);
         const uint64_t event = at<uint32_t>(r.victim.ped + kTypeOff) == kTypeCop ? kEventShotCop : kEventShotPed;
@@ -820,7 +831,12 @@ void test_frame(uint64_t player) {
         };
         if (t.picture < kPictures && t01 >= kWhen[t.picture]) shoot();
         else if (t.picture == kPictures && !g_run.on) shoot(), t.at = time, s_length = 1000;
-        else if (t.picture == kPictures + 1 && time - t.at > 500) {
+        else if (t.picture == kPictures + 1 && time - t.at > 1500) {
+            shoot();
+            const uint64_t flags = at<uint64_t>(player + 0x1c0); // 0x8 points a gun, 0x80 aims, 0x100 puts the arm back
+            std::cout << "[Exec]   1.5 s after: player state " << at<uint32_t>(player + kStateOff) << ", aim flags " << std::hex << (flags & 0x188u)
+                      << std::dec << "\n";
+        } else if (t.picture == kPictures + 2 && time - t.at > 1700) {
             std::cout << "[Exec] case " << t.next << ": " << (s_ped && dying(s_ped) ? "dead" : "ALIVE") << ", rounds used " << t.ammo - at<int32_t>(weapon_slot(player) + 0xc) << ", wanted "
                       << at<int32_t>(player + kWantedLevelOff) << "\n" << std::flush;
             ++t.next, t.step = 0;
@@ -906,6 +922,8 @@ void install(const lcs::cpu::ElfImage& image_game, lcs::cpu::DynarmicCore& cpu) 
              {&g_weapon_info, "_ZN11CWeaponInfo13GetWeaponInfoE11eWeaponType"},
              {&g_shot_effects, "_Z23FireInstantHitParticlesiRK7CVectorS1_tP7CEntityRK9CVector2Dbb"},
              {&g_register_event, "_ZN10CEventList13RegisterEventE10eEventType12eEventEntityP7CEntityP4CPedi"},
+             {&g_stop_aiming, "_ZN10CPlayerPed17ClearWeaponTargetEv"}, {&g_stop_attack, "_ZN4CPed25ClearAttackByRemovingAnimEv"},
+             {&g_reset_anim, "_ZN4CPed19SetIdleAndResetAnimEv"},
              {&g_play_sound, "_ZN8cDMAudio11PlayOneShotEitf"}, {&g_reload, "_ZN7CWeapon6ReloadEv"}})
         found = (*address = image_game.find_symbol(name)) != 0 && found;
     if (!found || !g_time_ms || !g_find_player || !g_inflict || !g_set_near || !line || !at<uint64_t>(slot)) {
