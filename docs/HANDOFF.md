@@ -55,9 +55,20 @@ ligada por padrão, sem efeito quando não há as pastas do mod em `modloader/`.
   animação sobre os comprimentos dos ossos do próprio personagem, escrita logo antes de ele ser desenhado.
 - Início: gancho em `CPlayerPed::ProcessPlayerWeapon`. Câmeras: gancho da câmera livre, com o plano próximo em 0,1 m
   (o de 0,9 m do jogo cortava as cabeças). Som: `OpenALBridge::play_clip`. Morte: `CPed::InflictDamage` no fim.
-- Conferido no Vulkan pelo `LCS_DIAG_EXEC`: armas 3, 5, 6, 7, 8, 10, 11, 17, 19 e 22. Falta: testemunhas e nível de
-  procurado, clarão do tiro, gasto de munição, execuções de salto, armas do Manhunt que não existem no LCS (saco,
-  arame, besta) e o ajuste fino das mãos (`.hands`).
+- Só começa com a mira segurada na vítima (`CPad::GetTarget`); quem está na mira por trás não levanta as mãos
+  (gancho em `CPed::ReactToPointGun`).
+- Testemunhas: até 12, a 15 m, com linha de visão, param e assistem (`mh2watch.ifp`); depois gangues atacam, os outros
+  fogem, um policial entre elas dá uma estrela. O crime e cada tiro entram na lista de eventos do jogo.
+- Cada tiro: `FireInstantHitParticles` (clarão, luz, fumaça) e uma bala a menos.
+- Mãos: `.hands` (`MHH2`/`MHH4`) diz onde cada mão segura; o alvo é corrigido pela diferença entre a vítima de lá e a
+  daqui, e o braço dobra até ele. A grossura do corpo (40 números no começo do arquivo) não é usada.
+- Conferido no Vulkan pelo `LCS_DIAG_EXEC`: armas 3, 5, 6, 7, 8, 10, 11, 17, 19, 22 e 26. Fora, por decisão do usuário:
+  saco, arame e outras armas que o LCS não tem. Falta: execuções de salto.
+
+### Agachar
+
+`src/game/lcs_crouch.cpp`: C, ou L3 no controle. O LCS tem toda a mecânica do Vice City; só `CPad::DuckJustDown` devolvia 0.
+Como no Vice City, agachado não se anda; correr, pular ou entrar num carro levanta. A tecla C deixou de olhar para trás a pé.
 
 ### Desmembramento (branch `exp/dismemberment`, fora da 1.0.0)
 
@@ -69,6 +80,7 @@ de `CPed::InflictDamage`, `RemoveBodyPart`, `PreRender` (só vtables) e `CEntity
   motosserra, granada, foguete, pistola no peito, soco; desligado, nenhuma parte é desenhada.
 - Explosão que mutila é a arma 12 (granada) ou 30 (foguete). A 39 não arranca nada, como no original.
 - Quem nunca foi desenhado tem os ossos na origem do mundo: fica inteiro.
+- Uma arma de fogo precisa de vários tiros no mesmo lugar (`hits_needed`); os dados em quem já caiu vêm de `CWeapon::DoBulletImpact`.
 - Não conferido: golpes dados jogando, pessoa reanimada pelo médico, vaga do pool reaproveitada, MSVC.
 - Limites: o corte tem cor de pele ou roupa; a parte some se o corpo sair da tela; a trajetória não vê paredes.
 
@@ -215,7 +227,7 @@ em 21:9 e o save pelo CD.
 
 - **Controles** (problema 20): controle físico passa por `InputSystem::remap_physical_pad` (SDL3 e
   XInput): no veículo (esquema moderno) só R2/L2 aceleram/freiam — Cross/Square não duplicam mais;
-  L3 = buzina, R3 = olhar para trás (todos os esquemas); Select/View/Touchpad = câmera (o jogo só
+  L3 = buzina (a pé, agachar), R3 = olhar para trás (todos os esquemas); Select/View/Touchpad = câmera (o jogo só
   lê Select no `ProcessSlowMode` de debug; `CCamera::CamControl` troca a câmera no D-pad ↑).
   Teclado: LMB atira do veículo/moto, M abre o mapa, V (câmera) agora funciona, C olha para trás,
   Tab/2 = L1 também a pé. Tela de controles sem promessas falsas. Medido com `LCS_DIAG_PADMAP`.

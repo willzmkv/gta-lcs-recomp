@@ -92,8 +92,8 @@ e gravadas no perfil de controles `gtalcs/controls.ini` a cada troca.
 | `enhance.prompts` | 1..4 | Ícones: auto, PlayStation, Xbox, teclado |
 | `enhance.prompt_style` | 0..1 | 0 = ícones Kenney (padrão); 1 = Clássico, desenhados pelo port |
 | `enhance.driveby_rate` | 0..1 | Tiro de dentro do veículo: 0 = ritmo do PS2 (múltiplos de 1/30 s: Uzi a cada 67 ms); 1 = cadência da própria arma (padrão; Uzi a cada 59 ms, no quadro seguinte) |
-| `enhance.dismemberment` | 0..1 | 1 = cabeça, braço ou perna sai de quem morre por um tiro ali, uma lâmina ou uma explosão (padrão); 0 = original, em que só a cabeça some |
-| `enhance.executions` | 0..1 | 1 = de perto e por trás de alguém desprevenido, com uma arma na mão, o botão de atacar faz uma execução do Manhunt (padrão); quem fica 2 s ou 5 s atrás da pessoa antes de atacar vê as mais violentas. Só funciona com as pastas `manhunt` e `manhunt2` do mod Ultra Violence (GTA San Andreas) dentro de `modloader/`; o port não traz nada delas |
+| `enhance.dismemberment` | 0..1 | 1 = cabeça, braço ou perna sai de quem morre por uma lâmina, uma explosão ou vários tiros no mesmo lugar, contando os dados no corpo caído: python e rifles de precisão 2, pistola 3, fuzis 4, submetralhadoras e metralhadoras 5, escopetas 8 chumbos (padrão); 0 = original, em que só a cabeça some |
+| `enhance.executions` | 0..1 | 1 = por trás de alguém desprevenido, mirar nessa pessoa e atacar de perto faz uma execução do Manhunt (padrão); mirar por 2 s ou 5 s antes de atacar mostra as mais violentas. Sem mirar, o ataque é o normal. Só funciona com as pastas `manhunt` e `manhunt2` do mod Ultra Violence (GTA San Andreas) dentro de `modloader/`; o port não traz nada delas |
 | `enhance.subtitle_font` | 0..1 | Original / Oswald |
 | `enhance.subtitle_outline`, `_size`, `_shadow`, `_background`, `_colour` | — | Estilo de legenda |
 | `ui.font_scale` | 90..140 | Escala da fonte dos menus |

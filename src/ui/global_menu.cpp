@@ -2337,7 +2337,7 @@ namespace ui
                 // InputSystem::remap_physical_pad, the CPad::UpdatePads hook in lcs_free_aim.cpp): the camera
                 // cycles on Select / View / V (lcs_free_aim.cpp hook 1b);
                 // weapons cycle on D-pad left/right; the controller has no direct map button (Start opens
-                // the menu); LCS has no crouch; in a vehicle the modern layout looks left / right on
+                // the menu); L3 crouches on foot; in a vehicle the modern layout looks left / right on
                 // L1 / R1, keeps radio on D-pad left / right, puts handbrake on Cross / A, and uses L3
                 // for horn + sub-missions (CPad::GetOddJobTrigger).
                 struct Callout { const char *lbl; const char *key; };
@@ -2370,7 +2370,7 @@ namespace ui
                      "A", "L3"},
                     // 4: Teclado & Mouse
                     {"M", "RMB", "SCROLL", "R", "SHIFT", "WASD",
-                     "ESC", "LMB", "F", "SPACE", "C", "MOUSE",
+                     "ESC", "LMB", "F", "SPACE", "MMB", "MOUSE",
                      "S", "W", "SPACE", "H", "Q / E", "V",
                      "LMB", "H"},
                 };
@@ -2396,7 +2396,7 @@ namespace ui
                 const int calloutPlat = schemeIndexToPromptPreset(g_schemePreset);
                 // On foot: the keyboard has a map key; on a controller that row shows the camera instead.
                 const Callout mapOrCamera = pk.map ? Callout{"MAPA", pk.map} : Callout{"CÂMERA", pk.camera};
-                const Callout cameraIfMap = pk.map ? Callout{"CÂMERA", pk.camera} : Callout{nullptr, nullptr};
+                const Callout cameraIfMap = pk.map ? Callout{"CÂMERA", pk.camera} : Callout{"AGACHAR", pk.horn}; // L3
 
                 Callout leftCalls[6];
                 Callout rightCalls[6];
@@ -2779,6 +2779,7 @@ namespace ui
                     keyRow("Correr", kb.sprint);
                     keyRow("Andar devagar", kb.walk);
                     keyRow("Pular (freio de mão no veículo)", kb.jump);
+                    keyRow("Agachar", kb.crouch);
                     keyRow("Entrar / sair do veículo", kb.enter_vehicle);
                     keyRow("Atirar", kb.fire);
                     keyRow("Mirar", kb.aim);
@@ -2831,9 +2832,9 @@ namespace ui
                              "CADÊNCIA DE TIRO EM VEÍCULOS", "Cadência das armas ao atirar de um veículo. Original: o ritmo do PlayStation 2, que rodava a 30 quadros por segundo. Real da arma: a cadência da própria arma, um pouco mais rápida.");
                 }
                 toggleRow("##gore", "Desmembramento", cfg.dismemberment,
-                          "DESMEMBRAMENTO", "Cabeças e membros são arrancados de quem morre por um tiro ali, uma lâmina ou uma explosão, e ficam onde caírem. Desligado: como no jogo original, em que só as cabeças somem.");
+                          "DESMEMBRAMENTO", "Cabeças e membros são arrancados por vários tiros no mesmo lugar, uma lâmina ou uma explosão, e ficam onde caírem. Desligado: como no jogo original, em que só as cabeças somem.");
                 toggleRow("##exec", "Execuções", cfg.executions,
-                          "EXECUÇÕES", "De perto e por trás de alguém desprevenido, com uma arma na mão, o botão de atacar executa a pessoa. Quanto mais tempo atrás dela, mais violento: a partir de 2 e de 5 segundos. Precisa das pastas manhunt e manhunt2 do mod Ultra Violence em modloader/.");
+                          "EXECUÇÕES", "Por trás de alguém desprevenido, segure a mira nessa pessoa e aperte atacar, de perto, para executá-la. Quanto mais tempo mirando, mais violento: a partir de 2 e de 5 segundos. Sem mirar, o ataque é o normal. Precisa das pastas manhunt e manhunt2 do mod Ultra Violence em modloader/.");
                 section("INICIALIZAÇÃO");
                 toggleRow("##skip", "Pular vídeos de introdução", cfg.skip_intro,
                           "PULAR INTRODUÇÃO", "Inicia o jogo diretamente na tela principal sem exibir os vídeos de abertura.");
