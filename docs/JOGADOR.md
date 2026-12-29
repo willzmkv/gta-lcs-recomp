@@ -12,7 +12,7 @@ O QUE VOCÊ PRECISA
 - 8 GB de memória.
 - Cerca de 6 GB livres no disco do jogo e mais 8 GB no disco do Windows se o compilador da Microsoft
   ainda não estiver instalado.
-- Internet na primeira vez, para baixar o compilador.
+- Internet na primeira vez, para baixar o compilador e a biblioteca do FSR.
 - O arquivo Android do jogo, versão 2.4.379, de 64 bits (arm64-v8a): .apk, .apks, .apkm ou .xapk.
 - O arquivo .ipa da versão de iPad.
 

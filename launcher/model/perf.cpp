@@ -2,6 +2,7 @@
 
 #include "hardware.h"
 
+#include "graphics/fsr/motion.h" // (the upscaler's sizes)
 #include "settings/settings_io.h"
 
 #include <algorithm>
@@ -391,8 +392,10 @@ namespace launcher::perf
         // the reference PC's graphics card time per frame with these settings at this many pixels
         float gpuMsRef(const lcs::settings::RuntimeSettings &s, float pixels)
         {
-            const float scale = float(std::max(1, s.display_scale)), extra = scale * scale - 1.0f; // window-sized pictures more
-            const float msaa = s.display_msaa >= 8 ? kCalib.gMsaa8 : s.display_msaa >= 4 ? kCalib.gMsaa4 : s.display_msaa >= 2 ? kCalib.gMsaa2 : 0.0f;
+            // FSR draws a smaller picture, without MSAA. Its own work is not in the estimate: it was not measured.
+            const float scale = s.display_upscaler ? 1.0f / lcs::graphics::fsr::quality_ratio(s.upscale_quality) : float(std::max(1, s.display_scale));
+            const float extra = scale * scale - 1.0f; // window-sized pictures more
+            const float msaa = s.display_upscaler ? 0.0f : s.display_msaa >= 8 ? kCalib.gMsaa8 : s.display_msaa >= 4 ? kCalib.gMsaa4 : s.display_msaa >= 2 ? kCalib.gMsaa2 : 0.0f;
             return (kCalib.g0 + kCalib.gShadows * float(s.ipad_shadows) + kCalib.gPs2 * float(s.ps2_pipeline) +
                     kCalib.gScale * extra + msaa * scale * scale) * pixels / kCalib.refPixels;
         }
@@ -580,7 +583,9 @@ namespace launcher::perf
         const float hd = float(s.world_hd_radius);
         e.ramGb = (kCalib.ramBaseMb + kCalib.ramPerHdMb * hd + float(s.streaming_memory - 128)) / 1024.0f;
         const float scale = float(std::max(1, s.display_scale));
-        const float samples = s.display_msaa > 1 || scale > 1.0f ? float(std::max(1, s.display_msaa)) * scale * scale : 0.0f;
+        const float ratio = lcs::graphics::fsr::quality_ratio(s.upscale_quality);
+        const float samples = s.display_upscaler ? 2.0f / (ratio * ratio) + 0.5f // (the scene, its motion and depth; the result)
+                              : s.display_msaa > 1 || scale > 1.0f ? float(std::max(1, s.display_msaa)) * scale * scale : 0.0f;
         e.vramGb = (kCalib.vramBaseMb + kCalib.vramPerHdMb * hd + kCalib.vramPerSampleMb * samples * pixels / kCalib.refPixels) /
                    1024.0f;
         return e;

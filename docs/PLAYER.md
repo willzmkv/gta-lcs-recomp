@@ -12,7 +12,7 @@ WHAT YOU NEED
 - 8 GB of memory.
 - About 6 GB free on the game's drive, and 8 GB more on the Windows drive if Microsoft's compiler isn't
   installed yet.
-- Internet the first time, to download the compiler.
+- Internet the first time, to download the compiler and the FSR library.
 - The game's Android file, version 2.4.379, 64-bit (arm64-v8a): .apk, .apks, .apkm or .xapk.
 - The .ipa file of the iPad version.
 
