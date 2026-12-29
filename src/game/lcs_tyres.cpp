@@ -53,7 +53,7 @@ uint64_t g_weapon_info = 0, g_include = 0, g_find_player = 0, g_find_vehicle = 0
 
 // LCS_DIAG_TYRES: puts a car across the camera's line at every shot, a wheel right on it. "original": without the fix.
 // Goes with LCS_DIAG_CROUCH=weapon:s.
-struct Test { uint64_t line = 0, on_screen = 0, peds = 0, teleport = 0, camera = 0; bool on = false, original = false; uint64_t pool = 0, wheel = 0, moved = 0, status = 0; bool seen = false; float hit[3] = {}; bool range = false, people = false; float lift = 80; uint64_t target = 0, clear = 0; int hits = 0; float from[3] = {}, to[3] = {}; } g_test;
+struct Test { uint64_t line = 0, on_screen = 0, peds = 0, teleport = 0; bool on = false, original = false; uint64_t pool = 0, wheel = 0, moved = 0, status = 0; bool seen = false; float hit[3] = {}; bool range = false, people = false; uint64_t clear = 0; float from[3] = {}, to[3] = {}; } g_test;
 
 uint64_t test_car() {
     const uint64_t pool = at<uint64_t>(g_test.pool);
@@ -111,7 +111,6 @@ uint64_t g_line[6]; // of the line being drawn: return address, CColPoint, where
 // A pellet's line has ended: CWorld::ProcessLineOfSight(from, to, point, entity, ...).
 uint64_t on_pellet(const uint64_t*) {
     if (g_test.range) {
-        g_test.hits += (g_line[3] & 1) && at<uint64_t>(g_line[2]) == g_test.target;
         std::memcpy(g_test.from, reinterpret_cast<const void*>(g_line[4]), sizeof g_test.from);
         std::memcpy(g_test.to, reinterpret_cast<const void*>(g_line[5]), sizeof g_test.to);
         return 0;
@@ -174,7 +173,6 @@ bool bones_with(uint64_t ped) {
     return b && gore::length(Vec{b[pelvis], b[pelvis + 1], b[pelvis + 2]} - Vec{at<float>(ped + 0x40), at<float>(ped + 0x44), at<float>(ped + 0x48)}) < 2;
 }
 
-// LCS_DIAG_TYRES=range: at the first shot, every gun at a car and at a person put ever farther along the bullet's own line.
 uint64_t on_fire(const Fire& fire, const uint64_t* a, bool player);
 // CWorld::ProcessLineOfSight as CWeapon::FireInstantHit asks it; half of its arguments go on the stack.
 bool bullet_meets(uint64_t target, const float* from, const float* to) {
@@ -217,7 +215,9 @@ void test_people(uint64_t player) {
     std::cout << std::flush;
 }
 
-void test_range(const uint64_t* a) {
+// LCS_DIAG_TYRES=range: the line of every gun, as long as it is without and with the fix, drawn level high over the town
+// through a car and a person put ever farther along it. The length with the fix is that of a real shot.
+void test_level(const uint64_t* a) {
     const uint64_t pool = at<uint64_t>(g_test.peds);
     uint64_t person = 0;
     for (int i = 1; !person && i < at<int32_t>(pool + 0x10); ++i) { // the first is not in the world
@@ -225,54 +225,57 @@ void test_range(const uint64_t* a) {
         if (!(at<uint8_t>(at<uint64_t>(pool + 8) + i) & 0x80) && ped != a[1] && at<uint32_t>(ped + 0x3dc) >= 1 && at<uint32_t>(ped + 0x3dc) < 20 && std::hypot(at<float>(ped + 0x40) - at<float>(a[1] + 0x40), at<float>(ped + 0x44) - at<float>(a[1] + 0x44)) < 250.0f && bones_with(ped) && !(at<uint8_t>(ped + 0x618) && at<uint64_t>(ped + 0x610))) person = ped;
     }
     const uint64_t targets[] = {test_car(), person};
-    alignas(16) const float muzzle[4] = {at<float>(a[2]), at<float>(a[2] + 4), at<float>(a[2] + 8) + g_test.lift, 1}; // nothing in the way up there
-    const uint64_t cam = g_test.camera + at<uint8_t>(g_test.camera + 0x8f) * 0x298ULL;
-    float &height = at<float>(cam + 0x354), &climb = at<float>(cam + 0x344); // where it is, where it looks
-    const float old_height = std::exchange(height, height + g_test.lift), old_climb = std::exchange(climb, g_test.lift > 0 ? 0.0f : climb);
+    const Vec from{at<float>(a[2]), at<float>(a[2] + 4), at<float>(a[2] + 8) + 80.0f};
+    const auto clear = [&](Vec to) {
+        alignas(16) const float lf[4] = {from.x, from.y, from.z, 0}, lt[4] = {to.x, to.y, to.z, 0};
+        return g_cpu->call_nested(g_test.clear, {reinterpret_cast<uint64_t>(lf), reinterpret_cast<uint64_t>(lt), 1, 0, 0, 0, 0, 0}) & 1;
+    };
+    Vec way{};
+    for (int i = 0; i < 16 && gore::length(way) < 0.5f; ++i) {
+        const Vec w{std::cos(i * 0.3927f), std::sin(i * 0.3927f), 0};
+        if (clear(from + w * 210)) way = w;
+    }
+    std::cout << "[Range] way " << way.x << " " << way.y << "\n";
+    constexpr float kFar[] = {5, 14, 25, 35, 42, 55, 70, 100, 140, 190};
     for (const int weapon : {17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 32, 33}) {
         uint8_t gun[0x1c];
         std::memcpy(gun, reinterpret_cast<const void*>(a[0]), sizeof gun);
         *reinterpret_cast<int32_t*>(gun) = weapon;
-        const Fire& fire = g_fires[weapon >= 19 && weapon <= 21];
-        const uint64_t args[] = {reinterpret_cast<uint64_t>(gun), a[1], reinterpret_cast<uint64_t>(muzzle), a[3]};
-        const auto shoot = [&] { on_fire(fire, args, true); };
-        g_test.target = 0;
-        shoot();
-        const Vec from{g_test.from[0], g_test.from[1], g_test.from[2]}, to{g_test.to[0], g_test.to[1], g_test.to[2]};
-        const Vec way = gore::unit(to - from, {0, 1, 0});
-        std::cout << "[Range] weapon " << weapon << " line " << gore::length(to - from) << " m, starts " << gore::length(from - Vec{muzzle[0], muzzle[1], muzzle[2]}) << " m from the muzzle, climbs " << way.z << ";";
+        const uint64_t args[] = {reinterpret_cast<uint64_t>(gun), a[1], a[2], a[3]};
+        on_fire(g_fires[weapon >= 19 && weapon <= 21], args, true);
+        const float now = gore::length(Vec{g_test.to[0], g_test.to[1], g_test.to[2]} - Vec{g_test.from[0], g_test.from[1], g_test.from[2]});
+        const float before = at<float>(g_cpu->call_nested(g_weapon_info, {static_cast<uint64_t>(weapon)}) + 4);
+        std::cout << "[Range] " << weapon << " before " << before << " now " << now << " m";
         for (int k = 0; k < 2; ++k) {
-            std::cout << (k ? " | person" : " car");
-            if (!targets[k]) { std::cout << " none"; continue; }
+            if (!targets[k]) { std::cout << (k ? " | no person" : " | no car"); continue; }
             float* m = &at<float>(targets[k] + 0x40);
             const Vec old{m[0], m[1], m[2]};
             const auto move = [&](Vec p) {
                 alignas(16) const float where[4] = {p.x, p.y, p.z, 0};
-                if (k) { // the shape bullets hit is made from the bones, relative to the frame: it follows
-                    g_cpu->call_nested(g_test.teleport, {person, reinterpret_cast<uint64_t>(where)});
-                    g_cpu->call_nested(g_test.moved, {person});
-                    return;
-                }
-                m[0] = p.x, m[1] = p.y, m[2] = p.z;
+                if (k) g_cpu->call_nested(g_test.teleport, {targets[k], reinterpret_cast<uint64_t>(where)});
+                else m[0] = p.x, m[1] = p.y, m[2] = p.z;
                 g_cpu->call_nested(g_test.moved, {targets[k]});
             };
-            for (const float metres : {5.0f, 25.0f, 35.0f, 50.0f, 70.0f, 100.0f, 140.0f, 190.0f}) {
-                const Vec p = from + way * metres;
-                alignas(16) const float lf[4] = {from.x, from.y, from.z, 0}, lt[4] = {p.x, p.y, p.z, 0};
-                if (!(g_cpu->call_nested(g_test.clear, {reinterpret_cast<uint64_t>(lf), reinterpret_cast<uint64_t>(lt), 1, 0, 0, 0, 0, 0}) & 1)) { std::cout << " " << metres << ":wall"; break; }
-                move(p);
-                g_test.target = targets[k], g_test.hits = 0;
-                for (int i = 0; i < 4; ++i) {
-                    if (k) at<float>(person + 0x5a0) = 1e6f;
-                    shoot();
+            std::string hit[2];
+            for (const float metres : kFar) {
+                move(from + way * metres);
+                for (int j = 0; j < 2; ++j) {
+                    const Vec to = from + way * (j ? now : before);
+                    alignas(16) const float lf[4] = {from.x, from.y, from.z, 0}, lt[4] = {to.x, to.y, to.z, 0};
+                    hit[j] += bullet_meets(targets[k], lf, lt) ? 'X' : '.';
                 }
-                std::cout << " " << metres << ":" << g_test.hits;
             }
             move(old);
+            std::cout << (k ? " | person " : " | car ") << hit[0] << " " << hit[1];
         }
         std::cout << "\n" << std::flush;
     }
-    height = old_height, climb = old_climb;
+    uint8_t gun[0x1c]; // looking down the sights
+    std::memcpy(gun, reinterpret_cast<const void*>(a[0]), sizeof gun);
+    *reinterpret_cast<int32_t*>(gun) = 26;
+    const uint64_t args[] = {reinterpret_cast<uint64_t>(gun), a[1], a[2], a[3]};
+    on_fire(g_fires[3], args, true);
+    std::cout << "[Range] first person shot done, range back to " << at<float>(g_cpu->call_nested(g_weapon_info, {26}) + 4) << "\n" << std::flush;
 }
 
 // A bullet is a line as long as the weapon's range in weapon.dat: 30 m for the pistols, 15 to 40 m for the shotguns, 90 m
@@ -299,7 +302,7 @@ private:
 uint64_t on_fire(const Fire& fire, const uint64_t* a, bool player) {
     g_player_fires = player;
     if (g_test.people && player) test_people(a[1]);
-    if (g_test.range && !g_test.people && player && !std::exchange(g_test.seen, true)) test_range(a);
+    if (g_test.range && !g_test.people && player && !std::exchange(g_test.seen, true)) test_level(a);
     const uint64_t car = g_test.on && !g_test.range && player ? test_car() : 0;
     if (car && a[2] && a[1] != g_cpu->call_nested(g_find_vehicle, {})) aim_at_wheel(car, a[2]);
     const std::string before = car ? tyres_of(car) : "";
@@ -331,13 +334,12 @@ void install_tyres(const lcs::cpu::ElfImage& image_game, lcs::cpu::DynarmicCore&
         return;
     }
     if (const char* diag = std::getenv("LCS_DIAG_TYRES")) {
-        g_test = {image_game.find_symbol("_ZN6CWorld18ProcessLineOfSightERK7CVectorS2_R9CColPointRP7CEntitybbbbbbbbb"), image_game.find_symbol("_ZN7CEntity13GetIsOnScreenEv"), 0, image_game.find_symbol("_ZN4CPed8TeleportE7CVector"), image_game.find_symbol("TheCamera"), true, !std::strcmp(diag, "original"), image_game.find_symbol("_ZN6CPools15ms_pVehiclePoolE"), 
+        g_test = {image_game.find_symbol("_ZN6CWorld18ProcessLineOfSightERK7CVectorS2_R9CColPointRP7CEntitybbbbbbbbb"), image_game.find_symbol("_ZN7CEntity13GetIsOnScreenEv"), 0, image_game.find_symbol("_ZN4CPed8TeleportE7CVector"), true, !std::strcmp(diag, "original"), image_game.find_symbol("_ZN6CPools15ms_pVehiclePoolE"), 
                   image_game.find_symbol("_ZN11CAutomobile18SetUpWheelColModelEP9CColModel"), image_game.find_symbol("_ZN9CPhysical12RemoveAndAddEv"),
                   image_game.find_symbol("_ZN14CDamageManager14GetWheelStatusEi")};
-        g_test.range = !std::strncmp(diag, "range", 5);
+        g_test.range = !std::strcmp(diag, "range");
         g_test.people = !std::strcmp(diag, "people");
         g_test.range = g_test.range || g_test.people;
-        if (std::strstr(diag, "flat")) g_test.lift = 0;
         g_test.original = std::strstr(diag, "original") != nullptr;
         g_test.peds = image_game.find_symbol("_ZN6CPools11ms_pPedPoolE");
         g_test.clear = at<uint64_t>(bias + 0x800fd0); // CWorld::GetIsLineOfSightClear

@@ -103,10 +103,13 @@ Correr, pular ou entrar num carro levanta. A tecla C deixou de olhar para trás 
   (pistolas, Tec9, Ingram e SPAS 30 m, Uzi e MP5 45, escopeta 40, a de cano curto 15, M60 e minigun 75, fuzis 90), e quem está à
   vista além disso não era atingido. Só durante os tiros do jogador ela vai a 200 m (escopetas 60); os outros personagens e a
   mira automática ficam como eram. A sniper usa um projétil próprio e não depende disso.
-- Pedestre ainda não desenhado tem os ossos longe de onde está, e nenhuma bala o atinge: isso só acontece fora da tela.
+- Pedestre fora da tela pode ter os ossos longe de onde está, e aí nenhuma bala o atinge. Das 55 pessoas na tela (de 120 a 200 m)
+  conferidas com `LCS_DIAG_TYRES=people`, nenhuma escapou de todas as linhas; 5 escaparam de alguma.
 - Classic AXIS (mod de III e VC), lido em 29/12 no Ghidra para comparar, sem copiar código: câmera livre a pé e na mira, tecla de
-  andar, agachar, reação de quem é mirado e troca suave de câmera já existem aqui. Só não temos o triângulo de vida sobre a
-  cabeça de quem está na mira livre e o ângulo de braço opcional. O mod não foi rodado lado a lado.
+  andar, agachar, levantar com arma sem tiro agachado, virar com a câmera ao mirar e reação de quem é mirado já existem aqui.
+  Não temos o triângulo de vida sobre a cabeça de quem está na mira livre nem o ângulo de braço opcional. Não identificados: uns
+  dez remendos no meio de funções do VC (0x5349db, 0x534d42, 0x537454…), que pedem o executável do VC. O mod não foi rodado.
+- Aberto, anterior a isto: `LCS_BENCH_SPOTS=-1200,-620,14,270` (salto de ilha) cai em `cWorldStream::SwapToStreamedSector`.
 - Nas execuções ninguém tem a colisão do jogo: `find_room` confere o caminho dos dois e afasta a cena da parede em até 1,2 m; sem
   espaço, sai o ataque comum do jogo.
 - Não conferido: paredes, escadas e rampas agachado, meio direcional, teclado e controle de verdade.
