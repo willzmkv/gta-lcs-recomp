@@ -7,8 +7,9 @@ class DynarmicCore;
 class ElfImage;
 }
 
-// enhance.executions: from close behind somebody who does not suspect anything, the attack button kills with the
-// Manhunt animations of the player's own copy of the Ultra Violence mod (modloader/, never part of the port).
+// enhance.executions: from close behind somebody who does not suspect anything, the attack button kills in
+// one of the port's own ways (execution_moves.h) or, at 1, with the animations of the player's own copy of the Ultra
+// Violence mod if there is one (modloader/, never part of the port).
 namespace lcs::game::execution {
 
 // After the free aim's hooks: it goes in front of theirs on CPlayerPed::ProcessPlayerWeapon.

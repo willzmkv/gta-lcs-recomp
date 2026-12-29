@@ -2833,8 +2833,12 @@ namespace ui
                 }
                 toggleRow("##gore", "Desmembramento", cfg.dismemberment,
                           "DESMEMBRAMENTO", "Cabeças e membros são arrancados por vários tiros no mesmo lugar, uma lâmina ou uma explosão, e ficam onde caírem. Desligado: como no jogo original, em que só as cabeças somem.");
-                toggleRow("##exec", "Execuções", cfg.executions,
-                          "EXECUÇÕES", "Por trás de alguém desprevenido, segure a mira nessa pessoa e aperte atacar, de perto, para executá-la. Quanto mais tempo mirando, mais violento: a partir de 2 e de 5 segundos. Sem mirar, o ataque é o normal. Precisa das pastas manhunt e manhunt2 do mod Ultra Violence em modloader/.");
+                {
+                    static const char *kExeO[] = {"Mod, se instalado", "Nativas", "Desligado"};
+                    static const int kExeV[] = {1, 2, 0};
+                    cycleRow("##exec", "Execuções", cfg.executions, kExeO, kExeV, 3,
+                             "EXECUÇÕES", "Por trás de alguém desprevenido, segure a mira nessa pessoa e aperte atacar, de perto, para executá-la. Quanto mais tempo mirando, mais violento: a partir de 2 e de 5 segundos. Sem mirar, o ataque é o normal. Nativas: as animações próprias do port, sem baixar nada. Mod, se instalado: as do Ultra Violence, com as pastas manhunt e manhunt2 em modloader/; sem elas, as nativas.");
+                }
                 section("INICIALIZAÇÃO");
                 toggleRow("##skip", "Pular vídeos de introdução", cfg.skip_intro,
                           "PULAR INTRODUÇÃO", "Inicia o jogo diretamente na tela principal sem exibir os vídeos de abertura.");

@@ -48,8 +48,15 @@ Controles ligados ao PC mexem na câmera mesmo com a janela oculta: para medir, 
 
 ### Execuções (branch `exp/dismemberment`, fora da 1.0.0)
 
-`src/game/lcs_execution.cpp` (o jogo) e `src/game/execution_data.h` (os formatos, com teste). Opção `enhance.executions`,
-ligada por padrão, sem efeito quando não há as pastas do mod em `modloader/`. **Nada do mod entra no repositório.**
+`src/game/lcs_execution.cpp` (o jogo), `src/game/execution_moves.h` (as próprias do port, com teste) e
+`src/game/execution_data.h` (os formatos do mod, com teste). Opção `enhance.executions`: 1 = as do mod, se as pastas dele
+estiverem em `modloader/`, senão as próprias; 2 = sempre as próprias. **Nada do mod entra no repositório.**
+
+- As próprias: 6 grupos de armas (faca, taco, lâmina longa, motosserra, pistola, arma longa) com 3 níveis cada. São
+  poucos lugares no tempo para quadril, coluna, cabeça, mãos e pés, escritos à mão; `solve` calcula os ossos. Nenhum
+  quadro do Manhunt foi copiado, medido ou decalcado: manter assim. As mãos seguem o corpo da vítima, quem é segurado se
+  debate (`Body::fights`), e um impacto (`hard`) chega em velocidade máxima. Sons: os do próprio jogo
+  (`cDMAudio::PlayOneShot`, 0x2d, 0x34 e 0x36). Câmeras: `kViews`, com linha de visão, tremor e foco nos dois.
 
 - Os ossos do San Andreas e do LCS têm os mesmos números e eixos (só os dedos dos pés mudam): a pose é a rotação da
   animação sobre os comprimentos dos ossos do próprio personagem, escrita logo antes de ele ser desenhado.
@@ -62,7 +69,7 @@ ligada por padrão, sem efeito quando não há as pastas do mod em `modloader/`.
 - Cada tiro: `FireInstantHitParticles` (clarão, luz, fumaça) e uma bala a menos.
 - Mãos: `.hands` (`MHH2`/`MHH4`) diz onde cada mão segura; o alvo é corrigido pela diferença entre a vítima de lá e a
   daqui, e o braço dobra até ele. A grossura do corpo (40 números no começo do arquivo) não é usada.
-- Conferido no Vulkan pelo `LCS_DIAG_EXEC`: armas 3, 5, 6, 7, 8, 10, 11, 17, 19, 22 e 26. Fora, por decisão do usuário:
+- As do mod, conferidas no Vulkan pelo `LCS_DIAG_EXEC`: armas 3, 5, 6, 7, 8, 10, 11, 17, 19, 22 e 26. Fora, por decisão do usuário:
   saco, arame e outras armas que o LCS não tem. Falta: execuções de salto.
 
 ### Agachar

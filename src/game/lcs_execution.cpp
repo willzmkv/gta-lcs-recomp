@@ -1,5 +1,6 @@
-// Executions, after the Ultra Violence mod for San Andreas: Manhunt's animations, cameras and sound tracks. Nothing of it
-// is in the port: the files are read from the player's own copy, a folder "manhunt" and / or "manhunt2" anywhere in
+// Executions, after the idea of the Ultra Violence mod for San Andreas. The port has its own, worked out in code from a few
+// places in time (execution_moves.h). With the mod's files, which are not in the port, its animations, cameras and sound
+// tracks play instead: they are read from the player's own copy, a folder "manhunt" and / or "manhunt2" anywhere in
 // modloader/ (execution_data.h has the formats).
 //
 // The bones of San Andreas and of this game have the same tags and axes, so a pose is the animation's rotations on this
@@ -12,6 +13,7 @@
 #include "cpu/dynarmic_core.h"
 #include "cpu/elf_loader.h"
 #include "game/execution_data.h"
+#include "game/execution_moves.h"
 #include "game/lcs_gore.h"
 #include "game/lcs_trainer.h"
 #include "input/input_system.h"
@@ -22,6 +24,7 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <memory>
 #include <random>
 
 #if defined(LCS_PLATFORM_WINDOWS)
@@ -41,13 +44,14 @@ using gore::Skeleton;
 
 constexpr uint64_t kGotProcessWeaponRva = 0x806478ULL; // CPlayerPed::ProcessPlayerWeapon(CPad*)
 constexpr uint64_t kGotPedPoolRva = 0x7f9a38ULL;       // CPools::ms_pPedPool
+constexpr uint64_t kGotAudioRva = 0x7f9098ULL;         // DMAudio
 constexpr uint64_t kPedStride = 0xdc0;
 // CPed
 constexpr uint64_t kForwardOff = 0x20, kPosOff = 0x40, kPedFlags2Off = 0x1c8, kStateOff = 0x3dc, kHealthOff = 0x5a0,
                    kArmourOff = 0x5a4, kHeadingOff = 0x5c8, kAimHeadingOff = 0x5cc, kVehicleOff = 0x610, kInVehicleOff = 0x618,
                    kTypeOff = 0x650, kWeaponsOff = 0x6a8, kSlotOff = 0x7cc;
 constexpr uint64_t kWeaponStride = 0x1c, kCreatedByOff = 0x1d8, // 2: by a mission
-                   kWantedLevelOff = 0x948;
+                   kWantedLevelOff = 0x948, kAudioOff = 0x84;
 constexpr uint32_t kTypeCop = 6, kTypeCriminal = 20;
 constexpr uint64_t kEventGunshot = 4, kEventShotPed = 11, kEventShotCop = 12; // eEventType
 constexpr uint64_t kGotReactToGunRva = 0x805e70ULL; // CPed::ReactToPointGun(CEntity*)
@@ -80,7 +84,7 @@ constexpr Style kStyles[] = {
 
 lcs::cpu::DynarmicCore* g_cpu = nullptr;
 uint64_t g_get_pad = 0, g_get_target = 0, g_wanted = 0, g_is_gang = 0, g_objective = 0, g_move_state = 0, g_weapon_info = 0,
-         g_shot_effects = 0, g_register_event = 0, g_reload = 0;
+         g_shot_effects = 0, g_register_event = 0, g_reload = 0, g_play_sound = 0;
 uint64_t g_bias = 0, g_time_ms = 0, g_find_player = 0, g_inflict = 0, g_set_near = 0, g_line_thunk = 0;
 std::minstd_rand g_random{20031120u};
 
@@ -93,11 +97,10 @@ struct Place { // where an animation plays: x right, y forward, z up
 struct Actor {
     uint64_t ped = 0;
     uint8_t owner = 0;
-    const Animation* animation = nullptr;
-    Place place;
-    int count = 0;
-    std::array<Vec, gore::kMaxBones> offset{};  // each bone in its parent's space
-    std::array<Basis, gore::kMaxBones> local{}; // for the bones an animation does not have
+    const Animation* animation = nullptr;    // the mod's, or
+    std::shared_ptr<const moves::Body> body; // the port's own
+    Place place;                             // its origin: the ped's, a metre over the ground
+    moves::Shape shape;
     float end = 0;                              // seconds
     uint32_t start = 0;
     bool loops = false;
@@ -125,6 +128,8 @@ struct Running {
         Shot shot;
     };
     std::vector<Cut> cuts;
+    std::shared_ptr<const moves::Move> move; // the port's own
+    size_t next_spurt = 0, next_noise = 0;
 };
 Running g_run;
 std::vector<Actor> g_corpses; // they stay as the animation left them
@@ -145,7 +150,9 @@ bool dying(uint64_t ped) {
 uint64_t weapon_slot(uint64_t ped) { return ped + kWeaponsOff + static_cast<uint64_t>(at<uint8_t>(ped + kSlotOff) % 10u) * kWeaponStride; }
 int weapon_of(uint64_t ped) { return at<int32_t>(weapon_slot(ped)); } // then: state, rounds in the clip (+8), in all (+0xc)
 
+// The mod's, if it is there and enhance.executions does not ask for the port's own.
 const Section* style_of(int weapon, const Game** game) {
+    if (lcs::settings::get().executions != 1) return nullptr;
     for (const Style& s : kStyles) {
         if (s.weapon != weapon) continue;
         const auto it = g_games[s.game].executions.find(s.name);
@@ -178,11 +185,12 @@ bool measure(Actor& a) {
     const float* m = gore::skeleton_of(a.ped, s);
     if (!m || gore::length(place_at(m) - position(a.ped)) > 3.0f) return false;
     a.owner = gore::owner_of(a.ped);
-    a.count = s.count;
+    a.shape.count = s.count;
     for (int i = 0; i < s.count; ++i) {
         const Basis own = basis_at(m + i * 16), parent = i ? basis_at(m + s.parent[i] * 16) : a.place.axes;
-        if (i) a.offset[i] = parent.in(place_at(m + i * 16) - place_at(m + s.parent[i] * 16));
-        a.local[i] = {parent.in(own.right), parent.in(own.up), parent.in(own.at)};
+        a.shape.id[i] = static_cast<uint8_t>(s.id[i]), a.shape.parent[i] = static_cast<uint8_t>(s.parent[i]);
+        if (i) a.shape.offset[i] = parent.in(place_at(m + i * 16) - place_at(m + s.parent[i] * 16));
+        a.shape.local[i] = {parent.in(own.right), parent.in(own.up), parent.in(own.at)};
     }
     return true;
 }
@@ -245,26 +253,41 @@ void find_holds(const float* victim, const Skeleton& s, float t) {
     }
 }
 
+constexpr float kHigh = 1.0f; // a ped's own place over the ground
+moves::Posed posed(const Actor& a, float t) {
+    if (&a != &g_run.attacker) return moves::solve(*a.body, a.shape, t, nullptr, false);
+    const Actor& v = g_run.victim;
+    const moves::Posed victim = moves::solve(*v.body, v.shape, std::clamp(t, 0.0f, v.end), nullptr, false);
+    return moves::solve(*a.body, a.shape, t, &victim, is_gun(g_run.weapon), g_run.move->from.z);
+}
+
 // The animation at `t` in the ped's bones.
 float* write_pose(const Actor& a, float t, Skeleton& s) {
     float* m = gore::skeleton_of(a.ped, s);
-    if (!m || s.count != a.count) return nullptr;
+    if (!m || s.count != a.shape.count) return nullptr;
     std::array<float, gore::kMaxBones * 16> old;
     const float fade = t < a.blend ? t / a.blend : 1.0f;
     if (fade < 1.0f) std::memcpy(old.data(), m, sizeof(float) * 16 * static_cast<size_t>(s.count));
     t = a.loops ? std::fmod(t, a.end) : std::clamp(t, 0.0f, a.end);
-    for (int i = 0; i < s.count; ++i) {
+    if (a.body) {
+        const moves::Posed p = posed(a, t);
+        for (int i = 0; i < s.count; ++i) {
+            const Basis b = times(p.bone[i].axes, a.place.axes);
+            const Vec rows[4] = {b.right, b.up, b.at, a.place.out(p.bone[i].at - Vec{0, 0, kHigh})};
+            for (int r = 0; r < 4; ++r) put_row(m + i * 16 + r * 4, rows[r]);
+        }
+    } else for (int i = 0; i < s.count; ++i) {
         Key key;
         const bool has = a.animation->sample(tag_of(s.id[i]), t, key);
         const float* up = m + s.parent[i] * 16;
-        const Basis b = times(has ? basis_of(key.turn) : a.local[i], i ? basis_at(up) : a.place.axes);
+        const Basis b = times(has ? basis_of(key.turn) : a.shape.local[i], i ? basis_at(up) : a.place.axes);
         const Vec ground = a.animation->root_at(t);
-        const Vec p = i ? place_at(up) + basis_at(up).out(a.offset[i]) : a.place.out({ground.x, ground.y, key.z});
+        const Vec p = i ? place_at(up) + basis_at(up).out(a.shape.offset[i]) : a.place.out({ground.x, ground.y, key.z});
         float* o = m + i * 16;
         const Vec rows[4] = {b.right, b.up, b.at, p};
         for (int r = 0; r < 4; ++r) put_row(o + r * 4, rows[r]);
     }
-    if (&a == &g_run.attacker) hold_on(m, s);
+    if (&a == &g_run.attacker && a.animation) hold_on(m, s);
     if (fade < 1.0f)
         for (int i = 0; i < s.count * 16; ++i) m[i] = old[i] + (m[i] - old[i]) * fade;
     return m;
@@ -327,11 +350,67 @@ void choose_camera(const Game& game, const std::string& section, const Place& pl
     if (best <= 0) g_run.cuts.clear(); // walls all round: the game's own camera
 }
 
+void choose_view(const moves::Move& move, const Place& place) {
+    g_run.cuts.clear();
+    const unsigned first = g_random() % 6u;
+    int best = 0;
+    for (unsigned n = 0; n < 6 && best < 4; ++n) {
+        const unsigned which = (first + n) % 6u;
+        std::vector<Running::Cut> cuts;
+        int clear = 0;
+        for (int k = 0; k < 4; ++k) {
+            const moves::View& v = moves::kViews[which % 3][k];
+            const float side = which < 3 ? 1.0f : -1.0f;
+            const Vec from = place.out({v.from.x * side, v.from.y, v.from.z - kHigh}), to = place.out({v.to.x, v.to.y, v.to.z - kHigh});
+            if (clear_line(to, from)) ++clear;
+            cuts.push_back({move.length * std::array{0.0f, 0.24f, 0.5f, 0.76f}[static_cast<size_t>(k)], {{from.x, from.y, from.z}, {to.x, to.y, to.z}, v.fov, 0}});
+        }
+        if (clear > best) best = clear, g_run.cuts = cuts;
+    }
+}
+
+// The port's own.
+bool start_own(uint64_t player, uint64_t victim, int level, uint64_t pad) {
+    const int weapon = weapon_of(player);
+    if (!moves::has(weapon) || (is_gun(weapon) && at<int32_t>(weapon_slot(player) + 0xc) <= 0)) return false;
+    Running run;
+    run.weapon = weapon;
+    run.pad = pad;
+    const float* f = &at<float>(victim + kForwardOff);
+    const Vec forward = gore::unit({f[0], f[1], 0}, {0, 1, 0});
+    run.victim.ped = victim;
+    run.attacker.ped = player;
+    run.victim.place = {position(victim), {{forward.y, -forward.x, 0}, forward, {0, 0, 1}}};
+    run.attacker.place = run.victim.place;
+    if (!measure(run.attacker) || !measure(run.victim)) return false;
+    const auto move = std::make_shared<const moves::Move>(moves::make(weapon, level, run.victim.place.axes.in(position(player) - run.victim.place.origin)));
+    run.move = move;
+    run.attacker.body = {move, &move->attacker};
+    run.victim.body = {move, &move->victim};
+    run.length = run.attacker.end = move->length;
+    run.victim.end = move->victim_end;
+    run.attacker.start = run.victim.start = now();
+    run.attacker.blend = run.victim.blend = 0.25f;
+    run.head_at = move->head_at;
+    run.head_bursts = move->head_bursts;
+    run.shots = move->shots;
+    const Vec last = move->attacker.hips.at(move->length);
+    run.attacker_end = {last.x, last.y, move->from.z};
+    run.health = at<float>(player + kHealthOff);
+    run.armour = at<float>(player + kArmourOff);
+    run.on = true;
+    g_run = std::move(run);
+    choose_view(*move, g_run.victim.place);
+    if (pad) at<uint16_t>(pad + kPadDisabledOff) |= kPadOurs;
+    return true;
+}
+
 bool start(uint64_t player, uint64_t victim, int level, uint64_t pad) {
     const Game* game = nullptr;
     const int weapon = weapon_of(player);
     const Section* style = style_of(weapon, &game);
-    if (!style || (is_gun(weapon) && at<int32_t>(weapon_slot(player) + 0xc) <= 0)) return false;
+    if (!style) return start_own(player, victim, level, pad);
+    if (is_gun(weapon) && at<int32_t>(weapon_slot(player) + 0xc) <= 0) return false;
     const std::string l = "l" + std::to_string(level);
     const auto animation = [&](const char* who) -> const Animation* {
         const auto a = game->animations.find(text_of(*style, l + who));
@@ -407,7 +486,9 @@ template <class F> void each_ped(F f) {
 // Manhunt 2's: whoever sees it stops and watches; up to 12 within 15 m, 70 degrees to either side of where they look.
 void find_witnesses(uint64_t player) {
     const auto watch = g_watching.find("exec_watch1");
-    if (watch == g_watching.end() || (g_looked && now() - g_looked < 200u)) return;
+    const bool own = g_run.move != nullptr;
+    if ((!own && watch == g_watching.end()) || (g_looked && now() - g_looked < 200u)) return;
+    static const auto s_watcher = std::make_shared<const moves::Body>(moves::watcher());
     g_looked = now();
     const Vec there = g_run.victim.place.origin;
     each_ped([&](uint64_t ped) {
@@ -421,14 +502,17 @@ void find_witnesses(uint64_t player) {
         if (gore::dot(flat, {f[0], f[1], 0}) < 0.342f || !clear_line(position(ped) + Vec{0, 0, 0.7f}, there + Vec{0, 0, 0.5f})) return;
         Actor a;
         a.ped = ped;
-        a.animation = &watch->second;
+        if (own) a.body = s_watcher;
+        else a.animation = &watch->second;
         a.place = {position(ped), {{flat.y, -flat.x, 0}, flat, {0, 0, 1}}};
         if (!measure(a)) return;
-        for (const auto& [bone, keys] : a.animation->bones)
-            if (!keys.empty()) a.end = std::max(a.end, keys.back().time);
+        if (own) a.end = 60.0f;
+        else
+            for (const auto& [bone, keys] : a.animation->bones)
+                if (!keys.empty()) a.end = std::max(a.end, keys.back().time);
         if (a.end <= 0) return;
         a.start = now();
-        a.loops = true;
+        a.loops = !own;
         a.blend = 0.4f;
         g_witnesses.push_back(a);
     });
@@ -493,7 +577,7 @@ void run_frame(uint64_t player, Shot& shot, bool& has_shot) {
     const float t = seconds_of(r.victim);
     Skeleton s, s2;
     const float* v = write_pose(r.victim, t, s);
-    if (v) find_holds(v, s, t);
+    if (v && r.attacker.animation) find_holds(v, s, t);
     const float* a = r.killed ? nullptr : write_pose(r.attacker, t, s2);
     if (!v) return stop();
     for (; r.next_burst < r.bursts.size() && r.bursts[r.next_burst].time <= t; ++r.next_burst) {
@@ -507,13 +591,39 @@ void run_frame(uint64_t player, Shot& shot, bool& has_shot) {
         std::uniform_real_distribution<float> spread(-0.02f, 0.02f);
         for (int i = 0; i < 6; ++i) gore::blood(from, way * 0.05f + Vec{spread(g_random), spread(g_random), spread(g_random)});
     }
+    if (r.move) {
+        const moves::Posed p = posed(r.victim, std::clamp(t, 0.0f, r.victim.end));
+        const Basis& axes = r.victim.place.axes;
+        for (; r.next_spurt < r.move->spurts.size() && r.move->spurts[r.next_spurt].time <= t; ++r.next_spurt) {
+            const moves::Spurt& b = r.move->spurts[r.next_spurt];
+            const bool head = b.from == moves::To::VictimHead;
+            const Basis& part = head ? p.head : p.chest;
+            const Vec from = r.victim.place.out((head ? p.head_at : p.chest_at) + part.out(b.at) - Vec{0, 0, kHigh});
+            const Vec way = axes.out(part.out(gore::unit(b.way, {0, 0, 1})));
+            std::uniform_real_distribution<float> spread(-0.02f, 0.02f);
+            for (int i = 0; i < 5; ++i) gore::blood(from, way * 0.05f + Vec{spread(g_random), spread(g_random), spread(g_random)});
+        }
+        for (; a && r.next_noise < r.move->noises.size() && r.move->noises[r.next_noise].first <= t; ++r.next_noise) {
+            const moves::Noise noise = r.move->noises[r.next_noise].second;
+            const bool cuts = t >= r.move->victim.shake_from && t < r.move->victim.shake_to;
+            // the game's own: a hit with this weapon, with nothing in the hand, the saw's motor, the saw in somebody
+            const uint64_t sound = noise == moves::Noise::Saw ? (cuts ? 0x36 : 0x34) : 0x2d;
+            const float with = noise == moves::Noise::Hit ? static_cast<float>(r.weapon * 256) : 0.0f;
+            g_cpu->call_nested_f(g_play_sound, {at<uint64_t>(g_bias + kGotAudioRva), at<uint32_t>(player + kAudioOff), sound}, {with});
+        }
+    }
     for (; a && r.next_shot < r.shots.size() && r.shots[r.next_shot] <= t; ++r.next_shot) shoot(player, a, s2, v, s);
     if (r.head_at >= 0 && t >= r.head_at) {
         r.head_at = -1;
         gore::take_head(r.victim.ped, r.head_bursts);
     }
     if (!r.killed) {
-        put(player, r.attacker.place.origin, r.attacker.place.axes.up);
+        Vec stands = r.attacker.place.origin;
+        if (r.move) {
+            const Vec hips = r.move->attacker.hips.at(t);
+            stands = r.attacker.place.out({hips.x, hips.y, r.move->from.z});
+        }
+        put(player, stands, r.attacker.place.axes.up);
         if (!dying(r.victim.ped)) put(r.victim.ped, r.victim.place.origin, r.victim.place.axes.up);
         find_witnesses(player);
         for (const Actor& w : g_witnesses)
@@ -522,6 +632,21 @@ void run_frame(uint64_t player, Shot& shot, bool& has_shot) {
         at<float>(player + kArmourOff) = r.armour;
         for (const Running::Cut& c : r.cuts)
             if (c.time <= t || &c == &r.cuts.front()) shot = c.shot, has_shot = true;
+        if (has_shot && r.move) { // held by somebody: it breathes, and a blow or a shot shakes it
+            // on the two of them, also when one is on the ground
+            const Vec of_victim = posed(r.victim, std::clamp(t, 0.0f, r.victim.end)).chest_at, of_attacker = posed(r.attacker, t).chest_at;
+            const Vec look = r.victim.place.out((of_victim + of_attacker) * 0.5f + Vec{0, 0, 0.12f - kHigh});
+            shot.look[0] = look.x, shot.look[1] = look.y, shot.look[2] = look.z;
+            shot.fov += 16.0f * moves::ease((1.05f - of_victim.z) / 0.6f); // one high, one low: more of the picture
+            float shake = 0;
+            const auto struck = [&](float at_s, float hard) { if (at_s <= t) shake = std::max(shake, hard * std::exp((at_s - t) * 9.0f)); };
+            for (const auto& [at_s, noise] : r.move->noises) struck(at_s, noise == moves::Noise::Saw ? 0.012f : 0.045f);
+            for (const float at_s : r.shots) struck(at_s, 0.055f);
+            const auto drift = [&](float speed, float from) { return std::sin(t * speed + from); };
+            shot.pos[0] += 0.02f * drift(1.7f, 0) + shake * drift(61, 1), shot.pos[1] += 0.02f * drift(1.3f, 2) + shake * drift(53, 3);
+            shot.look[0] += 0.015f * drift(1.9f, 4) + shake * drift(47, 5), shot.look[2] += 0.015f * drift(2.3f, 1) + shake * drift(57, 2);
+            shot.roll += 0.7f * drift(1.1f, 3) + shake * 25.0f * drift(43, 1);
+        }
     }
     if (!r.killed && t >= r.length) {
         r.killed = true;
@@ -567,7 +692,7 @@ uint64_t find_victim(uint64_t player) {
     return best;
 }
 
-bool available() { return lcs::settings::get().executions != 0 && (!g_games[0].executions.empty() || !g_games[1].executions.empty()); }
+bool available() { return lcs::settings::get().executions != 0; }
 
 void on_player_weapon(uint64_t player, uint64_t pad) {
     if (g_run.on || !pad || !available() || at<uint16_t>(pad + kPadDisabledOff)) return;
@@ -665,7 +790,8 @@ void test_frame(uint64_t player) {
         static float s_length = 0;
         static uint64_t s_ped = 0;
         if (g_run.on) s_length = g_run.length, s_ped = g_run.victim.ped;
-        constexpr float kWhen[] = {0.15f, 0.5f, 0.85f};
+        constexpr float kWhen[] = {0.12f, 0.28f, 0.44f, 0.6f, 0.76f, 0.92f};
+        constexpr int kPictures = static_cast<int>(std::size(kWhen));
         const float t01 = static_cast<float>(time - t.at) * 0.001f / std::max(0.1f, s_length);
         const auto shoot = [&] {
             Skeleton s, vs;
@@ -675,7 +801,10 @@ void test_frame(uint64_t player) {
                 const float at_s = seconds_of(g_run.victim);
                 std::cout << "[Exec]   " << at_s << " s, " << g_witnesses.size() << " watch; hands off by";
                 for (int i = 0; i < 2; ++i) std::cout << " " << g_off[i] << " (swapped " << g_off[i + 2] << ", hold " << g_run.hold[i] << ")";
-                if (const auto& holds = g_run.attacker.animation->holds; !holds.empty()) {
+                if (g_run.move) {
+                    const moves::Posed p = posed(g_run.attacker, at_s);
+                    std::cout << "; own, hands short " << p.miss[0] << " " << p.miss[1];
+                } else if (const auto& holds = g_run.attacker.animation->holds; !holds.empty()) {
                     const Hold& h = holds[std::min(static_cast<size_t>(at_s * 30), holds.size() - 1)];
                     std::cout << "; body";
                     constexpr int kBody[5] = {5, 4, 3, 1, 0};
@@ -689,9 +818,9 @@ void test_frame(uint64_t player) {
             const std::string f = "scratch/exec_" + std::to_string(t.next) + "_" + std::to_string(t.picture++) + ".bmp";
             lcs::graphics::gfx::request_screenshot(f.c_str());
         };
-        if (t.picture < 3 && t01 >= kWhen[t.picture]) shoot();
-        else if (t.picture == 3 && !g_run.on) shoot(), t.at = time, s_length = 1000;
-        else if (t.picture == 4 && time - t.at > 500) {
+        if (t.picture < kPictures && t01 >= kWhen[t.picture]) shoot();
+        else if (t.picture == kPictures && !g_run.on) shoot(), t.at = time, s_length = 1000;
+        else if (t.picture == kPictures + 1 && time - t.at > 500) {
             std::cout << "[Exec] case " << t.next << ": " << (s_ped && dying(s_ped) ? "dead" : "ALIVE") << ", rounds used " << t.ammo - at<int32_t>(weapon_slot(player) + 0xc) << ", wanted "
                       << at<int32_t>(player + kWantedLevelOff) << "\n" << std::flush;
             ++t.next, t.step = 0;
@@ -739,11 +868,10 @@ bool frame(Shot& shot) {
         run_frame(player, shot, has_shot);
         g_behind = {};
     } else if (available()) {
-        const Game* game = nullptr;
         const bool on_foot = !(at<uint8_t>(player + kInVehicleOff) && at<uint64_t>(player + kVehicleOff));
         const bool aims = (g_cpu->call_nested(g_get_target, {g_cpu->call_nested(g_get_pad, {0})}) & 1u) != 0;
         uint64_t victim = 0;
-        if (on_foot && aims && style_of(weapon_of(player), &game))
+        if (on_foot && aims && moves::has(weapon_of(player)))
             victim = g_behind.victim && suits(player, g_behind.victim, kAimReach) ? g_behind.victim : find_victim(player);
         if (victim != g_behind.victim) g_behind = {victim, now()};
     }
@@ -761,7 +889,6 @@ void install(const lcs::cpu::ElfImage& image_game, lcs::cpu::DynarmicCore& cpu) 
         const int which = name == "manhunt" ? 0 : name == "manhunt2" ? 1 : -1;
         if (which >= 0 && g_games[which].executions.empty() && std::filesystem::exists(it->path() / "executions.ini", ec)) load(which, it->path());
     }
-    if (g_games[0].executions.empty() && g_games[1].executions.empty()) return;
 
     g_bias = image_game.get_load_bias();
     g_time_ms = image_game.find_symbol("_ZN6CTimer22m_snTimeInMillisecondsE");
@@ -779,7 +906,7 @@ void install(const lcs::cpu::ElfImage& image_game, lcs::cpu::DynarmicCore& cpu) 
              {&g_weapon_info, "_ZN11CWeaponInfo13GetWeaponInfoE11eWeaponType"},
              {&g_shot_effects, "_Z23FireInstantHitParticlesiRK7CVectorS1_tP7CEntityRK9CVector2Dbb"},
              {&g_register_event, "_ZN10CEventList13RegisterEventE10eEventType12eEventEntityP7CEntityP4CPedi"},
-             {&g_reload, "_ZN7CWeapon6ReloadEv"}})
+             {&g_play_sound, "_ZN8cDMAudio11PlayOneShotEitf"}, {&g_reload, "_ZN7CWeapon6ReloadEv"}})
         found = (*address = image_game.find_symbol(name)) != 0 && found;
     if (!found || !g_time_ms || !g_find_player || !g_inflict || !g_set_near || !line || !at<uint64_t>(slot)) {
         std::cerr << "[Exec] Symbols not found: no executions.\n";
@@ -821,7 +948,9 @@ void install(const lcs::cpu::ElfImage& image_game, lcs::cpu::DynarmicCore& cpu) 
             if (*cases == ',') ++cases;
         }
     }
-    std::cout << "  - Executions: " << g_games[0].animations.size() + g_games[1].animations.size() << " animations from modloader/.\n";
+    std::cout << "  - Executions: the port's own";
+    if (const size_t n = g_games[0].animations.size() + g_games[1].animations.size()) std::cout << ", and " << n << " animations from modloader/";
+    std::cout << ".\n";
 }
 
 } // namespace lcs::game::execution
