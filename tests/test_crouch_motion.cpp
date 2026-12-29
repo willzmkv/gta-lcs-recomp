@@ -29,6 +29,13 @@ int main() {
         }
     }
 
+    // The leg is long enough for every place of the foot: one that is not would slide.
+    for (float walk = -1.0f; walk <= 1.0f; walk += 0.05f) {
+        if (std::fabs(walk) < 0.02f) continue;
+        const float speed = walk * (walk > 0 ? kForward : kBackward), stance = stance_of(walk);
+        CHECK(std::fabs(speed) * cycle_of(walk) * stance * 0.5f <= kReach + 1e-4f && stance > 0.3f);
+    }
+
     // The bones keep their lengths, the knee goes to the front, a target out of reach is only approached.
     for (const Vec target : {Vec{0, 0.4f, -0.5f}, Vec{0.1f, -0.4f, -0.5f}, Vec{0, 2, -1}}) {
         const Leg l = bend({}, target, {0, 1, 0}, 0.42f, 0.44f);

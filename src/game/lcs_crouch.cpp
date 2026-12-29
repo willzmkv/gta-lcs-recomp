@@ -46,15 +46,18 @@ uint64_t g_frame = 0; // CTimer::m_FrameCounter
 // scratch/crouch_<n>.bmp).
 bool g_test = false;
 int g_test_weapon = 0;
+uint32_t g_test_time = 0;
 uint64_t g_find_player = 0, g_time_ms = 0;
 lcs::cpu::DynarmicCore* g_cpu = nullptr;
 
+void print_shape();
 bool test_held() {
     static size_t s_next = 0;
     static bool s_down = false;
     static uint32_t s_start = 0;
     const uint32_t time = *reinterpret_cast<const uint32_t*>(g_time_ms);
     if (!s_start) s_start = time;
+    g_test_time = time - s_start;
     auto& input = lcs::input::InputSystem::instance();
     if (const uint64_t ped = g_cpu->call_nested(g_find_player, {})) { // every change of the game's own flag
         static int s_was = 0;
@@ -65,8 +68,9 @@ bool test_held() {
     }
     struct Step { uint32_t at; const char* what; };
     static constexpr Step kSteps[] = {
-        {2000, "weapon"}, {4000, "standing"}, {4100, "down"}, {4200, "up"}, {5500, "crouched"}, {5600, "walk"}, {6300, "walking 1"}, {6500, "walking 2"}, {6700, "walking 3"}, {6900, "walking 4"},
-        {7000, "side"}, {7150, "side 1"}, {7300, "side 2"}, {7600, "side 3"}, {8100, "side 4"}, {8600, "side 5"}, {9100, "side 6"},
+        {2000, "weapon"}, {4000, "standing"}, {4100, "down"}, {4200, "up"}, {5500, "crouched"}, {5600, "walk"}, {6400, "from behind 1"}, {6490, "from behind 2"},
+        {6580, "from behind 3"}, {6670, "from behind 4"}, {6760, "from behind 5"}, {6850, "from behind 6"}, {6940, "from behind 7"}, {7030, "from behind 8"}, {7400, "from the side 1"}, {7490, "from the side 2"}, {7580, "from the side 3"}, {7670, "from the side 4"},
+        {7760, "from the side 5"}, {7850, "from the side 6"}, {7940, "from the side 7"}, {8030, "from the side 8"}, {8100, "side"}, {8400, "aside 1"}, {8700, "aside 2"}, {9100, "aside 3"},
         {9200, "stop"}, {9800, "aim"}, {10400, "aiming"}, {10500, "fire"}, {10700, "firing"}, {10900, "hold"}, {11000, "back"},
         {11500, "back 1"}, {11700, "back 2"}, {11800, "stop"}, {12200, "side"}, {12400, "roll 1"}, {12550, "roll 2"}, {12700, "roll 3"}, {12800, "stop"},
         {12900, "roll 4"}, {13050, "roll 5"}, {13400, "rest"}, {14000, "still crouched"}, {14100, "down"}, {14200, "up"}, {15300, "after the button"},
@@ -99,6 +103,7 @@ bool test_held() {
                 std::cout << "\n" << std::flush;
             }
             static int s_picture = 0;
+            print_shape();
             lcs::graphics::gfx::request_screenshot(("scratch/crouch_" + std::to_string(s_picture++) + ".bmp").c_str());
         }
     }
@@ -230,6 +235,25 @@ struct Limb { // hip, knee, ankle, toes
     }
 };
 
+// The test's measure of the walk: the same ranges as can be read off San Andreas' animations.
+std::array<std::array<float, 2>, 9> g_shape;
+int g_shape_count = 0;
+void test_shape(int side, Vec hip, Vec target, const Limb& l, const Basis& own, Vec ground, const float* m, const gore::Skeleton& s) {
+    if (!g_shape_count++) g_shape.fill({1e9f, -1e9f});
+    const Vec knee = place_at(m + l.bone[1] * 16), ankle = place_at(m + l.bone[2] * 16);
+    const Vec thigh = own.in(gore::unit(knee - hip, {})), shin = own.in(gore::unit(ankle - knee, {}));
+    const Vec back = own.in(gore::unit(place_at(m + std::max(0, s.index(4)) * 16) - place_at(m + std::max(0, s.index(2)) * 16), {}));
+    const float values[9] = {place_at(m + std::max(0, s.index(1)) * 16).z - ground.z, own.in(place_at(m + std::max(0, s.index(5)) * 16) - ground).x, back.x, back.y, back.z,
+                             thigh.y, thigh.x * (side ? 1.0f : -1.0f), std::acos(std::clamp(gore::dot(thigh, shin), -1.0f, 1.0f)) * 57.3f, gore::length(ankle - target)};
+    for (int i = 0; i < 9; ++i) g_shape[i] = {std::min(g_shape[i][0], values[i]), std::max(g_shape[i][1], values[i])};
+}
+void print_shape() {
+    static constexpr const char* kNames[9] = {"pelvis high", "head aside", "back x", "back y", "back z", "thigh forward", "thigh out", "knee deg", "foot short"};
+    if (g_shape_count) for (int i = 0; i < 9; ++i) std::cout << (i ? ", " : "[Crouch]   ") << kNames[i] << " " << g_shape[i][0] << ".." << g_shape[i][1];
+    if (g_shape_count) std::cout << "\n" << std::flush;
+    g_shape_count = 0;
+}
+
 void write_motion(const Motion& move, uint64_t ped, float* m, const gore::Skeleton& s) {
     Limb limb[2]; // left, right
     const int pelvis = s.index(1), spine = s.index(2);
@@ -252,30 +276,37 @@ void write_motion(const Motion& move, uint64_t ped, float* m, const gore::Skelet
                      joint + gore::turned(place_at(m + i * 16) - joint, axis, angle));
         }
     };
-    const float much = std::fabs(move.walk), fast = std::max(0.0f, move.walk), stance = crouch::stance_of(move.walk);
-    const float swing = std::cos(2 * crouch::kPi * move.phase), over = std::sin(2 * crouch::kPi * (move.phase - stance / 2 + 0.25f)); // the left foot is in front; stands
+    const float stance = crouch::stance_of(move.walk), fast = std::max(0.0f, move.walk);
+    const float swing = std::cos(2 * crouch::kPi * move.phase); // 1: the left foot is in front
 
-    // The body above the feet: lowest as a foot takes the weight, over the foot that stands.
-    Vec to = ground + own.out({-0.03f * much * over, 0.02f + 0.05f * fast, 0.57f + 0.03f * fast - (0.015f + 0.02f * much) * std::cos(4 * crouch::kPi * (move.phase - stance * 0.35f))});
+    // The body above the feet: lowest as a foot takes the weight.
+    Vec to = ground + own.out({0, 0.03f, crouch::kHipsHigh - 0.025f * std::min(1.0f, std::fabs(move.walk) * 2.0f) * std::cos(4 * crouch::kPi * (move.phase - stance * 0.35f))});
     if (move.roll) to = body + (ground + Vec{0, 0, 0.3f} - body) * roll.tuck;
     const Vec shift = to - body;
     for (int i = 0; i < s.count; ++i) {
         const Vec p = place_at(m + i * 16) + shift;
         m[i * 16 + 12] = p.x, m[i * 16 + 13] = p.y, m[i * 16 + 14] = p.z;
     }
-    if (!move.roll) { // the hips go with the leg in front, the shoulders against them, the head stays
-        const float hips = -0.2f * much * swing, tip = 0.05f * much * over, lean = -0.2f * fast;
-        turn_under(1, own.at, hips);
-        turn_under(1, own.up, tip);
-        if (!move.aiming) {
-            const float back = -hips * 2.0f;
-            turn_under(2, own.right, lean), turn_under(2, own.up, -tip * 1.6f);
-            turn_under(2, own.at, back * 0.5f), turn_under(3, own.at, back * 0.5f);
-            turn_under(4, own.at, -(hips + back) * 0.9f), turn_under(4, own.right, -lean * 0.8f), turn_under(4, own.up, tip * 0.6f);
-            const float arm = 0.45f * fast * swing; // the left arm against the left leg
-            if (move.weapon < 19) turn_under(32, own.right, -arm), turn_under(33, own.right, 0.35f * std::max(0.0f, -arm) + 0.15f * fast), turn_under(22, own.right, arm * 0.35f);
-        } else {
-            turn_under(2, own.up, -tip), turn_under(2, own.at, -hips); // the gun stays where it points
+    if (!move.roll) {
+        const auto turn_from = [&](int tag, Vec from, Vec onto, float part) {
+            const Vec axis = gore::cross(from, onto);
+            const float angle = std::atan2(gore::length(axis), gore::dot(from, onto));
+            if (angle > 1e-3f) turn_under(tag, gore::unit(axis, own.up), angle * part);
+            return std::pair{gore::unit(axis, own.up), angle};
+        };
+        // The kneeling pose has its hips askew: square to the way, one side a little ahead with its leg.
+        const Vec hips = gore::unit(place_at(m + limb[1].bone[0] * 16) - place_at(m + limb[0].bone[0] * 16), own.right);
+        const auto [askew, by] = turn_from(1, hips, gore::unit(own.right - own.up * (0.1f * fast * swing), own.right), 1.0f);
+        turn_under(2, askew, -by);
+        const int neck = s.index(4);
+        if (!move.aiming && neck >= 0) { // the back down, the head and the arms as they were
+            const Vec back = gore::unit(place_at(m + neck * 16) - place_at(m + spine * 16), own.up);
+            const Vec down = own.out(gore::unit(move.walk < 0 ? crouch::kBackBackward : crouch::kBackForward, {0, 0, 1}));
+            const auto [axis, angle] = turn_from(1, back, down, 0.45f); // from the hips up: no hump
+            turn_from(2, gore::unit(place_at(m + neck * 16) - place_at(m + spine * 16), own.up), down, 1.0f);
+            turn_under(4, axis, -angle * 0.9f);
+            turn_under(22, axis, -angle * 0.6f), turn_under(32, axis, -angle * (move.weapon < 19 ? 0.0f : 0.6f)); // the free arm hangs
+            if (move.weapon < 19) turn_under(32, own.right, -0.12f * fast * swing); // the free arm a little, against the leg
         }
     }
     if (move.roll) { // the back and the neck round, the head in
@@ -316,12 +347,13 @@ void write_motion(const Motion& move, uint64_t ped, float* m, const gore::Skelet
             const crouch::Foot foot = crouch::foot_at(move.phase + 0.5f * static_cast<float>(side), speed,
                                                       crouch::cycle_of(move.walk), stance);
             const float slope = -0.42f + foot.pitch; // a flat foot's ankle is above its toes
-            toes = own.out({0.12f * out, std::cos(slope), std::sin(slope)});
+            toes = own.out({0.04f * out, std::cos(slope), std::sin(slope)});
             // on its toes the ankle is higher
             const float raised = foot.pitch < 0 ? 0.16f * std::sin(-foot.pitch) : 0.0f;
-            target = ground + own.out({(0.12f - 0.05f * fast) * out, 0.02f + foot.along, 0.1f + foot.lift + raised});
+            target = ground + own.out({0.1f * out, foot.along, 0.1f + foot.lift + raised});
         }
-        limb[side].put(m, hip, target, own.out({0.18f * out, 1, 0.1f}), toes, own.right * -1.0f);
+        limb[side].put(m, hip, target, own.out({(move.roll ? 0.18f : 0.03f) * out, 1, 0.1f}), toes, own.right * -1.0f);
+        if (g_test && !move.roll) test_shape(side, hip, target, limb[side], own, ground, m, s);
     }
     if (!move.roll) return;
     // Down along the ground, the head forward, and round the length of the body; the chest goes first, the hips follow.
@@ -368,6 +400,18 @@ void pose_crouch(uint64_t ped) {
         move.own[i] = in.x, move.own[i + 1] = in.y, move.own[i + 2] = in.z;
     }
     move.count = s.count;
+}
+
+// The test looks at the walk from right behind, then from the side.
+bool crouch_test_shot(execution::Shot& shot) {
+    const bool aside = g_test_time > 7200 && g_test_time < 8100;
+    if (!g_test || (!aside && (g_test_time < 6200 || g_test_time > 7100))) return false;
+    const uint64_t ped = g_cpu->call_nested(g_find_player, {});
+    if (!ped) return false;
+    const auto* m = reinterpret_cast<const float*>(ped + 0x10);
+    const Vec at = place_at(m), forward{m[4], m[5], 0}, right{m[5], -m[4], 0}, from = at + (aside ? right * 2.6f : forward * -2.6f);
+    shot = {{from.x, from.y, from.z + 0.1f}, {at.x, at.y, at.z - 0.25f}, 60, 0};
+    return true;
 }
 
 void install_crouch(const lcs::cpu::ElfImage& image_game, lcs::cpu::DynarmicCore& cpu) {

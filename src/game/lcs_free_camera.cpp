@@ -1,5 +1,6 @@
 #include "game/lcs_free_camera.h"
 
+#include "game/lcs_crouch.h"
 #include "game/lcs_execution.h"
 
 #include "cpu/callbacks.h"
@@ -119,7 +120,7 @@ void install(const lcs::cpu::ElfImage& image_game, lcs::cpu::DynarmicCore& cpu) 
         "__pc_free_camera", [](const uint64_t* args) -> uint64_t {
             const uint64_t self = args[0];
             execution::Shot shot;
-            g.shot = execution::frame(shot);
+            g.shot = execution::frame(shot) || crouch_test_shot(shot);
             if (g.shot) {
                 g.shot_fov = shot.fov;
                 write_shot(shot);

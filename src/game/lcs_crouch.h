@@ -1,5 +1,7 @@
 #pragma once
 
+#include "game/lcs_execution.h"
+
 #include <cstdint>
 
 namespace lcs::cpu {
@@ -14,5 +16,7 @@ void install_crouch(const lcs::cpu::ElfImage& image_game, lcs::cpu::DynarmicCore
 
 // The crouched player's steps and rolls, into the ped's bones as they are about to be drawn.
 void pose_crouch(uint64_t ped);
+
+bool crouch_test_shot(execution::Shot& shot); // LCS_DIAG_CROUCH's own camera
 
 } // namespace lcs::game

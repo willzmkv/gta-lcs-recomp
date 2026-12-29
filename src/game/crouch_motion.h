@@ -16,10 +16,18 @@ constexpr float kPi = 3.14159265f;
 // San Andreas' pace: long low strides forward, slow careful steps back.
 constexpr float kForward = 3.7f, kBackward = 1.85f;  // at full stick
 constexpr float kRollTime = 0.93f, kRollLength = 2.8f;
+// San Andreas' posture too: not a squat. The hips are high, the back is far down and still, the head looks ahead; only the
+// legs work, straight ahead.
+constexpr float kHipsHigh = 0.8f;                                  // the pelvis over the ground
+constexpr Vec kBackForward{0.16f, 0.84f, 0.52f}, kBackBackward{0.16f, 0.66f, 0.73f}; // from the hips to the neck
+constexpr float kReach = 0.5f;                                    // a foot on the ground, before or behind the hip, at most; less backwards, on a flat foot
 inline float cycle_of(float walk) { // seconds for both feet once; slower steps are shorter and rarer
-    return (walk < 0 ? 1.0f : 0.73f) / std::max(0.6f, std::fabs(walk));
+    return (walk < 0 ? 1.0f : 0.73f) / (0.45f + 0.55f * std::fabs(walk));
 }
-inline float stance_of(float walk) { return walk < 0 ? 0.6f : 0.56f - 0.17f * std::min(1.0f, walk); } // the part of it a foot stands: a run at last
+inline float stance_of(float walk) { // the part of it a foot stands: as long as the leg reaches
+    const float stride = std::fabs(walk) * (walk < 0 ? kBackward : kForward) * cycle_of(walk);
+    return std::min(0.6f, 2.0f * (walk < 0 ? 0.84f : 1.0f) * kReach / std::max(0.01f, stride));
+}
 
 inline float smooth(float t) {
     t = std::clamp(t, 0.0f, 1.0f);
@@ -51,7 +59,7 @@ inline Foot foot_at(float phase, float speed, float cycle, float stance) {
         return {half * (1.0f - 2.0f * t), 0, speed > 0 ? 0.22f * fast * (1.0f - smooth(t / 0.25f)) - 0.75f * smooth((t - 0.6f) / 0.4f) : 0.0f};
     }
     const float t = (phase - stance) / (1.0f - stance), up = std::sin(kPi * std::pow(t, 0.8f));
-    return {half * (2.0f * smooth(t) - 1.0f), (speed > 0 ? 0.1f + 0.1f * fast : 0.09f) * up,
+    return {half * (2.0f * smooth(t) - 1.0f), (speed > 0 ? 0.1f + 0.14f * fast : 0.1f) * up,
             speed > 0 ? -0.75f * (1.0f - smooth(t * 1.5f)) + 0.22f * fast * smooth((t - 0.5f) * 2.0f) : -0.12f * up};
 }
 
