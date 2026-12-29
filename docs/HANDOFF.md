@@ -1,4 +1,13 @@
-# Handoff — estado do projeto em 2026-12-27
+# Handoff — estado do projeto em 2026-12-29
+
+> **2026-12-29:** os defeitos relatados em 27/12 estão corrigidos no branch `feature/vulkan`: missão "Assassinato", rádio na
+> pausa, fumaça do escapamento, carros deixados com o motor ligado, freio de mão das motos, direção com teclas rápidas,
+> minimapa, costuras do chão, câmera nas paredes e entrada na mira. O FSR 3.1 e o 4.1 funcionam em Vulkan e D3D12
+> ([CONFIGURACAO.md](CONFIGURACAO.md)). `VERSION` já é 1.0.0; faltam juntar à `main`, a tag e a publicação.
+>
+> - **Sem confirmação em jogo:** a direção com teclas rápidas só tem teste unitário.
+> - **Aberto:** com o mouse solto por 1,25 s, a câmera do veículo volta ao lugar com um salto de 2 a 4 m; cabos muito finos
+>   ficam pontilhados em movimento com o FSR; e a lista "Aberto" de 27/12, abaixo.
 
 > **2026-12-27, rumo à 1.0.0 (31/12):** o desenvolvimento passou para o Linux (CachyOS); não há mais PC com Windows.
 >

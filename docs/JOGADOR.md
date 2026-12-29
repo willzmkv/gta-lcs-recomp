@@ -56,7 +56,10 @@ NO JOGO
 
 O QUE JÁ SABEMOS
 
-- Esta é uma versão alfa: guarde cópias dos seus saves.
+- Guarde cópias dos seus saves: a história ainda não foi jogada do começo ao fim nesta versão.
+- A versão de Windows foi testada no Linux, pelo Proton, e ainda não num PC com Windows.
+- O FSR 3.1 e o 4.1 (menu Gráficos) usam uma biblioteca da AMD que a montagem do jogo baixa. Sem internet nessa hora, o
+  resto funciona e a opção aparece como indisponível. O FSR 4.1 só existe em algumas placas da AMD.
 - Outras versões do jogo não funcionam: o port foi feito para a 2.4.379.
 - Na primeira partida o jogo pode engasgar um pouco enquanto prepara os efeitos da sua placa de vídeo.
 

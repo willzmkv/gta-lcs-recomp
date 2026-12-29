@@ -7,7 +7,7 @@ set(CMAKE_POLICY_DEFAULT_CMP0091 NEW)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
 project(gta-lcs-recomp
-    VERSION 0.1.0
+    VERSION 1.0.0
     DESCRIPTION "Native PC port of GTA Liberty City Stories with Dynarmic ARM64 JIT, D3D12/Vulkan 1.4, and iPad Definitive Assets"
     LANGUAGES C CXX
 )

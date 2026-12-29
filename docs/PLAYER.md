@@ -56,7 +56,10 @@ IN THE GAME
 
 WHAT WE KNOW
 
-- This is an alpha version: keep copies of your saves.
+- Keep copies of your saves: nobody has played the story from start to finish on this version yet.
+- The Windows version was tested on Linux, through Proton, and not on a Windows PC yet.
+- FSR 3.1 and 4.1 (Graphics menu) use a library from AMD that is downloaded while the game is being built. With no
+  internet at that point the rest works and the option shows as unavailable. FSR 4.1 only exists on some AMD cards.
 - Other versions of the game don't work: the port was made for 2.4.379.
 - The first time you play, the game may stutter a little while it prepares the effects for your graphics card.
 

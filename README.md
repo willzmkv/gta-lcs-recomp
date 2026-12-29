@@ -2,8 +2,8 @@
 
 Port de *GTA: Liberty City Stories* para Windows (Direct3D 12 ou Vulkan) e Linux (Vulkan) que executa o `libGame.so` original
 da versão Android num JIT ARM64 → x86-64 (Dynarmic), com assets Retina do iPad, efeitos do
-PS2, HD World (geometria detalhada até ~500 m), mira livre, legendas, menu global e launcher
-próprio. Versão: `0.1.0-alpha` (arquivo `VERSION`).
+PS2, HD World (geometria detalhada até ~500 m), FSR 3.1 e 4.1, mira livre, legendas, menu global e launcher
+próprio. Versão: `1.0.0` (arquivo `VERSION`).
 
 > **Agentes e desenvolvedores: comecem por [docs/HANDOFF.md](docs/HANDOFF.md).** Ele traz o
 > estado atual, regras de isolamento desta pasta e os próximos passos.
