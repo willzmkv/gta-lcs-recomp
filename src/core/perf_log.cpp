@@ -250,6 +250,8 @@ void write_locked() {
             << "vsync=" << cfg.display_vsync << "\n"
             << "msaa=" << cfg.display_msaa << "\n"
             << "scale=" << cfg.display_scale << "\n"
+            << "upscaler=" << cfg.display_upscaler << "\n"
+            << "upscale_quality=" << cfg.upscale_quality << "\n"
             << "aniso=" << cfg.display_aniso << "\n"
             << "hd_radius=" << cfg.world_hd_radius << "\n"
             << "view_distance=" << cfg.view_distance << "\n"

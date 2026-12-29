@@ -183,6 +183,10 @@ if(ENABLE_VULKAN)
     )
     add_compile_definitions(LCS_ENABLE_VULKAN=1)
 endif()
+list(APPEND SOURCES src/graphics/fsr/fsr.cpp)
+if(ENABLE_VULKAN)
+    list(APPEND SOURCES src/graphics/r_vulkan/vulkan_fsr.cpp src/graphics/fsr/fsr_vulkan.cpp src/graphics/fsr/pe_loader.cpp)
+endif()
 
 # Executable target
 add_executable(lcs ${SOURCES})
@@ -261,6 +265,10 @@ if(ENABLE_VULKAN)
         $<$<BOOL:${WIN32}>:VK_USE_PLATFORM_WIN32_KHR>
     )
 endif()
+
+# AMD FSR 3.1 / 4.1: headers here, the signed DLLs downloaded once by their SHA-256 and put beside the game
+include(third_party/fidelityfx/fidelityfx.cmake)
+lcs_stage_fsr(lcs)
 
 # SDL3 gamepad, DualSense & audio layer (vendored in third_party/SDL3, see VENDORED.md),
 # built as a static library from this tree.

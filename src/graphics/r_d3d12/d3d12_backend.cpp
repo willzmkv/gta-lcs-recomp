@@ -2675,7 +2675,10 @@ void resize_d3d12_swapchain(uint32_t width, uint32_t height) {
     std::cout << "[D3D12] Swapchain resized to " << width << "x" << height << "\n";
 }
 
-void set_d3d12_scene_quality(int msaa, int scale) { g_d3d.scene_requested = gfx::scene_quality_from_settings(msaa, scale); }
+void set_d3d12_scene_quality(int msaa, int scale, int /*upscaler*/, int /*quality*/, float /*sharpness*/) {
+    g_d3d.scene_requested = gfx::scene_quality_from_settings(msaa, scale);
+}
+bool d3d12_upscaler_available(int /*upscaler*/) { return false; } // FSR runs on Vulkan only so far
 void set_d3d12_content_rect(int32_t x, int32_t y, int32_t width, int32_t height) { g_d3d.content = {x, y, width, height}; }
 
 static ComPtr<ID3D12Resource> create_scene_image(uint32_t width, uint32_t height, DXGI_FORMAT format, uint32_t samples,

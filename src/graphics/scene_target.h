@@ -10,17 +10,25 @@
 namespace lcs::graphics::gfx {
 
 // The scene is drawn at `scale` times the window's size with `samples` per pixel, then reduced to the window's
-// size before the HUD. {1, 1}: straight into the window's image, with no target of its own.
+// size before the HUD. {1, 1}: straight into the window's image, with no target of its own. With an `upscaler` (3: FSR 3.1,
+// 4: FSR 4.1) it is drawn smaller than the window instead, by the `quality` mode (fsr/motion.h), and those two are 1.
 struct SceneQuality {
     uint32_t samples = 1;
     uint32_t scale = 1;
+    uint32_t upscaler = 0;
+    int quality = 0;
     bool operator==(const SceneQuality&) const = default;
-    bool direct() const { return samples <= 1 && scale <= 1; }
+    bool direct() const { return samples <= 1 && scale <= 1 && !upscaler; }
 };
 
 // The sample count and scale of the settings, as the renderers use them.
-inline SceneQuality scene_quality_from_settings(int msaa, int scale) {
+inline SceneQuality scene_quality_from_settings(int msaa, int scale, int upscaler = 0, int quality = 0) {
     SceneQuality q;
+    if (upscaler == 3 || upscaler == 4) {
+        q.upscaler = static_cast<uint32_t>(upscaler);
+        q.quality = std::clamp(quality, 0, 4);
+        return q;
+    }
     q.samples = msaa >= 8 ? 8u : msaa >= 4 ? 4u : msaa >= 2 ? 2u : 1u;
     q.scale = static_cast<uint32_t>(std::clamp(scale, 1, 4));
     return q;

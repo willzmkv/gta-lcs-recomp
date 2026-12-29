@@ -92,8 +92,13 @@ inline void set_stochastic_mode(int mode) {
 }
 inline void set_anisotropy(int max) { LCS_GFX_CALL(set_d3d12_anisotropy(max), set_vulkan_anisotropy(max)); }
 // Anti-aliasing and render scale of the 3D scene (display.msaa, display.scale).
-inline void set_scene_quality(int msaa, int scale) {
-    LCS_GFX_CALL(set_d3d12_scene_quality(msaa, scale), set_vulkan_scene_quality(msaa, scale));
+// `upscaler`: display.upscaler (0, or 3 / 4 for FSR 3.1 / 4.1); `quality`, `sharpness`: its mode and 0..1.
+inline void set_scene_quality(int msaa, int scale, int upscaler, int quality, float sharpness) {
+    LCS_GFX_CALL(set_d3d12_scene_quality(msaa, scale, upscaler, quality, sharpness),
+                 set_vulkan_scene_quality(msaa, scale, upscaler, quality, sharpness));
+}
+inline bool upscaler_available(int upscaler) {
+    LCS_GFX_CALL(d3d12_upscaler_available(upscaler), vulkan_upscaler_available(upscaler));
 }
 // Where the game's picture is in the window; the rest is painted black.
 inline void set_content_rect(int32_t x, int32_t y, int32_t w, int32_t h) {

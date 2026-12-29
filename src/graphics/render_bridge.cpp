@@ -1811,9 +1811,9 @@ void RenderBridge::set_anisotropy(int max_anisotropy) {
 #endif
 }
 
-void RenderBridge::set_scene_quality(int msaa, int scale) {
+void RenderBridge::set_scene_quality(int msaa, int scale, int upscaler, int quality, float sharpness) {
 #if defined(LCS_HAS_GPU_BACKEND)
-    gfx::set_scene_quality(msaa, scale);
+    gfx::set_scene_quality(msaa, scale, upscaler, quality, sharpness);
 #else
     (void)msaa;
     (void)scale;

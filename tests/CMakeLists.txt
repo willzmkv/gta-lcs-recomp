@@ -45,6 +45,10 @@ add_executable(test_camera_blend test_camera_blend.cpp)
 target_include_directories(test_camera_blend PRIVATE "${LCS_SRC_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}")
 add_test(NAME camera_blend COMMAND test_camera_blend)
 
+add_executable(test_fsr_motion test_fsr_motion.cpp)
+target_include_directories(test_fsr_motion PRIVATE "${LCS_SRC_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}")
+add_test(NAME fsr_motion COMMAND test_fsr_motion)
+
 add_executable(test_fixed_rate_30hz test_fixed_rate_30hz.cpp)
 target_include_directories(test_fixed_rate_30hz PRIVATE "${LCS_SRC_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}")
 add_test(NAME fixed_rate_30hz COMMAND test_fixed_rate_30hz)

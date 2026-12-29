@@ -20,6 +20,7 @@
 # Binaries and compiled libraries
 *.exe
 *.dll
+/amd_fidelityfx_LICENSE.txt
 *.so
 *.so.*
 *.dylib

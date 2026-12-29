@@ -1243,6 +1243,19 @@ namespace screens
                   "API GRÁFICA", "GRAPHICS API",
                   "Qual API desenha o jogo. A imagem é a mesma nas duas; troque se uma delas falhar ou travar no seu computador. Vale na próxima vez que o jogo abrir.",
                   "Which API draws the game. The picture is the same with both; switch if one fails or stutters on your PC. Takes effect the next time the game starts.");
+            cycle("#ups", "Upscaler (AMD FSR)", "Upscaler (AMD FSR)", s.display_upscaler,
+                  {{0, "Desligado", "Off"}, {3, "FSR 3.1", "FSR 3.1"}, {4, "FSR 4.1", "FSR 4.1"}}, "UPSCALER", "UPSCALER",
+                  "Desenha a cidade menor que a janela e reconstrói a imagem com os quadros anteriores: mais quadros por segundo quando a placa de vídeo é o limite, e bordas suaves. O FSR 4.1 tem a melhor imagem, custa mais e só existe em algumas placas AMD. Substitui o MSAA e a resolução interna; sem suporte na placa, o jogo usa essas duas opções.",
+                  "Draws the city smaller than the window and rebuilds the picture from the previous frames: more frames per second when the graphics card is the limit, and smooth edges. FSR 4.1 looks best, costs more and exists only on some AMD cards. Replaces MSAA and the internal resolution; if the card has no support, the game uses those two.");
+            cycle("#upq", "Qualidade do upscaler", "Upscaler Quality", s.upscale_quality,
+                  {{0, "AA nativo", "Native AA"}, {1, "Qualidade", "Quality"}, {2, "Equilibrado", "Balanced"}, {3, "Desempenho", "Performance"},
+                   {4, "Ultradesempenho", "Ultra Performance"}},
+                  "QUALIDADE DO UPSCALER", "UPSCALER QUALITY",
+                  "Só com o FSR ligado. Quanto menor que a janela a cidade é desenhada. AA nativo: do mesmo tamanho, só para suavizar as bordas. Ultradesempenho: um terço da largura e da altura.",
+                  "Only with FSR on. How much smaller than the window the city is drawn. Native AA: the same size, only to smooth the edges. Ultra Performance: a third of the width and height.");
+            slider("#upn", "Nitidez do upscaler", "Upscaler Sharpness", s.upscale_sharpness, 0, 100, 5, "%", "NITIDEZ DO UPSCALER", "UPSCALER SHARPNESS",
+                   "Só com o FSR ligado. Realça os detalhes depois do upscaler. 0% desliga.",
+                   "Only with FSR on. Brings out the detail after the upscaler. 0% turns it off.");
             cycle("#msaa", "Antisserrilhamento (MSAA)", "Anti-Aliasing (MSAA)", s.display_msaa,
                   {{1, "Desligado", "Off"}, {2, "2x MSAA", "2x MSAA"}, {4, "4x MSAA", "4x MSAA"}, {8, "8x MSAA", "8x MSAA"}},
                   "ANTISSERRILHAMENTO", "ANTI-ALIASING", "Suaviza bordas serrilhadas em veículos, prédios e postes.",

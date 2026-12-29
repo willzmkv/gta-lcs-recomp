@@ -29,6 +29,9 @@ struct RuntimeSettings {
     int display_renderer = 0;     // 0 = Direct3D 12, 1 = Vulkan (read when the game starts)
     int display_scale = 0;        // 0 = Match Window, 1..4
     int display_msaa = 4;         // 1, 2, 4, 8
+    int display_upscaler = 0;     // 0 = off, 3 = FSR 3.1, 4 = FSR 4.1 (they replace display_msaa and display_scale)
+    int upscale_quality = 1;      // 0 Native AA, 1 Quality, 2 Balanced, 3 Performance, 4 Ultra Performance
+    int upscale_sharpness = 80;   // 0..100
     int display_aniso = 16;       // 0, 2, 4, 8, 16
     int ipad_shadows = 1;         // 0 = Off, 1 = Dynamic iPad Shadows (_SDWMAP)
     int stochastic_textures = 1;  // 0 = Off, 1 = SkyGfx (linear blend), 2 = Sharpened blend (more contrast)

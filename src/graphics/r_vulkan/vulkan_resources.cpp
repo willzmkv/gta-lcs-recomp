@@ -400,6 +400,25 @@ void transition_texture(VkCommandBuffer cmd, VulkanTexture& tex, VkImageLayout n
     tex.layout = new_layout;
 }
 
+static uint32_t next_view_serial() {
+    static uint32_t s_next_serial = 0;
+    return ++s_next_serial;
+}
+
+bool create_depth_sample_view(const VulkanTexture& depth, VulkanTexture& out) {
+    VkImageViewCreateInfo vci{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+    vci.image = depth.image;
+    vci.viewType = VK_IMAGE_VIEW_TYPE_2D;
+    vci.format = depth.format;
+    vci.subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1};
+    if (!vk_check(vkCreateImageView(g_vk.device, &vci, nullptr, &out.view), "vkCreateImageView")) return false;
+    out.view_serial = next_view_serial();
+    out.width = depth.width;
+    out.height = depth.height;
+    out.format = depth.format;
+    return true;
+}
+
 bool create_texture_image(VulkanTexture& tex, uint32_t width, uint32_t height, uint32_t mip_levels,
                           VkFormat format, VkImageUsageFlags usage, uint32_t samples) {
     const bool depth = (usage & VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT) != 0;
@@ -441,8 +460,7 @@ bool create_texture_image(VulkanTexture& tex, uint32_t width, uint32_t height, u
         tex.view = VK_NULL_HANDLE;
         return false;
     }
-    static uint32_t s_next_serial = 0;
-    tex.view_serial = ++s_next_serial;
+    tex.view_serial = next_view_serial();
     tex.width = width;
     tex.height = height;
     tex.mip_levels = mip_levels;
@@ -498,7 +516,10 @@ VkSampler get_or_create_sampler(VulkanTexture& tex) {
     // As in the Direct3D 12 backend: always linear filtering, anisotropic for mipmapped textures only.
     const int aniso = (tex.mip_levels > 1 && g_vk.has_anisotropy)
         ? std::clamp(g_vk.max_anisotropy, 1, static_cast<int>(g_vk.device_props.limits.maxSamplerAnisotropy)) : 1;
-    if (tex.cached_sampler != VK_NULL_HANDLE && tex.cached_aniso == aniso) {
+    // A scene drawn smaller than it is shown takes the mipmaps of the size it is shown at.
+    const float bias = (tex.mip_levels > 1 && g_vk.scene.upscaler && g_vk.scene_open && g_vk.bound_fbo == 0)
+        ? std::max(fsr::mip_bias(g_vk.scene.quality), -g_vk.device_props.limits.maxSamplerLodBias) : 0.0f;
+    if (tex.cached_sampler != VK_NULL_HANDLE && tex.cached_aniso == aniso && tex.cached_mip_bias == bias) {
         return tex.cached_sampler;
     }
 
@@ -506,6 +527,7 @@ VkSampler get_or_create_sampler(VulkanTexture& tex) {
     key.wrap_s = tex.wrap_s;
     key.wrap_t = tex.wrap_t;
     key.max_aniso = static_cast<uint32_t>(aniso);
+    key.mip_bias = bias;
 
     VkSampler& sampler = g_vk.samplers[key];
     if (!sampler) {
@@ -520,6 +542,7 @@ VkSampler get_or_create_sampler(VulkanTexture& tex) {
         sci.anisotropyEnable = (key.max_aniso > 1) ? VK_TRUE : VK_FALSE;
         sci.maxAnisotropy = static_cast<float>(key.max_aniso);
         sci.maxLod = VK_LOD_CLAMP_NONE;
+        sci.mipLodBias = bias;
         if (!vk_check(vkCreateSampler(g_vk.device, &sci, nullptr, &sampler), "vkCreateSampler")) {
             sampler = VK_NULL_HANDLE;
             return VK_NULL_HANDLE;
@@ -527,6 +550,7 @@ VkSampler get_or_create_sampler(VulkanTexture& tex) {
     }
     tex.cached_sampler = sampler;
     tex.cached_aniso = aniso;
+    tex.cached_mip_bias = bias;
     return sampler;
 }
 

@@ -102,7 +102,9 @@ void apply_live() {
     int msaa = g_settings.display_msaa, scale = g_settings.display_scale;
     if (const char* e = std::getenv("LCS_MSAA"); e && *e) msaa = std::atoi(e);   // A/B tests
     if (const char* e = std::getenv("LCS_SCALE"); e && *e) scale = std::atoi(e); // A/B tests
-    lcs::graphics::RenderBridge::instance().set_scene_quality(msaa, scale);
+    lcs::graphics::RenderBridge::instance().set_scene_quality(
+        msaa, scale, g_settings.display_upscaler, g_settings.upscale_quality,
+        static_cast<float>(g_settings.upscale_sharpness) / 100.0f);
 
     apply_color_grading();
     lcs::graphics::RenderBridge::instance().set_exposure(lcs::graphics::gfx::exposure_from_setting(g_settings.exposure));

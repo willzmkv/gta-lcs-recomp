@@ -36,7 +36,9 @@ void set_d3d12_texture_stochastic(uint32_t tex_id, bool enabled);
 void set_d3d12_stochastic_mode(int mode);
 // Maximum anisotropy for mipmapped textures (display.aniso: 0/1 = trilinear, 2..16).
 void set_d3d12_anisotropy(int max_anisotropy);
-void set_d3d12_scene_quality(int msaa, int scale); // from the next frame on
+// From the next frame on. `upscaler`: 0, or 3 / 4 for FSR 3.1 / 4.1, which take the place of the other two.
+void set_d3d12_scene_quality(int msaa, int scale, int upscaler, int quality, float sharpness);
+bool d3d12_upscaler_available(int upscaler); // render thread; the first question loads AMD's library
 void set_d3d12_content_rect(int32_t x, int32_t y, int32_t width, int32_t height);
 // Ends the 3D scene: what follows (the HUD) is drawn at the window's resolution, one sample per pixel.
 void resolve_d3d12_scene();

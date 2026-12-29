@@ -200,6 +200,7 @@ bool register_vulkan_program(uint32_t prog_id, const TranslatedProgramHLSL& tran
     prog.vs_module = create_shader_module(vs_spv);
     prog.ps_module = create_shader_module(ps_spv);
     prog.attribs = translated.attribs;
+    prog.matrices = fsr::ProgramInfo::of(translated);
     prog.cbuffer_size = std::max<uint32_t>(256u, translated.cbuffer_size);
     prog.vs_preprocessed = translated.vs_preprocessed;
     prog.fs_preprocessed = translated.fs_preprocessed;

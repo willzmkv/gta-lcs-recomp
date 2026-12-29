@@ -3,6 +3,7 @@
 #if defined(LCS_ENABLE_VULKAN)
 
 #include "vulkan_backend.h"
+#include "graphics/fsr/scene_motion.h"
 #include "graphics/scene_target.h"
 
 // volk loads every Vulkan entry point at run time: nothing links against the Vulkan loader, so the game
@@ -69,6 +70,7 @@ struct VulkanTexture {
     bool stochastic = false;
     VkSampler cached_sampler = VK_NULL_HANDLE;
     int cached_aniso = -1;
+    float cached_mip_bias = 0.0f;
     // The frame that last sampled or rendered to the image. Uploads run before the frame's draws, so an
     // image already used by this frame is replaced instead of being written under those draws.
     uint64_t last_used_frame = kNeverUsed;
@@ -88,6 +90,7 @@ struct VulkanProgram {
     uint32_t cbuffer_size = 256;
     uint32_t attrib_mask = 0;
     bool valid = false;
+    fsr::ProgramInfo matrices;
     // Saved for on-demand (sint_mask, uint_mask) VS variant compilation (mandatory Vulkan SINT/UINT vertex formats)
     std::string vs_preprocessed;
     std::string fs_preprocessed;
@@ -149,11 +152,12 @@ struct SamplerKey {
     uint32_t min_filter = 0x2601;
     uint32_t mag_filter = 0x2601;
     uint32_t max_aniso = 1;
+    float mip_bias = 0.0f;
 
     bool operator==(const SamplerKey& o) const {
         return wrap_s == o.wrap_s && wrap_t == o.wrap_t &&
                min_filter == o.min_filter && mag_filter == o.mag_filter &&
-               max_aniso == o.max_aniso;
+               max_aniso == o.max_aniso && mip_bias == o.mip_bias;
     }
 };
 
@@ -164,6 +168,7 @@ struct SamplerKeyHash {
         h = h * 31 + k.min_filter;
         h = h * 31 + k.mag_filter;
         h = h * 31 + k.max_aniso;
+        h = h * 31 + std::hash<float>{}(k.mip_bias);
         return static_cast<size_t>(h);
     }
 };
@@ -269,7 +274,8 @@ struct ActiveTargets {
     VkFormat depth_format = VK_FORMAT_UNDEFINED;
     VkExtent2D extent{1, 1};
     uint32_t samples = 1;
-    uint32_t scale = 1; // of the scene: multiplies the viewport and the scissor
+    float scale_x = 1.0f, scale_y = 1.0f; // of the scene: multiply the viewport and the scissor
+    fsr::Jitter jitter{};                 // added to the viewport, pixels
 };
 
 // The value of a vertex attribute the game left disabled, as uploaded in this frame.
@@ -328,6 +334,8 @@ struct VulkanState {
     // The 3D scene's own target (anti-aliasing, render scale), reduced into the main one by resolve_vulkan_scene()
     // before the HUD. None when both options are off.
     gfx::SceneQuality scene_requested{};
+    gfx::SceneQuality scene_fallback{};  // without the upscaler, when it is not available
+    float upscaler_sharpness = 0.8f;
     gfx::SceneQuality scene{};           // what the graphics card could hold
     gfx::SceneQuality scene_built_for{}; // the request and the picture the targets were made for
     VkExtent2D scene_built_extent{};
@@ -339,6 +347,7 @@ struct VulkanState {
     VkPipeline pp_exposure_pipe = VK_NULL_HANDLE;
     bool scene_open = false;             // this frame still draws to it
     bool scene_cleared = false;
+    bool scene_expected = false;         // with an upscaler: the last frame had a 3D camera (menus are drawn at the window's size)
     bool main_depth_stale = false;       // the scene's depth stayed in its own target
     gfx::PixelRect content{};            // where the game's picture is in the window (empty: everywhere)
 
@@ -543,11 +552,45 @@ VkDescriptorSet get_or_alloc_desc_set(FrameContext& f, VulkanTexture* const text
                                       VkBuffer ubo0_buffer, uint32_t ubo0_range, uint8_t sto_mask);
 
 // Full-screen passes (vulkan_postprocess.cpp)
+struct PassTarget {
+    VkImageView view = VK_NULL_HANDLE;
+    VkExtent2D extent{};
+};
+extern const char* const kFullscreenVS;
+void draw_pass(const PassTarget& target, VkPipeline pipeline, const void* constants, size_t constant_bytes,
+               VulkanTexture* t0, VulkanTexture* t1, VulkanTexture* t2, bool keep_target,
+               const VulkanUploadSlice* vertices = nullptr, uint32_t vertex_count = 4);
+void begin_main_pass_target(const MainTarget& main);
 bool create_postprocess_sampler();
 void retire_postprocess_targets();
 void ensure_scene_targets(); // between frames
 void retire_scene_targets();
 void draw_frame_overlays(); // the video, the rain, the menu's blur, the port's menus and subtitles
+
+// FSR 3.1 / 4.1 (vulkan_fsr.cpp)
+struct MoverDraw { // the mesh of a draw, to be drawn again for its motion
+    int32_t index = fsr::SceneMotion::kNotAMover;
+    bool skinned = false;
+    VkPrimitiveTopology topology{};
+    VkVertexInputBindingDescription bindings[3]{}; // position, bones, weights
+    VkFormat formats[3]{};
+    VkBuffer buffers[3]{};
+    VkDeviceSize offsets[3]{};
+    VkBuffer index_buffer = VK_NULL_HANDLE;
+    VkDeviceSize index_offset = 0;
+    VkIndexType index_type = VK_INDEX_TYPE_UINT16;
+    uint32_t count = 0, first_vertex = 0;
+};
+void set_upscaler_backend();                                // the device was created
+bool create_upscaler_targets(const gfx::SceneQuality& q);   // the scene's colour and depth, and the upscaler's own
+void retire_upscaler_targets();
+void destroy_upscaler();                                    // the GPU is idle
+void begin_upscaler_scene();
+fsr::SceneMotion& scene_motion();
+void keep_scene_depth();                                    // the depth so far is the scene's: a clear follows
+void add_mover_draw(const MoverDraw& draw);
+void upscale_scene(const MainTarget& main);                 // the scene, at the window's size, into the main target
+bool create_depth_sample_view(const VulkanTexture& depth, VulkanTexture& out); // `out` has a view and no image
 
 } // namespace lcs::graphics::vulkan
 

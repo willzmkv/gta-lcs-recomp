@@ -6,6 +6,7 @@
 #include "vulkan_internal.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 
@@ -248,10 +249,23 @@ VulkanUploadSlice upload_uniforms(FrameContext& f, const VulkanProgram& prog, co
     return slice;
 }
 
-VkRect2D scale_rect(const VkRect2D& r, uint32_t scale) {
-    if (scale <= 1) return r;
-    const int32_t s = static_cast<int32_t>(scale);
-    return {{r.offset.x * s, r.offset.y * s}, {r.extent.width * scale, r.extent.height * scale}};
+VkRect2D scale_rect(const VkRect2D& r, float sx, float sy) {
+    if (sx == 1.0f && sy == 1.0f) return r;
+    const auto x0 = static_cast<int32_t>(std::floor(static_cast<float>(r.offset.x) * sx));
+    const auto y0 = static_cast<int32_t>(std::floor(static_cast<float>(r.offset.y) * sy));
+    const float right = static_cast<float>(int64_t{r.offset.x} + r.extent.width) * sx;
+    const float bottom = static_cast<float>(int64_t{r.offset.y} + r.extent.height) * sy;
+    return {{x0, y0}, {static_cast<uint32_t>(std::max(0.0f, std::ceil(right) - static_cast<float>(x0))),
+                       static_cast<uint32_t>(std::max(0.0f, std::ceil(bottom) - static_cast<float>(y0)))}};
+}
+
+// Where the game draws in the target, without the upscaler's sub-pixel offset: left, top, width, height.
+std::array<float, 4> scaled_viewport() {
+    const ActiveTargets& t = g_vk.active;
+    const VkViewport& vp = g_vk.viewport;
+    return {vp.x * t.scale_x, vp.y * t.scale_y,
+            vp.width > 0.0f ? vp.width * t.scale_x : static_cast<float>(t.extent.width),
+            vp.height > 0.0f ? vp.height * t.scale_y : static_cast<float>(t.extent.height)};
 }
 
 VkRect2D clip_scissor(const VkRect2D& rect, const VkExtent2D& target) {
@@ -279,15 +293,12 @@ void set_dynamic_state(VkCommandBuffer cmd, const VulkanRenderState& state) {
     const VkExtent2D target = g_vk.active.extent;
     if (g_vk.viewport_dirty) {
         VkViewport vp = g_vk.viewport;
-        if (vp.width <= 0.0f) vp.width = static_cast<float>(target.width);
-        if (vp.height <= 0.0f) vp.height = static_cast<float>(target.height);
-        if (g_vk.active.scale > 1) {
-            const float s = static_cast<float>(g_vk.active.scale);
-            vp.x *= s;
-            vp.y *= s;
-            vp.width = g_vk.viewport.width > 0.0f ? vp.width * s : vp.width;
-            vp.height = g_vk.viewport.height > 0.0f ? vp.height * s : vp.height;
-        }
+        const std::array<float, 4> at = scaled_viewport();
+        // (less than half a pixel: the centres of the pixels at the edges stay inside)
+        vp.x = at[0] + g_vk.active.jitter.x;
+        vp.y = at[1] + g_vk.active.jitter.y;
+        vp.width = at[2];
+        vp.height = at[3];
         vp.minDepth = std::clamp(vp.minDepth, 0.0f, 1.0f);
         vp.maxDepth = std::clamp(vp.maxDepth, 0.0f, 1.0f);
         // Negative height: the clip space of the shaders has Y up, as in Direct3D and OpenGL.
@@ -297,7 +308,7 @@ void set_dynamic_state(VkCommandBuffer cmd, const VulkanRenderState& state) {
         g_vk.viewport_dirty = false;
     }
     const VkRect2D scissor = (state.scissor_enabled && g_vk.scissor_set)
-        ? clip_scissor(scale_rect(g_vk.scissor, g_vk.active.scale), target) : VkRect2D{{0, 0}, target};
+        ? clip_scissor(scale_rect(g_vk.scissor, g_vk.active.scale_x, g_vk.active.scale_y), target) : VkRect2D{{0, 0}, target};
     if (g_vk.scissor_dirty || std::memcmp(&scissor, &g_vk.bound_scissor, sizeof(scissor)) != 0) {
         vkCmdSetScissor(cmd, 0, 1, &scissor);
         g_vk.bound_scissor = scissor;
@@ -697,6 +708,55 @@ bool fast_topology(uint32_t gl_mode, VkPrimitiveTopology& out) {
     }
 }
 
+// What the upscaler has to know of a draw of the scene: the camera, and the mesh when it can move by itself.
+void observe_scene_draw(const VulkanProgram& prog, const VulkanRenderState& state, const uint8_t* uniforms, uint32_t bytes,
+                        const FastVertexInput& vi, VkPrimitiveTopology topology, bool indexed, VkBuffer index_buffer,
+                        VkDeviceSize index_offset, uint32_t index_type, uint32_t first_vertex, uint32_t count, uint64_t mesh) {
+    if (!state.depth_write || !state.depth_test) return;
+    const fsr::ProgramInfo& info = prog.matrices;
+    if (!g_vk.scene_open) { // a menu until now: the next frame has a scene
+        if (info.has_camera()) g_vk.scene_expected = true;
+        return;
+    }
+    const std::array<float, 4> viewport = scaled_viewport();
+    MoverDraw m;
+    m.index = scene_motion().draw(info, uniforms, bytes, viewport.data(), mesh);
+    if (m.index == fsr::SceneMotion::kNotAMover) return;
+    m.skinned = info.skinned();
+    const int32_t locations[3] = {info.position_at, info.bones_at, info.weights_at};
+    for (uint32_t i = 0; i < (m.skinned ? 3u : 1u); ++i) {
+        const VkVertexInputAttributeDescription* a = std::find_if(vi.desc.attrs, vi.desc.attrs + vi.desc.attr_count,
+            [&](const auto& d) { return d.location == static_cast<uint32_t>(locations[i]); });
+        if (a == vi.desc.attrs + vi.desc.attr_count) return;
+        m.bindings[i] = vi.desc.bindings[a->binding];
+        m.bindings[i].binding = i;
+        m.formats[i] = a->format;
+        m.buffers[i] = vi.buffers[a->binding];
+        m.offsets[i] = vi.offsets[a->binding];
+    }
+    m.topology = topology;
+    if (indexed) m.index_buffer = index_buffer;
+    m.index_offset = index_offset;
+    m.index_type = index_type == kGlUnsignedInt ? VK_INDEX_TYPE_UINT32 : VK_INDEX_TYPE_UINT16;
+    m.first_vertex = first_vertex;
+    m.count = count;
+    add_mover_draw(m);
+}
+
+// The same mesh has the same name in every frame.
+uint64_t mesh_name(const VulkanProgram& prog, const VulkanFastAttrRef attrs[16], const VulkanFastEboRef& ebo, bool indexed,
+                   uint32_t first_vertex, uint32_t count) {
+    if (!prog.matrices.mover()) return 0;
+    const VulkanFastAttrRef& position = attrs[prog.matrices.position_at];
+    uint64_t h = 14695981039346656037ULL;
+    for (const uint64_t v : {uint64_t{position.vbo_id}, uint64_t{position.pointer_offset}, uint64_t{indexed ? ebo.ebo_id : 0},
+                             uint64_t{indexed ? ebo.index_byte_offset : first_vertex}, uint64_t{count}}) {
+        h = (h ^ v) * 1099511628211ULL;
+        h ^= h >> 32;
+    }
+    return h;
+}
+
 } // namespace
 
 void draw_vulkan_fast(uint32_t prog_id,
@@ -770,6 +830,11 @@ void draw_vulkan_fast(uint32_t prog_id,
     if (!bind_draw(f, prog, state, topology, tex, uniforms, vi.desc, vi.sint_mask, vi.uint_mask,
                    vao_hint ? vao_hint->state_seq : UINT64_MAX)) {
         return;
+    }
+
+    if (g_vk.scene.upscaler && g_vk.bound_fbo == 0 && (g_vk.scene_open || !g_vk.scene_expected)) {
+        observe_scene_draw(prog, state, uniform_data, uniform_size, vi, topology, indexed, index_buffer, index_offset, index_type,
+                           first_vertex, draw_count, mesh_name(prog, attrs, ebo, indexed, first_vertex, draw_count));
     }
 
     const uint32_t bindings = vi.desc.binding_count;

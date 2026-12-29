@@ -286,6 +286,8 @@ namespace launcher::perf
                 {"vsync", "display.vsync"},
                 {"msaa", "display.msaa"},
                 {"scale", "display.scale"},
+                {"upscaler", "display.upscaler"},
+                {"upscale_quality", "display.upscale_quality"},
                 {"aniso", "display.aniso"},
                 {"hd_radius", "world.hd_radius"},
                 {"view_distance", "world.view_distance"},
@@ -482,7 +484,8 @@ namespace launcher::perf
         bool sameWeight(const lcs::settings::RuntimeSettings &a, const lcs::settings::RuntimeSettings &b)
         {
             return a.display_timing == b.display_timing && a.display_fps == b.display_fps && a.display_vsync == b.display_vsync && a.display_msaa == b.display_msaa &&
-                   a.display_scale == b.display_scale &&
+                   a.display_scale == b.display_scale && a.display_upscaler == b.display_upscaler &&
+                   a.upscale_quality == b.upscale_quality &&
                    a.world_hd_radius == b.world_hd_radius && a.view_distance == b.view_distance &&
                    a.detail_distance == b.detail_distance && a.population_distance == b.population_distance &&
                    a.traffic_density == b.traffic_density && a.ped_density == b.ped_density && a.ipad_shadows == b.ipad_shadows &&

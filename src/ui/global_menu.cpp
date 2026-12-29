@@ -4,6 +4,7 @@
 #include "game/lcs_prompts.h"
 #include "game/lcs_save_thumbs.h"
 #include "game/lcs_trainer.h"
+#include "graphics/gfx_backend.h"
 #include "graphics/render_bridge.h"
 #include "graphics/window.h"
 #include "input/input_system.h"
@@ -2834,14 +2835,52 @@ namespace ui
 #endif
                 cycleRow("##ren", "API gráfica", cfg.display_renderer, kRenO, kRenV, static_cast<int>(std::size(kRenV)),
                          "API GRÁFICA", "Qual API desenha o jogo. A imagem é a mesma nas duas; troque se uma delas falhar ou travar no seu computador. Vale na próxima vez que o jogo abrir.");
-                static const char *kMsaaO[] = {"Desligado", "2x MSAA", "4x MSAA", "8x MSAA"};
-                static const int kMsaaV[] = {1, 2, 4, 8};
-                cycleRow("##msaa", "Antisserrilhamento (MSAA)", cfg.display_msaa, kMsaaO, kMsaaV, 4,
-                         "ANTISSERRILHAMENTO", "Suaviza bordas serrilhadas em veículos, prédios e postes.");
-                static const char *kScaO[] = {"Da janela", "2x", "3x", "4x"};
-                static const int kScaV[] = {0, 2, 3, 4};
-                cycleRow("##sca", "Resolução interna", cfg.display_scale, kScaO, kScaV, 4,
-                         "RESOLUÇÃO INTERNA", "Desenha a cidade em resolução maior que a da janela e reduz: imagem mais nítida, com mais trabalho para a placa de vídeo.");
+                // An option that has no effect now shows why in the place of its value.
+                auto fixedRow = [&](const char *id, const char *label, const char *shown, const char *dTitle, const char *dBody) {
+                    int none = 0;
+                    static const int kNone[] = {0};
+                    const bool was = dirty;
+                    cycleRow(id, label, none, &shown, kNone, 1, dTitle, dBody);
+                    dirty = was;
+                };
+                const bool fsr3 = lcs::graphics::gfx::upscaler_available(3), fsr4 = lcs::graphics::gfx::upscaler_available(4);
+                const bool upscaled = (cfg.display_upscaler == 3 && fsr3) || (cfg.display_upscaler == 4 && fsr4);
+                if (fsr3 || fsr4)
+                {
+                    const char *names[3] = {"Desligado"};
+                    int values[3] = {0}, count = 1;
+                    if (fsr3) { names[count] = "FSR 3.1"; values[count++] = 3; }
+                    if (fsr4) { names[count] = "FSR 4.1"; values[count++] = 4; }
+                    const std::string without_fsr4 = std::string(loc::tx("Desenha a cidade menor que a janela e reconstrói a imagem com os quadros anteriores: mais quadros por segundo quando a placa de vídeo é o limite, e bordas suaves. O FSR 4.1 tem a melhor imagem e custa mais. Substitui o MSAA e a resolução interna.")) + " " + loc::tx("O FSR 4.1 não aparece porque esta placa de vídeo ou o driver não o oferece.");
+                    cycleRow("##ups", "Upscaler (AMD FSR)", cfg.display_upscaler, names, values, count, "UPSCALER",
+                             fsr4 ? "Desenha a cidade menor que a janela e reconstrói a imagem com os quadros anteriores: mais quadros por segundo quando a placa de vídeo é o limite, e bordas suaves. O FSR 4.1 tem a melhor imagem e custa mais. Substitui o MSAA e a resolução interna." : without_fsr4.c_str());
+                }
+                else
+                {
+                    fixedRow("##ups", "Upscaler (AMD FSR)", "Indisponível", "UPSCALER", "A biblioteca da AMD não foi encontrada ao lado do jogo, ou a placa de vídeo não é compatível.");
+                }
+                if (upscaled)
+                {
+                    static const char *kUpqO[] = {"AA nativo", "Qualidade", "Equilibrado", "Desempenho", "Ultradesempenho"};
+                    static const int kUpqV[] = {0, 1, 2, 3, 4};
+                    cycleRow("##upq", "Qualidade do upscaler", cfg.upscale_quality, kUpqO, kUpqV, 5, "QUALIDADE DO UPSCALER", "Quanto menor que a janela a cidade é desenhada. AA nativo: do mesmo tamanho, só para suavizar as bordas. Ultradesempenho: um terço da largura e da altura.");
+                    sliderRow("##upn", "Nitidez do upscaler", cfg.upscale_sharpness, 0, 100, 5, "%", "NITIDEZ DO UPSCALER", "Realça os detalhes depois do upscaler. 0% desliga.");
+                    fixedRow("##msaa", "Antisserrilhamento (MSAA)", "Pelo FSR", "ANTISSERRILHAMENTO", "O FSR suaviza as bordas e define a resolução: esta opção só vale com o upscaler desligado.");
+                    fixedRow("##sca", "Resolução interna", "Pelo FSR", "RESOLUÇÃO INTERNA", "O FSR suaviza as bordas e define a resolução: esta opção só vale com o upscaler desligado.");
+                }
+                else
+                {
+                    fixedRow("##upq", "Qualidade do upscaler", "Só com o FSR", "QUALIDADE DO UPSCALER", "Só tem efeito com o FSR ligado.");
+                    fixedRow("##upn", "Nitidez do upscaler", "Só com o FSR", "NITIDEZ DO UPSCALER", "Só tem efeito com o FSR ligado.");
+                    static const char *kMsaaO[] = {"Desligado", "2x MSAA", "4x MSAA", "8x MSAA"};
+                    static const int kMsaaV[] = {1, 2, 4, 8};
+                    cycleRow("##msaa", "Antisserrilhamento (MSAA)", cfg.display_msaa, kMsaaO, kMsaaV, 4,
+                             "ANTISSERRILHAMENTO", "Suaviza bordas serrilhadas em veículos, prédios e postes.");
+                    static const char *kScaO[] = {"Da janela", "2x", "3x", "4x"};
+                    static const int kScaV[] = {0, 2, 3, 4};
+                    cycleRow("##sca", "Resolução interna", cfg.display_scale, kScaO, kScaV, 4,
+                             "RESOLUÇÃO INTERNA", "Desenha a cidade em resolução maior que a da janela e reduz: imagem mais nítida, com mais trabalho para a placa de vídeo.");
+                }
                 static const char *kAniO[] = {"Desligado", "2x", "4x", "8x", "16x"};
                 static const int kAniV[] = {0, 2, 4, 8, 16};
                 cycleRow("##ani", "Filtro anisotrópico", cfg.display_aniso, kAniO, kAniV, 5,

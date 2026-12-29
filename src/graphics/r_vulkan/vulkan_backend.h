@@ -34,7 +34,9 @@ void set_vulkan_color_grading(float brightness_mul, float contrast_mul, float sa
 void set_vulkan_texture_stochastic(uint32_t tex_id, bool enabled);
 void set_vulkan_stochastic_mode(int mode);
 void set_vulkan_anisotropy(int max_anisotropy);
-void set_vulkan_scene_quality(int msaa, int scale); // from the next frame on
+// From the next frame on. `upscaler`: 0, or 3 / 4 for FSR 3.1 / 4.1, which take the place of the other two.
+void set_vulkan_scene_quality(int msaa, int scale, int upscaler, int quality, float sharpness);
+bool vulkan_upscaler_available(int upscaler); // render thread; the first question loads AMD's library
 void set_vulkan_content_rect(int32_t x, int32_t y, int32_t width, int32_t height);
 // Ends the 3D scene: what follows (the HUD) is drawn at the window's resolution, one sample per pixel.
 void resolve_vulkan_scene();

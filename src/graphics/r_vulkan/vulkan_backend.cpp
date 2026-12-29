@@ -305,15 +305,68 @@ bool create_device() {
     g_vk.has_anisotropy = supported.samplerAnisotropy == VK_TRUE;
     g_vk.has_depth_bias_clamp = supported.depthBiasClamp == VK_TRUE;
 
-    VkPhysicalDeviceVulkan13Features f13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
+            VkPhysicalDeviceVulkan13Features f13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
+    VkPhysicalDeviceVulkan12Features f12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES, &f13};
+    VkPhysicalDeviceVulkan11Features f11{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES, &f12};
     f13.dynamicRendering = VK_TRUE;
     f13.synchronization2 = VK_TRUE;
     f13.shaderDemoteToHelperInvocation = VK_TRUE; // SPIR-V 1.6 has no other `discard`
-    VkPhysicalDeviceFeatures2 features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &f13};
+    VkPhysicalDeviceFeatures2 features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &f11};
     features.features.samplerAnisotropy = supported.samplerAnisotropy;
     features.features.depthBiasClamp = supported.depthBiasClamp;
     // Direct3D never lets a bad index read outside the vertex buffer; the game's data is trusted no more here.
     features.features.robustBufferAccess = VK_TRUE;
+
+    // What the shaders of FSR 3.1 / 4.1 use, where the card has it (the list of AMD's sample): half floats, small
+    // integers, subgroup sizes, the integer dot product, cooperative matrices, derivatives in compute shaders.
+    VkPhysicalDeviceCooperativeMatrixFeaturesKHR matrices{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR};
+    VkPhysicalDeviceComputeShaderDerivativesFeaturesKHR derivatives{
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COMPUTE_SHADER_DERIVATIVES_FEATURES_KHR};
+    {
+        VkPhysicalDeviceVulkan11Features have11{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES};
+        VkPhysicalDeviceVulkan12Features have12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES, &have11};
+        VkPhysicalDeviceVulkan13Features have13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES, &have12};
+        VkPhysicalDeviceFeatures2 query{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &have13};
+        const bool matrix_ext = has_extension(available, VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME);
+        const bool derivatives_ext = has_extension(available, VK_KHR_COMPUTE_SHADER_DERIVATIVES_EXTENSION_NAME);
+        void** tail = &have11.pNext;
+        if (matrix_ext) {
+            *tail = &matrices;
+            tail = &matrices.pNext;
+        }
+        if (derivatives_ext) *tail = &derivatives;
+        vkGetPhysicalDeviceFeatures2(g_vk.physical_device, &query);
+        matrices.pNext = derivatives.pNext = nullptr;
+        matrices.cooperativeMatrixRobustBufferAccess = VK_FALSE;
+
+        f11.storageBuffer16BitAccess = have11.storageBuffer16BitAccess;
+        f11.uniformAndStorageBuffer16BitAccess = have11.uniformAndStorageBuffer16BitAccess;
+        f12.descriptorBindingPartiallyBound = have12.descriptorBindingPartiallyBound;
+        f12.shaderFloat16 = have12.shaderFloat16;
+        f12.shaderInt8 = have12.shaderInt8;
+        f12.storageBuffer8BitAccess = have12.storageBuffer8BitAccess;
+        f12.uniformAndStorageBuffer8BitAccess = have12.uniformAndStorageBuffer8BitAccess;
+        f12.shaderSubgroupExtendedTypes = have12.shaderSubgroupExtendedTypes;
+        f12.vulkanMemoryModel = have12.vulkanMemoryModel;
+        f12.vulkanMemoryModelDeviceScope = have12.vulkanMemoryModelDeviceScope;
+        f13.subgroupSizeControl = have13.subgroupSizeControl;
+        f13.computeFullSubgroups = have13.computeFullSubgroups;
+        f13.shaderIntegerDotProduct = have13.shaderIntegerDotProduct;
+        f13.maintenance4 = have13.maintenance4;
+        features.features.shaderInt16 = supported.shaderInt16;
+        features.features.shaderStorageImageWriteWithoutFormat = supported.shaderStorageImageWriteWithoutFormat;
+        features.features.shaderStorageImageReadWithoutFormat = supported.shaderStorageImageReadWithoutFormat;
+        if (matrix_ext && matrices.cooperativeMatrix) {
+            matrices.pNext = f13.pNext;
+            f13.pNext = &matrices;
+            extensions.push_back(VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME);
+        }
+        if (derivatives_ext) {
+            derivatives.pNext = f13.pNext;
+            f13.pNext = &derivatives;
+            extensions.push_back(VK_KHR_COMPUTE_SHADER_DERIVATIVES_EXTENSION_NAME);
+        }
+    }
 
     const float priority = 1.0f;
     VkDeviceQueueCreateInfo queue{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
@@ -332,6 +385,7 @@ bool create_device() {
     }
     volkLoadDevice(g_vk.device);
     vkGetDeviceQueue(g_vk.device, g_vk.graphics_queue_family, 0, &g_vk.graphics_queue);
+    set_upscaler_backend();
     return true;
 }
 
@@ -866,7 +920,9 @@ void ensure_rendering_begun() {
         g_vk.active.color_format = g_vk.scene_color.format;
         g_vk.active.extent = {g_vk.scene_color.width, g_vk.scene_color.height};
         g_vk.active.samples = g_vk.scene.samples;
-        g_vk.active.scale = g_vk.scene.scale;
+        g_vk.active.scale_x = static_cast<float>(g_vk.scene_color.width) / static_cast<float>(g_vk.main_extent.width);
+        g_vk.active.scale_y = static_cast<float>(g_vk.scene_color.height) / static_cast<float>(g_vk.main_extent.height);
+        if (g_vk.scene.upscaler) g_vk.active.jitter = scene_motion().jitter();
         depth = &g_vk.scene_depth;
     } else if (g_vk.bound_fbo == 0) {
         const MainTarget main = main_target();
@@ -932,7 +988,7 @@ void paint_content_bars() {
     const auto bars = gfx::content_bars(g_vk.main_extent.width, g_vk.main_extent.height, g_vk.content);
     if (bars[0].w <= 0 && bars[1].w <= 0) return;
     ensure_rendering_begun();
-    if (!g_vk.rendering_active || g_vk.active.scale != 1 || g_vk.bound_fbo != 0) return;
+    if (!g_vk.rendering_active || g_vk.active.scale_x != 1.0f || g_vk.active.scale_y != 1.0f || g_vk.bound_fbo != 0) return;
     VkClearAttachment black{};
     black.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
     black.clearValue.color = {{0.0f, 0.0f, 0.0f, 1.0f}};
@@ -1016,7 +1072,8 @@ void begin_vulkan_frame() {
     g_vk.frame_active = true;
     g_vk.rendering_active = false;
     g_vk.main_cleared = false;
-    g_vk.scene_open = !g_vk.scene.direct();
+    g_vk.scene_open = !g_vk.scene.direct() && (!g_vk.scene.upscaler || g_vk.scene_expected);
+    if (g_vk.scene.upscaler) begin_upscaler_scene();
     g_vk.scene_cleared = false;
     g_vk.main_depth_stale = false;
     g_vk.rain_droplets_drawn_this_frame = false;
@@ -1037,6 +1094,7 @@ void clear_vulkan_targets(bool clear_color, const float color[4],
                           bool clear_depth, float depth,
                           bool clear_stencil, uint8_t stencil) {
     if ((!clear_color && !clear_depth && !clear_stencil) || !ensure_frame_open()) return;
+    if (clear_depth && g_vk.bound_fbo == 0 && g_vk.scene_open && g_vk.scene.upscaler) keep_scene_depth(); // the game clears it before its HUD
     ensure_rendering_begun();
     if (!g_vk.rendering_active) return;
 
@@ -1101,7 +1159,11 @@ void set_vulkan_color_grading(float brightness_mul, float contrast_mul, float sa
     g_vk.color_grade[2] = saturation_mul;
 }
 
-void set_vulkan_scene_quality(int msaa, int scale) { g_vk.scene_requested = gfx::scene_quality_from_settings(msaa, scale); }
+void set_vulkan_scene_quality(int msaa, int scale, int upscaler, int quality, float sharpness) {
+    g_vk.scene_requested = gfx::scene_quality_from_settings(msaa, scale, upscaler, quality);
+    g_vk.scene_fallback = gfx::scene_quality_from_settings(msaa, scale);
+    g_vk.upscaler_sharpness = sharpness;
+}
 void set_vulkan_content_rect(int32_t x, int32_t y, int32_t width, int32_t height) { g_vk.content = {x, y, width, height}; }
 void set_vulkan_stochastic_mode(int mode) { g_vk.stochastic_mode = mode; }
 void set_vulkan_anisotropy(int max_anisotropy) { g_vk.max_anisotropy = std::clamp(max_anisotropy, 1, 16); }
@@ -1168,6 +1230,7 @@ void shutdown_vulkan() {
         destroy_all_pipelines();
         retire_postprocess_targets();
         retire_scene_targets();
+        destroy_upscaler();
         destroy_all_resources();
         destroy_swapchain();
         destroy_frame_contexts();

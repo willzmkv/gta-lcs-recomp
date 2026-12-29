@@ -22,6 +22,9 @@ ser sobrescritos.
 | `display.renderer` | 0..1 | 0 = Direct3D 12, 1 = Vulkan. Lido ao abrir o jogo; se a API escolhida não iniciar, o jogo usa a outra. `LCS_RENDERER=d3d12` ou `vulkan` vale por cima. No Linux só existe Vulkan |
 | `display.msaa` | 1, 2, 4, 8 | Antisserrilhamento da cena 3D (1 = desligado; padrão 4) |
 | `display.scale` | 0..4 | Resolução interna: 0 = a da janela (padrão), N = N vezes a da janela em cada direção |
+| `display.upscaler` | 0, 3, 4 | AMD FSR: 0 = desligado (padrão), 3 = FSR 3.1, 4 = FSR 4.1. Ligado, substitui `display.msaa` e `display.scale` |
+| `display.upscale_quality` | 0..4 | AA nativo, Qualidade (padrão), Equilibrado, Desempenho, Ultradesempenho: a cidade é desenhada 1, 1,5, 1,7, 2 ou 3 vezes menor que a janela em cada direção |
+| `display.upscale_sharpness` | 0..100 | Nitidez depois do FSR (padrão 80; 0 desliga) |
 | `display.aspect` | 0, 169, 219, 43 | Proporção da imagem: automática, 16:9, 21:9, 4:3 |
 | `display.hud` | 0..2 | Layout do HUD: esticado, 4:3 centralizado, widescreen (padrão) |
 | `display.aniso` | 0..16 | Filtro anisotrópico das texturas com mips (0 = trilinear; padrão 16) |
@@ -101,6 +104,20 @@ e gravadas no perfil de controles `gtalcs/controls.ini` a cada troca.
 espaço sobe, Q desce, o mouse olha, Shift x4, Ctrl x0,25, Z/X afasta/aproxima; no controle: analógicos, gatilhos
 (sobe/desce), A rápido, B lento, direcional cima/baixo zoom. O jogo continua e o personagem fica parado. É outra coisa a
 câmera do mouse em volta do personagem e do veículo (`camera.vehicle_recenter`), que não mudou.
+
+## FSR 3.1 e 4.1
+
+A cidade é desenhada menor que a janela, com um deslocamento de menos de um pixel que muda a cada quadro, e a biblioteca da
+AMD a reconstrói no tamanho da janela com os quadros anteriores. O visual de PS2, o HUD e os menus vêm depois, na resolução
+da janela. Muda na hora, no jogo.
+
+- Arquivos: `amd_fidelityfx_upscaler_vk.dll` ao lado do jogo (no Linux é a mesma DLL do Windows, carregada pelo próprio
+  jogo). A compilação baixa as DLLs assinadas da AMD e confere o SHA-256; `-DLCS_FSR_DLL_DIR=<pasta>` usa uma cópia local.
+- Sem a DLL, ou numa placa que não oferece a versão pedida, o jogo usa o MSAA e a resolução interna, escreve o motivo no
+  registro e o menu mostra `Indisponível`. O FSR 4.1 só aparece onde o driver o oferece.
+- Vetores de movimento: `src/graphics/fsr/motion.h` e `scene_motion.h`. O chão e os prédios vêm da câmera e da profundidade;
+  carros, pessoas e objetos são reconhecidos de um quadro para o outro e desenhados de novo com o movimento de cada um.
+- Diagnóstico: `LCS_FSR_TRACE`, `LCS_FSR_VIEW` e `LCS_FSR_DEBUG`, em [DIAGNOSTICO.md](DIAGNOSTICO.md).
 
 ## Antisserrilhamento, resolução interna, proporção e HUD
 

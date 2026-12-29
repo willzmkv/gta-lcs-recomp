@@ -172,7 +172,7 @@ public:
     // name: the sniper and laser scope masks, drawn as four mirrored quadrants).
     void set_texture_clamped(uint32_t tex_id, bool clamped);
     void set_stochastic_mode(int mode);
-    void set_scene_quality(int msaa, int scale); // display.msaa, display.scale
+    void set_scene_quality(int msaa, int scale, int upscaler, int quality, float sharpness); // display.msaa, .scale, .upscale*
     void set_anisotropy(int max_anisotropy);  // mipmapped textures; 0/1 = trilinear
     void queue_ps2_post_process(const Ps2PostProcessParams& params);
     void flush_pending_ps2_post_process();

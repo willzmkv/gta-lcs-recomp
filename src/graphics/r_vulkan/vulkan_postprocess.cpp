@@ -14,7 +14,7 @@ namespace lcs::graphics::vulkan {
 
 namespace {
 
-constexpr const char* kFullscreenVS = R"(
+constexpr const char* kFullscreenQuadVS = R"(
     struct VSOut { float4 pos : SV_POSITION; float2 uv : TEXCOORD0; };
     VSOut main(uint id : SV_VertexID) {
         float2 pos[4] = { float2(-1.0, -1.0), float2(-1.0, 1.0), float2(1.0, -1.0), float2(1.0, 1.0) };
@@ -318,7 +318,7 @@ bool ensure_postprocess_pipelines(VkFormat format) {
         g_vk.pp_rain_droplet_pipe = VK_NULL_HANDLE;
 
         for (const auto& p : kFullscreenPipelines) {
-            g_vk.*p.slot = create_postprocess_pipeline(kFullscreenVS, p.pixel_shader, p.name, format,
+            g_vk.*p.slot = create_postprocess_pipeline(kFullscreenQuadVS, p.pixel_shader, p.name, format,
                                                        VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP, false);
         }
         const VkVertexInputBindingDescription binding{0, 48, VK_VERTEX_INPUT_RATE_VERTEX};
@@ -374,15 +374,14 @@ void copy_main_to(VkCommandBuffer cmd, const MainTarget& main, VulkanTexture& ds
     transition_texture(cmd, dst, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 }
 
-struct PassTarget {
-    VkImageView view = VK_NULL_HANDLE;
-    VkExtent2D extent{};
-};
+} // namespace
+
+const char* const kFullscreenVS = kFullscreenQuadVS;
 
 // One draw in its own pass: the vertices of `vertices`, or a full-screen quad when there are none.
 void draw_pass(const PassTarget& target, VkPipeline pipeline, const void* constants, size_t constant_bytes,
                VulkanTexture* t0, VulkanTexture* t1, VulkanTexture* t2, bool keep_target,
-               const VulkanUploadSlice* vertices = nullptr, uint32_t vertex_count = 4) {
+               const VulkanUploadSlice* vertices, uint32_t vertex_count) {
     if (!pipeline) return;
     FrameContext& f = g_vk.frames[g_vk.frame_idx];
     const VulkanUploadSlice ubo = alloc_upload_slice(f, 256, uniform_alignment());
@@ -433,6 +432,8 @@ void begin_main_pass_target(const MainTarget& main) {
     *main.layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
     g_vk.main_cleared = true;
 }
+
+namespace {
 
 // Scene copy -> quarter-size target
 void draw_quarter(VkPipeline pipeline, const float (&constants)[4]) {
@@ -590,6 +591,7 @@ void retire_scene_targets() {
     retire_texture_image(g_vk.scene_color);
     retire_texture_image(g_vk.scene_depth);
     retire_texture_image(g_vk.scene_resolved);
+    retire_upscaler_targets();
     g_vk.scene = {};
     g_vk.scene_built_for = {};
 }
@@ -609,6 +611,17 @@ void ensure_scene_targets() {
     g_vk.scene_built_extent = e;
     g_vk.scene_built_format = g_vk.swapchain_format;
 
+    if (g_vk.scene_requested.upscaler) {
+        if (create_upscaler_targets(g_vk.scene_requested)) {
+            g_vk.scene = g_vk.scene_requested;
+            return;
+        }
+        retire_texture_image(g_vk.scene_color);
+        retire_texture_image(g_vk.scene_depth);
+        retire_upscaler_targets();
+    }
+    const gfx::SceneQuality requested = g_vk.scene_requested.upscaler ? g_vk.scene_fallback : g_vk.scene_requested;
+
     const VkPhysicalDeviceLimits& dl = g_vk.device_props.limits;
     gfx::SceneLimits limits;
     limits.max_dimension = std::min({dl.maxImageDimension2D, dl.maxFramebufferWidth, dl.maxFramebufferHeight, dl.maxViewportDimensions[0]});
@@ -621,7 +634,7 @@ void ensure_scene_targets() {
     }
     limits.max_bytes = local / 3; // the textures need the rest
 
-    gfx::SceneQuality q = gfx::fit_scene_quality(g_vk.scene_requested, e.width, e.height, limits);
+    gfx::SceneQuality q = gfx::fit_scene_quality(requested, e.width, e.height, limits);
     for (; !q.direct(); q = gfx::lower_scene_quality(q)) {
         const uint32_t w = e.width * q.scale, h = e.height * q.scale;
         const VkImageUsageFlags color_usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | (q.samples == 1 ? VK_IMAGE_USAGE_SAMPLED_BIT : 0u);
@@ -638,7 +651,7 @@ void ensure_scene_targets() {
     }
     g_vk.scene = q;
     std::cout << "[Vulkan] Scene: " << q.samples << "x MSAA, " << q.scale << "x the window's resolution"
-              << (q == g_vk.scene_requested ? "" : " (all this graphics card can hold)") << "\n" << std::flush;
+              << (q == requested ? "" : " (all this graphics card can hold)") << "\n" << std::flush;
 }
 
 void resolve_vulkan_scene() {
@@ -651,6 +664,7 @@ void resolve_vulkan_scene() {
 
     const VkCommandBuffer cmd = g_vk.frames[g_vk.frame_idx].cmd;
     const MainTarget main = main_target();
+    if (g_vk.scene.upscaler) return upscale_scene(main);
     VulkanTexture* scene = &g_vk.scene_color;
     if (g_vk.scene.samples > 1) {
         VkImageView resolved = main.view;

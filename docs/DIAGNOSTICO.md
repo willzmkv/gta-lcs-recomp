@@ -10,6 +10,15 @@ Todas são lidas por `lcs.exe` (`src/core/main.cpp`, salvo indicação).
 | `LCS_TEX_WORKERS=N` | Threads do pipeline de texturas; `0` = decode síncrono antigo (A/B). Padrão: metade das threads de hardware, 2..8 (`src/graphics/texture_pipeline.h`) |
 | `LCS_TEX_CACHE_MB=N` | Orçamento do cache de texturas decodificadas (padrão 256, `0` = desligado) |
 | `LCS_MIPMAPS=0` | Sem cadeia de mips (A/B; padrão: mips nas texturas com filtro `*_MIPMAP_*`, `src/graphics/texture_pipeline.cpp`) |
+| `LCS_FSR_TRACE=1` | A cada 120 quadros: quantas malhas podem se mover, quantas se moveram, a lente da câmera e os cortes |
+| `LCS_FSR_VIEW=1` | Tela de depuração do FSR: vetores de movimento, profundidade e o que ele descartou |
+| `LCS_FSR_DEBUG=1` | A biblioteca da AMD confere o que recebe e escreve os avisos; também mostra o carregamento da DLL no Linux |
+| `LCS_CAMERA_BOOM=0` | A câmera original do jogo contra paredes (A/B) |
+| `LCS_AIM_BLEND=0` | A troca seca original ao entrar e sair da mira livre (A/B) |
+| `LCS_RADAR_SMOOTH=0` | O minimapa original, sem a suavização (A/B) |
+| `LCS_WORLD_SEAMS=N` | Quanto as bordas abertas das peças do mundo avançam para fechar as costuras; `0` desliga (`src/game/mesh_borders.h`) |
+| `LCS_DIAG_CAMERA="x,y,z,direção"` | Com `LCS_DIAG_CRUISE`: registra a câmera a pé em cada quadro; as variações estão em `src/game/lcs_camera_test.h` |
+| `LCS_DIAG_LEFT_CAR=metros` | Sai do carro e se afasta até essa distância: motor, fumaça e despawn. Variações em `src/game/lcs_left_car_test.h` |
 | `LCS_ANISO=n` | Sobrepõe `display.aniso` (0 = trilinear, 2/4/8/16) nas texturas com mips |
 | `LCS_DIAG_WORLDDROP=1` | Detector do mundo sumindo em velocidade: `lcs_worlddrop.log` (desenhos do mundo e dos modelos, entidades visíveis, estado do descarte por campo de visão, zona PVS) e capturas `lcs_worlddrop_N.bmp` na raiz |
 | `LCS_DIAG_F3=1` | Abre o painel F3 já na partida (capturas automáticas) |
