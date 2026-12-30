@@ -5,6 +5,7 @@
 #include "cpu/elf_loader.h"
 #include "game/fixed_rate_30hz.h"
 #include "game/lcs_aim_walk.h"
+#include "game/lcs_crouch.h"
 #include "game/lcs_vehicle_shots.h"
 #include "game/near_stub_page.h"
 #include "input/input_system.h"
@@ -251,7 +252,7 @@ bool LCSFreeAim::settle_camera(uint64_t cam) {
     len = std::sqrt(std::max(len, 1e-6f));
     for (int k = 0; k < 3; ++k) front[k] /= len;
 
-    if (on_foot) blend_cameras(cam, 11);
+    if (on_foot) blend_cameras(cam, 11), crouch_camera_view(cam, false);
 
     // The near plane (0.9 m) must not cut into what is beside the camera.
     const uint64_t scene = *reinterpret_cast<const uint64_t*>(m_load_bias + 0x7f9330ULL);
@@ -689,7 +690,7 @@ bool LCSFreeAim::install(const lcs::cpu::ElfImage& image_game, lcs::cpu::Dynarmi
         auto* dpos = reinterpret_cast<float*>(dummy + kPedPosOffset);
         dpos[0] = px + dx * kDummyDistance;
         dpos[1] = py + dy * kDummyDistance;
-        dpos[2] = pz + kPivotHeight + dz * kDummyDistance;
+        dpos[2] = pz + kPivotHeight + crouch_camera_drop() + dz * kDummyDistance;
 
         // Lock facing to reticle yaw; still, unless he walks while aiming (lcs_aim_walk).
         if (!aim_walk::walking()) {
@@ -1355,6 +1356,7 @@ bool LCSFreeAim::install(const lcs::cpu::ElfImage& image_game, lcs::cpu::Dynarmi
             }), "The vehicle camera keeps the game's own wall handling."},
             {0x3172c8ULL, hle.register_function("__cam_aim_blend", [this](const uint64_t* args) -> uint64_t {
                 blend_cameras(args[0], 4);
+                crouch_camera_view(args[0], true);
                 return 0;
             }), "The aiming camera keeps the game's own cut."},
         };

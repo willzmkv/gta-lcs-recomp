@@ -83,6 +83,7 @@ Todas são lidas por `lcs.exe` (`src/core/main.cpp`, salvo indicação).
 | `LCS_DIAG_CROUCH=arma:w` | De pé, mirando: anda para a frente, para trás, para os lados e na diagonal, atira andando, gira a roda do mouse mirando e depois de abaixar a arma. `arma:r`: já andando, mira, solta, recua, atira até recarregar |
 | `LCS_DIAG_CROUCH=arma:t` | De costas para a mira, parado e depois correndo: mira, com uma foto a cada 30 ms. `:w`, `:r` e `:t` também gravam `scratch/crouch.csv`: `bones` abaixo de 1 é osso encolhido, `wring` é a torção (rad) entre quadril, coluna e peito |
 | `LCS_DIAG_CROUCH_VIEW=graus` | Com `LCS_DIAG_CROUCH`: a câmera fica nesse ângulo em volta do jogador (0: atrás; 90: do lado) |
+| `LCS_CROUCH_CAMERA=0` | Agachado, a câmera fica a do jogo |
 | `LCS_DIAG_CROUCH=arma:z` | Mira, atira, anda, corre, pula, agacha e troca de arma ao acaso; `LCS_DIAG_SEED=<n>` repete a mesma sequência |
 | `LCS_DIAG_AIM_STUCK=1` | Vira a mira sem parar e avisa (`[AimStuck]`) quando ela ou a câmera para de virar, ou quando a mira não sai ao soltar o botão |
 | `LCS_DIAG_VEHICLE_SHOTS=driver<graus>` | Com `LCS_DIAG_CROUCH=arma:h`: põe um carro com motorista na frente, atira na cabeça e depois rouba o carro (`[VehicleShots]`, `scratch/shots_<n>.bmp`). `beside<graus>`: passageiro. `stock<graus>`: como era no jogo. `heli`: quatro estrelas e tiros no helicóptero. Com 28 a 30, mira pela luneta e atira de um em um. `helirocket`: um foguete a 5 m dele |

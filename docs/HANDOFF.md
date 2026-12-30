@@ -94,7 +94,16 @@ Correr, pular ou entrar num carro levanta. A tecla C deixou de olhar para trás 
 - A velocidade vai em `ped+0x5c0` antes de `CPed::UpdatePosition`, então paredes e rampas são do jogo. O jogo vira o agachado para
   a câmera a cada quadro; `Motion::heading` guarda a direção dele.
 - No `LCS_DIAG_CROUCH`, use `LCS_BENCH_SPOT_SEC` de até 21: o benchmark segura a direção nos primeiros 30% desse tempo.
-- A pose é uma direção por osso (`crouch::pose_of`, `crouch::tucked`), montada dos pais para os filhos como o
+- Em 30/12 as poses, o rolamento, as transições e a câmera passaram a ser os do Vice City Stories (`vcs_crouch.cpp` e
+  `vcs_crouch_motion.h` do gta-vcs-recomp), que o usuário aprovou. Parado sem mirar: `crouch::rest`. Mirando parado, a pose é a
+  do jogo; os braços da pistola, do revólver e da Tec9 voltam um pouco (`bend_arms`). Pistola e Tec9 numa mão só, com o braço
+  esquerdo solto, e revólver nas duas: o usuário pediu para deixar assim.
+- Depois de um tiro sem mirar, a arma fica erguida 0,8 s (`kLinger`), para clique após clique não ir e voltar. `fix_shotgun`
+  corrige, só enquanto ele está agachado, os tempos das escopetas no `CWeaponInfo`: os do jogo seguram a mira com o cano para cima.
+- Câmera agachada: três funções trocadas no GOT (`CCam::Process_AimWeapon`, `Process_FollowPed_SA` e
+  `GetFreeAimPositionAbovePlayer`). Mirando, 1,65 m atrás, 0,45 m à direita e 50 graus, sem mostrar as pernas; o pivô da mira
+  livre desce junto (`crouch_camera_drop`). `LCS_CROUCH_CAMERA=0` deixa a do jogo.
+- A pose é uma direção por osso (`crouch::pose_of`, `crouch::rest`, `crouch::roll_pose`), montada dos pais para os filhos como o
   `RslTAnimTreeUpdateMatrices` do jogo; as pernas saem de onde os pés pisam (`crouch::step_of`). Neste esqueleto as coxas (41 e
   51) são filhas da coluna (2), não da bacia (1): "da coluna para cima" leva as pernas junto, e mirando o Toni flutuava parado.
 - O `sa_ped.ifp` do mod não é mais lido (foi usado só na build de 29/12): o agachado é sempre o nosso.

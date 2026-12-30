@@ -31,9 +31,14 @@ def problems(rows, blade=False):
         if max(v["pelvis"]) > 0.9 and name != "down":
             out.append(where + "stands up, hips at %.2f m" % max(v["pelvis"]))
         z = v["z"]  # a kerb is a step of the ground, not of the pose
-        jump = max((abs(b - a) for i, (a, b) in enumerate(zip(v["pelvis"], v["pelvis"][1:])) if max(z[max(0, i - 1):i + 3]) - min(z[max(0, i - 1):i + 3]) < 0.04), default=0)
-        if jump > 0.12:
+        # As far as a fade takes the hips in the time, not in a frame: a picture saved makes a long one, seen in the next line.
+        step = [b - a for a, b in zip(v["ms"], v["ms"][1:])]
+        jump = max((abs(b - a) for i, (a, b) in enumerate(zip(v["pelvis"], v["pelvis"][1:]))
+                    if max(z[max(0, i - 1):i + 3]) - min(z[max(0, i - 1):i + 3]) < 0.04 and abs(b - a) > 0.03 + 0.0042 * max(step[max(0, i - 1):i + 1])), default=0)
+        if jump:
             out.append(where + "the hips jump %.2f m in a frame" % jump)
+        if min((float(r["legs"]) for r in g if "legs" in r), default=1) < 0.15:
+            out.append(where + "one leg goes through the other (%.2f m)" % min(float(r["legs"]) for r in g))
         turns = sum(1 for a, b, c in zip(v["pelvis"][::4], v["pelvis"][4::4], v["pelvis"][8::4]) if (b - a) * (c - b) < 0 and min(abs(b - a), abs(c - b)) > 0.05)
         if turns > 2:
             out.append(where + "goes up and down %d times" % turns)
