@@ -5,11 +5,13 @@
 #include "cpu/elf_loader.h"
 #include "game/fixed_rate_30hz.h"
 #include "game/lcs_aim_walk.h"
+#include "game/lcs_vehicle_shots.h"
 #include "game/near_stub_page.h"
 #include "input/input_system.h"
 #include "settings/settings.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -381,6 +383,7 @@ void LCSFreeAim::react_aimed_ped(uint64_t player) {
     const float cp = std::cos(view.pitch);
     const float dx = cp * std::cos(view.yaw), dy = cp * std::sin(view.yaw), dz = std::sin(view.pitch);
     const float own = -(view.pos[0] * dx + view.pos[1] * dy + view.pos[2] * dz); // how far down that line he is
+    vehicle_shots::test_aim(player, std::array{ox, oy, oz}.data(), m_yaw, m_pitch);
     aim_walk::test_target(pool, player, last, ox, oy, oz, dx, dy, m_pitch);
     uint64_t best = 0;
     float best_t = own + 100.0f;
@@ -915,6 +918,7 @@ bool LCSFreeAim::install(const lcs::cpu::ElfImage& image_game, lcs::cpu::Dynarmi
             const uint64_t ped = get_player_ped();
             if (!ped || args[0] != ped) return 0;
             aim_walk::frame(ped, m_enabled && m_active && m_want_aim);
+            vehicle_shots::test_frame();
             if (!m_enabled || !m_active) return 0;
 
             if (!aim_walk::walking()) {

@@ -23,6 +23,7 @@
 #include <initializer_list>
 #include <iostream>
 #include <iterator>
+#include <random>
 #include <span>
 #include <string>
 #include <utility>
@@ -71,6 +72,27 @@ bool test_held() {
                                    << *reinterpret_cast<const uint32_t*>(ped + 0x3e4) << "\n" << std::flush;
         s_was = is;
     }
+    if (g_test_way == 'z') { // at random, from LCS_DIAG_SEED
+        static std::minstd_rand s_random(std::getenv("LCS_DIAG_SEED") ? std::atoi(std::getenv("LCS_DIAG_SEED")) : 1);
+        static uint32_t s_when = 2000;
+        static bool s_given = false, s_aims = false;
+        const auto pick = [](int n) { return static_cast<int>(s_random() / 7 % static_cast<unsigned>(n)); };
+        if (!s_given && g_test_time > 1500) s_given = true, LCSTrainer::instance().give_weapon(17, 400), LCSTrainer::instance().give_weapon(19, 400), LCSTrainer::instance().give_weapon(g_test_weapon, 400);
+        if (g_test_time < s_when) return s_down;
+        s_when = g_test_time + 40 + static_cast<uint32_t>(pick(450));
+        const int what = pick(14);
+        std::cout << "[Crouch] random " << g_test_time << ": " << what << "\n";
+        if (what < 5) s_aims = !s_aims, s_aims ? input.queue_joy_button_down(0, 7) : input.queue_joy_button_up(0, 7);
+        else if (what < 7) input.queue_joy_axis(0, 0, static_cast<float>(pick(3) - 1)), input.queue_joy_axis(0, 1, static_cast<float>(pick(3) - 1));
+        else if (what == 7) input.queue_joy_button_down(0, 1);
+        else if (what == 8) input.queue_joy_button_up(0, 1);
+        else if (what == 9) input.queue_joy_button_down(0, 0); // sprints
+        else if (what == 10) input.queue_joy_button_up(0, 0);
+        else if (what == 11) input.queue_joy_button_down(0, 2), input.queue_joy_button_up(0, 3); // jumps
+        else if (what == 12) s_down = !s_down, input.queue_joy_button_up(0, 2);
+        else lcs::input::PCControls::instance().on_mouse_wheel(pick(2) ? 120 : -120);
+        return s_down;
+    }
     struct Step { uint32_t at; const char* what; };
     static constexpr Step kSteps[] = {
         {2000, "weapon"}, {4000, "standing"}, {4100, "down"}, {4200, "up"}, {5500, "crouched"}, {5600, "walk"}, {6400, "from behind 1"}, {6490, "from behind 2"},
@@ -104,7 +126,8 @@ bool test_held() {
         {7100, "aim"}, {7200, "back"}, {8000, "back"}, {8100, "rest"}, {8250, "let go backwards"}, {8800, "running back"}, {8900, "aim"}, {9500, "side"}, {9600, "= five"}, {9700, "fire"},
         {10100, "firing 1"}, {10500, "firing 2"}, {10800, "firing 3"}, {11100, "firing 4"}, {11500, "firing 5"}, {12000, "firing 6"}, {12600, "firing 7"}, {13200, "hold"}, {13500, "after"}, {13600, "stop"}, {14200, "still"},
     };
-    static const std::span<const Step> s_steps = g_test_way == 'r' ? std::span<const Step>(kRunning) : g_test_way == 'w' ? std::span<const Step>(kWalking) : g_test_way == 'm' ? std::span<const Step>(kMoving) : g_test_way == 'a' || g_test_way == 'b' || g_test_way == 's' ? std::span<const Step>(kAiming) : std::span<const Step>(kSteps);
+    static constexpr Step kHolding[] = {{2000, "weapon"}, {3000, "aim"}, {5500, "fire"}, {8500, "rest"}, {9000, "gets in"}, {9200, "gets in no more"}, {60000, "rest"}}; // LCS_DIAG_VEHICLE_SHOTS aims
+    static const std::span<const Step> s_steps = g_test_way == 'h' ? std::span<const Step>(kHolding).first(std::strncmp(std::getenv("LCS_DIAG_VEHICLE_SHOTS") ? std::getenv("LCS_DIAG_VEHICLE_SHOTS") : "", "heli", 4) ? std::size(kHolding) : 3) : g_test_way == 'r' ? std::span<const Step>(kRunning) : g_test_way == 'w' ? std::span<const Step>(kWalking) : g_test_way == 'm' ? std::span<const Step>(kMoving) : g_test_way == 'a' || g_test_way == 'b' || g_test_way == 's' ? std::span<const Step>(kAiming) : std::span<const Step>(kSteps);
     if (s_next < s_steps.size() && time - s_start >= s_steps[s_next].at) { // one a frame: a press must be seen
         const std::string what = s_steps[s_next++].what;
         if (what[0] == '=') {
@@ -116,7 +139,7 @@ bool test_held() {
         }
         else if (what == "wheel") lcs::input::PCControls::instance().on_mouse_wheel(120);
         else if (what == "weapon") g_test_way == 'w' ? (void)LCSTrainer::instance().give_weapon(g_test_weapon == 17 ? 26 : 17, 50) : void(), LCSTrainer::instance().give_weapon(g_test_weapon, 200), std::getenv("LCS_DIAG_TYRES") ? LCSTrainer::instance().spawn_vehicle("kuruma", 152) : void();
-        else if (what == "down") s_down = g_test_way != 's' && g_test_way != 'w' && g_test_way != 'r';
+        else if (what == "down") s_down = g_test_way != 's' && g_test_way != 'w' && g_test_way != 'r' && g_test_way != 'h';
         else if (what == "up") s_down = false;
         else if (what == "walk") input.queue_joy_axis(0, 1, g_test_way == 'b' ? 1.0f : -1.0f);
         else if (what == "sprint") input.queue_joy_axis(0, 1, -1.0f), input.queue_joy_button_down(0, 0);
@@ -129,6 +152,8 @@ bool test_held() {
         else if (what == "stop") input.queue_joy_axis(0, 0, 0.0f), input.queue_joy_axis(0, 1, 0.0f), input.queue_joy_button_up(0, 0);
         else if (what == "aim") input.queue_joy_button_down(0, 7);
         else if (what == "fire") input.queue_joy_button_down(0, 1);
+        else if (what == "gets in") input.queue_joy_button_down(0, 3);
+        else if (what == "gets in no more") input.queue_joy_button_up(0, 3);
         else if (what == "rest") input.queue_joy_button_up(0, 1), input.queue_joy_button_up(0, 7);
         else {
             const uint64_t ped = g_cpu->call_nested(g_find_player, {});

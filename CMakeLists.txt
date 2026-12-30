@@ -128,6 +128,7 @@ set(SOURCES
     src/game/lcs_crouch.cpp
     src/game/lcs_tyres.cpp
     src/game/lcs_aim_walk.cpp
+    src/game/lcs_vehicle_shots.cpp
     src/game/lcs_execution.cpp
     src/game/lcs_gore.cpp
     src/game/lcs_camera_test.cpp
