@@ -5963,6 +5963,14 @@ int main(int argc, char* argv[]) {
                 lcs::game::LCSPs2Effects::instance().update(dt);
                 lcs::game::LcsWorldHd::instance().on_frame(rendered_frames);
                 if (lcs::game::flicker::on()) lcs::game::flicker::end_frame();
+                // LCS_DIAG_FILM=frame,count[,weather]: that many frames in a row, scratch/film_<n>.bmp
+                if (static const char* const s_film = std::getenv("LCS_DIAG_FILM"); s_film) {
+                    static int s_first = 0, s_count = 0, s_weather = -1;
+                    if (!s_count) std::sscanf(s_film, "%d,%d,%d", &s_first, &s_count, &s_weather);
+                    if (s_weather >= 0 && static_cast<int>(rendered_frames) == s_first - 400) lcs::game::LCSTrainer::instance().set_weather(s_weather);
+                    if (const int n = static_cast<int>(rendered_frames) - s_first; n >= 0 && n < s_count)
+                        lcs::graphics::gfx::request_screenshot(("scratch/film_" + std::to_string(n) + ".bmp").c_str());
+                }
                 lcs::game::LCSTrainer::instance().tick(dt);
                 lcs::game::sync_dynamic_shadows_setting();
                 lcs::game::sync_volume_settings();

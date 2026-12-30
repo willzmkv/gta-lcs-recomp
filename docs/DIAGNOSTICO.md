@@ -71,6 +71,7 @@ Todas são lidas por `lcs.exe` (`src/core/main.cpp`, salvo indicação).
 | `LCS_SET="chave=valor;…"` | Opções do `lcs.ini` só nesta execução |
 | `LCS_DIAG_BACKGROUND=a,b` | Finge que outra janela está em uso entre os segundos `a` e `b` (`game.background`) |
 | `LCS_DIAG_CLONE=1` | Desenha o carro mais próximo outra vez, 4 m ao lado, em vermelho (`[Clone]`) |
+| `LCS_DIAG_FILM=quadro,quantos[,clima]` | Grava quadros seguidos em `scratch/film_<n>.bmp`, para ver o que pisca; o clima muda 400 quadros antes |
 | `LCS_DIAG_FPS_TARGET=1` | Loga cada mudança do orçamento de `world.fps_target` (`[FpsTarget]`) |
 | `LCS_DIAG_DRIVEBY=1` | Loga a hora de cada tiro dado de um veículo (`[DriveBy]`; `enhance.driveby_rate`) |
 | `LCS_DIAG_GORE=arma:peça,…` | Um golpe mortal por vez, pelo `CPed::InflictDamage` do jogo, em pessoas postas na frente do jogador (`[Gore]`; `enhance.dismemberment`). Ex.: `26:2,17:0,10:0,12:0` = fuzil no braço esquerdo, pistola no peito, katana, granada. Peças: 0 peito, 2/3 braços, 4/5 pernas, 6 cabeça. Um terceiro número dá mais tiros no corpo caído (`17:3:3`). Fotos em `scratch/gore_*.bmp` |

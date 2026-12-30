@@ -14,6 +14,7 @@
 #include "game/lcs_execution.h"
 #include "game/lcs_free_aim.h"
 #include "game/lcs_gore.h"
+#include "game/pose_blend.h"
 #include "graphics/gfx_backend.h"
 #include "settings/settings.h"
 
@@ -40,6 +41,7 @@
 namespace lcs::game {
 namespace {
 
+using execution::Basis;
 using gore::Vec;
 template <class T> T& at(uint64_t address) { return *reinterpret_cast<T*>(address); }
 
@@ -59,6 +61,7 @@ struct Walk {
     float right = 0, forward = 0; // where to, of length 1
     float speed = 0;
     int group = 0; // 0: the weapon's own, forward
+    float turn = 0; // of the legs, from the group's own way to where he goes
 } g_walk;
 
 // The clips of the ped's group take the place of the others, as CPlayerPed::ProcessAnimGroups does it.
@@ -161,22 +164,16 @@ void hold_legs(uint64_t ped) {
     g_held.clear();
 }
 
-// The last turn of the chest: the game shoots from where the weapon was before it.
+// Where the hand that shoots went: the game shoots from where the weapon was before it.
 struct {
     bool on = false;
-    Vec axis, joints[3]; // from the ped's place
-    float sine = 0, cosine = 1;
-    Vec turned(const Vec& v) const {
-        const float along = (axis.x * v.x + axis.y * v.y + axis.z * v.z) * (1 - cosine);
-        return {v.x * cosine + (axis.y * v.z - axis.z * v.y) * sine + axis.x * along, v.y * cosine + (axis.z * v.x - axis.x * v.z) * sine + axis.y * along,
-                v.z * cosine + (axis.x * v.y - axis.y * v.x) * sine + axis.z * along};
-    }
-} g_chest;
+    Vec axis{0, 0, 1}, was, now; // the turn of the arms; the hand, from the ped's place
+    float angle = 0;
+} g_hand;
 void move_muzzle(uint64_t ped, float* p) {
-    const float* at_ped = &at<float>(ped + 0x40);
-    Vec v{p[0] - at_ped[0], p[1] - at_ped[1], p[2] - at_ped[2]};
-    for (const Vec& joint : g_chest.joints) v = joint + g_chest.turned(v - joint);
-    p[0] = at_ped[0] + v.x, p[1] = at_ped[1] + v.y, p[2] = at_ped[2] + v.z;
+    const Vec place{at<float>(ped + 0x40), at<float>(ped + 0x44), at<float>(ped + 0x48)};
+    const Vec v = place + g_hand.now + gore::turned(Vec{p[0], p[1], p[2]} - place - g_hand.was, g_hand.axis, g_hand.angle);
+    p[0] = v.x, p[1] = v.y, p[2] = v.z;
 }
 
 void draw_health() {
@@ -216,7 +213,9 @@ bool walking() { return g_walk.speed > 0; }
 
 void frame(uint64_t ped, bool aiming) {
     const uint32_t doing = at<uint32_t>(ped + 0x3dc);
-    const bool can = aiming && g_cpu && lcs::settings::get().aim_walk && !(at<uint64_t>(ped + 0x1c0) >> 36 & 1) && // not crouched
+    const int weapon = at<int32_t>(ped + 0x6a8 + at<uint8_t>(ped + 0x7cc) * 0x1cULL);
+    const bool heavy = weapon >= 30 && weapon <= 33; // rocket launcher, flamethrower, M60, minigun: he stands still
+    const bool can = aiming && g_cpu && lcs::settings::get().aim_walk && !heavy && !(at<uint64_t>(ped + 0x1c0) >> 36 & 1) && // not crouched
                      (doing == 1 || doing == 16 || doing == 22) && !execution::owns(ped);
     const auto stop = [&] {
         if (g_walk.speed > 0) fade_player_pose();
@@ -232,6 +231,10 @@ void frame(uint64_t ped, bool aiming) {
     const int group = g_walk.group;
     g_walk.right = right / pushed, g_walk.forward = forward / pushed;
     g_walk.group = g_walk.forward > 0.5f ? 0 : g_walk.forward < -0.5f ? kBack : g_walk.right < 0 ? kLeft : kRight;
+    const float ahead = g_walk.group == 0 ? 0 : g_walk.group == kBack ? pose_blend::kPi : g_walk.group == kLeft ? pose_blend::kPi / 2 : -pose_blend::kPi / 2;
+    const float turn = std::remainder(std::atan2(-g_walk.right, g_walk.forward) - ahead, 2 * pose_blend::kPi);
+    if (g_walk.speed == 0 || group != g_walk.group) g_walk.turn = turn; // the fade takes it there
+    else g_walk.turn += (turn - g_walk.turn) * std::min(1.0f, at<float>(g_time_step) * 0.15f);
     const float step = std::clamp(at<float>(g_time_step), 0.0f, 3.0f) * 0.07f; // as the game's own walk
     const bool freed = free_legs(ped);
     if (g_walk.speed == 0 || group != g_walk.group || freed) fade_player_pose();
@@ -247,65 +250,70 @@ void move(uint64_t ped) {
     y = way * (c * g_walk.forward + s * g_walk.right);
 }
 
-// The clip turns him aside by the root, and the arms with it: without that, the weapon would point to the side. The chest gets
-// the turn of the clip back, a third at each of the hips and the two joints of the spine: more at one joint wrings the waist
-// flat. The legs hang from the spine in this game; they keep to the way he walks, but for half of what is over 64 degrees:
-// to the left the clip has them turned past the side.
-void turn_chest(float* m, const gore::Skeleton& s, float heading, const float* place) {
-    g_chest.on = false;
-    const int pelvis = s.index(1), spine = s.index(2), chest = s.index(3);
-    if (g_walk.speed <= 0 || g_aimed.part <= 0 || pelvis < 0 || spine < 0 || chest < 0) return;
-    const float sn = std::sin(heading), cs = std::cos(heading);
-    const auto world = [&](const Vec& v) { return Vec{cs * v.x - sn * v.y, sn * v.x + cs * v.y, v.z}; };
-    const Turn& q = g_aimed.pelvis;
-    const Vec axes[3] = {{1 - 2 * (q.y * q.y + q.z * q.z), 2 * (q.x * q.y + q.w * q.z), 2 * (q.x * q.z - q.w * q.y)},
-                         {2 * (q.x * q.y - q.w * q.z), 1 - 2 * (q.x * q.x + q.z * q.z), 2 * (q.y * q.z + q.w * q.x)},
-                         {2 * (q.x * q.z + q.w * q.y), 2 * (q.y * q.z - q.w * q.x), 1 - 2 * (q.x * q.x + q.y * q.y)}};
-    float c[3][3] = {}; // from the pelvis as it is to the pelvis of the clips
-    for (int row = 0; row < 3; ++row) {
-        const Vec to = world(axes[row]);
-        const float* now = m + pelvis * 16 + row * 4;
-        const float t[3] = {to.x, to.y, to.z};
-        for (int i = 0; i < 3; ++i)
-            for (int j = 0; j < 3; ++j) c[i][j] += t[i] * now[j];
+// Aiming a two-handed weapon the game stands him sideways, 64 degrees round. On the move that is a man in profile on legs that
+// run ahead: the trunk stays with the run, nearly square to the aim, the arms and the head keep the turn of the aiming clip, and
+// the left hand its hold of the weapon. The legs turn to the way he walks, the hips half as much. A pistol's arm stays as it is.
+void pose_walk(float* m, const gore::Skeleton& s, float heading, const float* place) {
+    using namespace pose_blend;
+    g_hand.on = false;
+    const int pelvis = s.index(1), spine = s.index(2), chest = s.index(3), hand = s.index(24);
+    if (!walking() || pelvis < 0 || spine < 0 || chest < 0 || hand < 0) return;
+    constexpr float kAside = 0.45f; // of the chest, at most
+    const Vec up{0, 0, 1}, origin{place[0], place[1], place[2]};
+    std::array<float, gore::kMaxBones * 16> old;
+    std::copy(m, m + s.count * 16, old.begin());
+    const auto was = [&](int i) { return basis_at(old.data() + i * 16); };
+    const auto stood = [&](int i) { return place_at(old.data() + i * 16); };
+    const float part = g_aimed.part, sn = std::sin(heading), cs = std::cos(heading);
+    Vec axis = up;
+    float angle = 0;
+    if (part > 0) {
+        const Turn& q = g_aimed.pelvis;
+        const Basis clip = execution::basis_of({q.x, q.y, q.z, q.w}), own{{cs, sn, 0}, {-sn, cs, 0}, up};
+        angle = turn_between(was(pelvis), execution::times(clip, own), axis) * part;
     }
-    const Vec axis{c[2][1] - c[1][2], c[0][2] - c[2][0], c[1][0] - c[0][1]};
-    const float sine = std::hypot(axis.x, axis.y, axis.z), third = std::atan2(sine, c[0][0] + c[1][1] + c[2][2] - 1) * g_aimed.part / 3;
-    if (sine < 1e-4f) return;
-    g_chest.on = true;
-    g_chest.axis = {axis.x / sine, axis.y / sine, axis.z / sine};
-    g_chest.sine = std::sin(third), g_chest.cosine = std::cos(third);
-    const float legs = std::copysign(std::max(0.0f, std::fabs(third) * 3 - 1.12f) / 2, third), legs_sine = std::sin(legs), legs_cosine = std::cos(legs);
-    const auto stepped = [&](const Vec& v) { // as the chest's turn, by the legs' part
-        const Vec& a = g_chest.axis;
-        return v * legs_cosine + gore::cross(a, v) * legs_sine + a * (gore::dot(a, v) * (1 - legs_cosine));
-    };
-    Vec* kept = g_chest.joints;
-    for (const int joint : {pelvis, spine, chest}) {
-        const Vec at{m[joint * 16 + 12], m[joint * 16 + 13], m[joint * 16 + 14]};
-        *kept++ = at - Vec{place[0], place[1], place[2]};
-        for (int i = 0; i < s.count; ++i) {
-            if (i != joint && !s.under(i, joint)) continue;
-            const int thigh = s.index(41), other = s.index(51), leg = thigh >= 0 && s.under(i, thigh) ? thigh : other >= 0 && s.under(i, other) ? other : -1;
-            if (leg >= 0) { // goes along with its hip
-                if (i != leg) continue;
-                const Vec hip{m[leg * 16 + 12], m[leg * 16 + 13], m[leg * 16 + 14]}, by = at + g_chest.turned(hip - at) - hip;
-                for (int k = leg; k < s.count; ++k) {
-                    if (!s.under(k, leg)) continue;
-                    for (int row = 0; row < 4; ++row) {
-                        float* p = m + k * 16 + row * 4;
-                        const Vec v{p[0], p[1], p[2]}, now = joint != spine ? (row == 3 ? v + by : v) : row == 3 ? hip + by + stepped(v - hip) : stepped(v);
-                        p[0] = now.x, p[1] = now.y, p[2] = now.z;
-                    }
-                }
-                continue;
-            }
-            for (int row = 0; row < 4; ++row) {
-                float* p = m + i * 16 + row * 4;
-                const Vec v{p[0], p[1], p[2]}, now = row == 3 ? at + g_chest.turned(v - at) : g_chest.turned(v);
-                p[0] = now.x, p[1] = now.y, p[2] = now.z;
-            }
+    const auto aimed = [&](Vec v) { return gore::turned(v, axis, angle); };
+    const float square = heading + kPi, before = std::remainder(facing(old.data() + chest * 16) - square, 2 * kPi);
+    const Vec side = aimed(was(chest).at);
+    const float after = std::clamp(std::remainder(std::atan2(side.y, side.x) - square, 2 * kPi), -kAside, kAside);
+    // To the sides the clips lean over and, without the aiming clip's hips, turn a little too far or too short.
+    const float legs = g_walk.turn - part * (g_walk.group == kLeft ? 0.35f : g_walk.group == kRight ? 0.15f : 0.0f), hips = legs * 0.6f, back = (after - before) * part, middle = (hips + back) / 2;
+    const auto under = [&](int i, int tag) { const int root = s.index(tag); return root >= 0 && s.under(i, root); };
+    for (int i = 0; i < s.count; ++i) {
+        const int parent = s.parent[i], tag = s.id[i];
+        Basis b = was(i);
+        Vec p = i ? place_at(m + parent * 16) + basis_at(m + parent * 16).out(was(parent).in(stood(i) - stood(parent))) : Vec{};
+        if (i == 0 || i == pelvis) p = origin + gore::turned(stood(i) - origin, up, hips), b = turned(b, up, hips);
+        else if (under(i, 41) || under(i, 51)) { // they hang from the spine in this game
+            if (tag == 41 || tag == 51) p = place_at(m + pelvis * 16) + gore::turned(stood(i) - stood(pelvis), up, hips);
+            b = turned(b, up, legs);
+        } else if (under(i, 5) || under(i, 22) || under(i, 32)) b = turned(b, axis, angle);
+        else {
+            b = turned(b, up, i == spine ? middle : back);
+            const Vec across{cs, sn, 0}, along = b.right, straight = gore::unit(along - across * (gore::dot(along, across) * 0.75f), along);
+            b = {execution::turn_onto(b.right, along, straight), execution::turn_onto(b.up, along, straight), execution::turn_onto(b.at, along, straight)};
         }
+        put(m + i * 16, b, p);
+    }
+    g_hand = {true, axis, stood(hand) - origin, place_at(m + hand * 16) - origin, angle};
+    const int shoulder = s.index(32), elbow = s.index(33), left = s.index(34);
+    if (part <= 0 || shoulder < 0 || elbow < 0 || left < 0) return;
+    const Vec from = place_at(m + shoulder * 16), bend = place_at(m + elbow * 16), to = place_at(m + left * 16);
+    const Vec want = place_at(m + hand * 16) + aimed(stood(left) - stood(hand)), goal = to + (want - to) * part;
+    const execution::Arm arm = execution::reach(from, bend, to, goal);
+    const auto swing = [&](int i, Vec a, Vec b) {
+        const Vec x = gore::unit(a, up), y = gore::unit(b, up);
+        const Basis now = basis_at(m + i * 16);
+        put(m + i * 16, {execution::turn_onto(now.right, x, y), execution::turn_onto(now.up, x, y), execution::turn_onto(now.at, x, y)}, place_at(m + i * 16));
+    };
+    swing(shoulder, bend - from, arm.elbow - from);
+    swing(elbow, to - bend, arm.hand - arm.elbow);
+    for (int i = 0; i < s.count; ++i)
+        if (i == elbow) put(m + i * 16, basis_at(m + i * 16), arm.elbow);
+        else if (s.under(i, left)) put(m + i * 16, basis_at(m + i * 16), place_at(m + i * 16) + arm.hand - to);
+    if (std::getenv("LCS_DIAG_CROUCH")) {
+        static int s_n = 0;
+        if (s_n++ % 40 == 0) std::cout << "[AimWalk] left hand " << gore::length(want - arm.hand) << " m off, chest " << before << " to " << after << ", legs " << legs << "\n";
     }
 }
 
@@ -377,7 +385,7 @@ void install_aim_walk(const lcs::cpu::ElfImage& image_game, lcs::cpu::DynarmicCo
         }),
         hle.register_function("__lcs_aim_fire", [](const uint64_t* a) -> uint64_t {
             const uint64_t weapon = a[0], ped = a[1], muzzle = a[2];
-            if (muzzle && aim_walk::walking() && g_chest.on && ped == g_cpu->call_nested(g_player, {})) move_muzzle(ped, &at<float>(muzzle));
+            if (muzzle && aim_walk::walking() && g_hand.on && ped == g_cpu->call_nested(g_player, {})) move_muzzle(ped, &at<float>(muzzle));
             return g_cpu->call_nested(g_fire, {weapon, ped, muzzle});
         }),
     };

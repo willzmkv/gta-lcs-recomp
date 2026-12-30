@@ -120,7 +120,7 @@ bool test_held() {
     static constexpr Step kWalking[] = { // standing, aiming: forward, back, to the sides, diagonally, shooting on the way
         {2000, "weapon"}, {4000, "aim"}, {5000, "aimed"}, {5100, "walk"}, {5900, "forward 1"}, {6200, "forward 2"}, {6500, "stop"}, {7000, "still"}, {7100, "back"}, {7900, "back 1"},
         {8200, "back 2"}, {8500, "stop"}, {8700, "wheel"}, {9000, "still"}, {9100, "side"}, {9900, "right 1"}, {10200, "right 2"}, {10500, "left"}, {11300, "left 1"}, {11600, "left 2"},
-        {11700, "diagonal"}, {12300, "diagonal 1"}, {12400, "fire"}, {12700, "firing"}, {13000, "hold"}, {13100, "stop"}, {13120, "slow"}, {13350, "slow 1"}, {13650, "slow 2"}, {13660, "stop"}, {13700, "rest"}, {13900, "wheel"}, {14300, "lowered"},
+        {11700, "diagonal"}, {12300, "diagonal 1"}, {12400, "fire"}, {12700, "firing"}, {13000, "hold"}, {13100, "stop"}, {13120, "slow"}, {13350, "slow 1"}, {13650, "slow 2"}, {13660, "stop"}, {13700, "rest"}, {13900, "wheel"}, {14300, "lowered"}, {14400, "walk"}, {14800, "fire"}, {15300, "= hip"}, {15600, "from the hip"}, {15900, "hold"}, {15950, "stop"},
     };
     static constexpr Step kRunning[] = { // on the move already: aims, lets go, aims backwards, shoots until he reloads
         {2000, "weapon"}, {4500, "walk"}, {5300, "running"}, {5400, "aim"}, {5450, "50 ms"}, {5550, "150 ms"}, {5700, "300 ms"}, {6200, "800 ms"}, {6300, "rest"}, {6450, "let go"}, {7000, "running on"},
@@ -434,7 +434,7 @@ void show_crouch(uint64_t ped) {
     if (!m || (s.count == move.count && !std::memcmp(m, move.drawn.data(), size * sizeof(float)))) return; // done in this frame
     if (move.walk != 0 || move.roll) {
         write_motion(move, ped, m, s);
-    } else aim_walk::turn_chest(m, s, at<float>(ped + 0x5c8), &at<float>(ped + 0x40));
+    } else aim_walk::pose_walk(m, s, at<float>(ped + 0x5c8), &at<float>(ped + 0x40));
     const float heading = at<float>(ped + 0x5c8), sn = std::sin(heading), cs = std::cos(heading);
     const Basis own{{cs, sn, 0}, {-sn, cs, 0}, {0, 0, 1}};
     const Vec origin = place_at(reinterpret_cast<const float*>(ped + 0x10));
