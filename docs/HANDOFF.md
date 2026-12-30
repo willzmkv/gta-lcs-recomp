@@ -2,8 +2,8 @@
 
 ## 0. Retomar aqui (2026-12-29)
 
-**Meta:** publicar a 1.0.0 em 31/12/2026. O código está pronto no branch `feature/vulkan`; o último commit de código é
-`0f025d5`. Falta o usuário testar e autorizar a publicação. **Nada do que está em "Publicar" foi autorizado ainda.**
+**Meta:** publicar a 1.0.0 em 31/12/2026. Em 29/12 o usuário mandou juntar tudo na `main`:
+`feature/vulkan` e `exp/dismemberment` entraram nela. A tag, a release e o resto de "Publicar" **ainda não foram autorizados**.
 
 ### Feito desde 27/12
 
@@ -55,7 +55,7 @@ Controles ligados ao PC mexem na câmera mesmo com a janela oculta: para medir, 
   malha não passa do fim dela. Quem usa o segundo ladrilho (1 a 2) segue como antes.
 - Teste: `LCS_DIAG_MISSION_OBJECT`, `_OBJSLOT` e `_SHOTS` (ver `lcs_mission_test.h`).
 
-### Execuções (branch `exp/dismemberment`, fora da 1.0.0)
+### Execuções (na `main` desde 29/12)
 
 `src/game/lcs_execution.cpp` (o jogo) e `src/game/execution_data.h` (os formatos do mod, com teste). Só existem com o mod
 Ultra Violence, que o jogador baixa; as próprias do port saíram por decisão do usuário (último commit com elas: `6f382b2`).
@@ -148,7 +148,7 @@ Correr, pular ou entrar num carro levanta. A tecla C deixou de olhar para trás 
   espaço, sai o ataque comum do jogo.
 - Não conferido: paredes, escadas e rampas agachado, meio direcional, teclado e controle de verdade.
 
-### Desmembramento (branch `exp/dismemberment`, fora da 1.0.0)
+### Desmembramento (na `main` desde 29/12)
 
 `enhance.dismemberment`, ligado por padrão (pedido do usuário): `src/game/lcs_gore.cpp` e `gore_math.h`, no método do VCS (`vcs_gore.cpp`).
 O pedestre é desenhado duas vezes, com os ossos do membro encolhidos em uma e todos os outros na outra. Os hooks entram antes
@@ -167,7 +167,7 @@ de `CPed::InflictDamage`, `RemoveBodyPart`, `PreRender` (só vtables) e `CEntity
 1. **Teste do usuário** no `lcs` já instalado na pasta do jogo: FSR 3.1 e 4.1 em tela cheia, esquerda/direita rápidas no
    carro e freio de mão da moto. Corrigir o que falhar.
 2. **Publicar, só com a autorização do usuário:**
-   1. juntar `feature/vulkan` à `main` e enviar;
+   1. (feito em 29/12) juntar `feature/vulkan` e `exp/dismemberment` à `main`;
    2. esperar o GitHub Actions da `main`, baixar os pacotes dele e rodar
       `python3 -I tools/release.py --check ARQUIVOS --game-files LISTA`. Não publique o launcher compilado no PC de
       desenvolvimento: ele exige GLIBC 2.38;
