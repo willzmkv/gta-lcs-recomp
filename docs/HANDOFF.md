@@ -2,8 +2,9 @@
 
 ## 0. Retomar aqui (2026-12-29)
 
-**Meta:** publicar a 1.0.0 em 31/12/2026. Em 29/12 o usuário mandou juntar tudo na `main`:
-`feature/vulkan` e `exp/dismemberment` entraram nela. A tag, a release e o resto de "Publicar" **ainda não foram autorizados**.
+**Lançamento:** em 30/12/2026 o usuário mandou lançar a 1.0.0. Ela sai da `main` com `exp/crouch-vcs`, que já inclui
+`exp/car-dents`: agachar e mira iguais aos do Vice City Stories, lataria que amassa, e amassados, execuções e desmembramento
+ligados por padrão. Veja se saiu com `gh release view v1.0.0`; se não, continue em "Próximos passos".
 
 ### Feito desde 27/12
 
@@ -183,12 +184,12 @@ de `CPed::InflictDamage`, `RemoveBodyPart`, `PreRender` (só vtables) e `CEntity
 
 1. **Teste do usuário** no `lcs` já instalado na pasta do jogo: FSR 3.1 e 4.1 em tela cheia, esquerda/direita rápidas no
    carro e freio de mão da moto. Corrigir o que falhar.
-2. **Publicar, só com a autorização do usuário:**
+2. **Publicar** (autorizado em 30/12):
    1. (feito em 29/12) juntar `feature/vulkan` e `exp/dismemberment` à `main`;
    2. esperar o GitHub Actions da `main`, baixar os pacotes dele e rodar
       `python3 -I tools/release.py --check ARQUIVOS --game-files LISTA`. Não publique o launcher compilado no PC de
       desenvolvimento: ele exige GLIBC 2.38;
-   3. criar a tag `v1.0.0` e, em 31/12, a release com os 4 pacotes, os `.sha256` e o texto de `NOTAS_1.0.0.md`;
+   3. criar a tag `v1.0.0` e a release com os 4 pacotes, os `.sha256` e o texto de `NOTAS_1.0.0.md`;
    4. trocar "Vulkan 1.4" por "Vulkan 1.3" na descrição do repositório;
    5. fechar a issue #6 (Vulkan) e deixar a #1 (HD World) aberta.
 3. **Depois da 1.0.0:** a lista abaixo.
