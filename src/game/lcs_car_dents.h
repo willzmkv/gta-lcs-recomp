@@ -16,6 +16,8 @@ namespace lcs::game {
 
 // enhance.car_dents: a crash dents a car's body where it was hit.
 void install_car_dents(const lcs::cpu::ElfImage& image_game, lcs::cpu::DynarmicCore& cpu);
+// A shotgun's pellet from `from` hit a vehicle at `point`, both in the world: the game does not tell where (lcs_tyres.cpp).
+void dent_by_pellet(uint64_t vehicle, uint64_t point, const float* from);
 
 namespace dents {
 

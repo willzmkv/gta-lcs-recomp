@@ -1,7 +1,7 @@
 # Dano e física dos carros: estudo (30/12/2026)
 
 Estudo do mod Proper Vehicle Damage (III/VC/SA, x86) e do código de dano do LCS, para fazer a nossa própria versão
-depois da 1.0.0. **Nada disto está implementado.** O mod serve só para entender a ideia: nenhum código, tabela ou arquivo
+depois da 1.0.0. **Em teste em `exp/car-dents`** (ver "Ordem sugerida"). O mod serve só para entender a ideia: nenhum código, tabela ou arquivo
 dele entra no repositório ou no pacote. Não achei o código-fonte publicado (busca no GitHub em 30/12).
 
 De onde vem cada afirmação: "lido" é o que está no código descompilado (Ghidra) ou no `.ini` do mod; "a confirmar" é
@@ -78,9 +78,24 @@ Não precisamos da Jolt nem da gaiola para o resultado que aparece na tela. A id
    - Cada peça refeita custa de 0,07 a 0,5 ms na CPU, só quando o carro bate; o limite é cerca de 2 ms por quadro, e o que
      sobra fica para o quadro seguinte.
    Falta ver os vetores de movimento com FSR, a troca de save jogando e uma sessão longa no trânsito.
+   Largura da batida (30/12/2026): antes, cada contato fazia uma cova redonda; um caminhão reto na parede toca em dois
+   pontos perto do centro e ficava em V. Agora o amassado guarda a faixa onde as caixas de colisão dos dois se cruzam:
+   parede achata a frente toda, poste marca V, meia frente amassa só de um lado. O metal cede até `0,15 + 1,5 × profundidade`
+   atrás do plano, na frente do eixo, com vincos, e o capô empena. Veículo pesado amassa menos. `LCS_DIAG_DENT=3` a `8`
+   põem parede, poste, meia parede, lateral, tiros e golpes, e parede acima de 90 km/h no primeiro veículo, sem bater. `=9` leva o
+   carro do jogador a 126 km/h; `=10` (com `LCS_DIAG_CROUCH=6:s LCS_DIAG_TYRES=1`) prende um Kuruma na frente dele para apanhar.
 2. Ajustar profundidade e largura jogando.
-3. Tiros e golpes; rodas tortas; vidros.
-4. Colisão que acompanha a lataria e física completa: só se ainda fizer falta. Mexem na direção e nas missões.
+3. Feito em 30/12/2026, em `lcs_car_dents.cpp`:
+   - **Peças.** Dentro de `CAutomobile::VehicleDamage`, uma vez por amassado novo (`loosen`): capô, mala e portas balançam e
+     depois caem; para-choques e para-lamas caem. Usa `SetDoorDamage`, `SetPanelDamage` e `SetBumperDamage` do jogo.
+   - **Rodas.** Só uma única batida que tire 25 m/s (90 km/h) do carro e alcance a roda (`kWheelSpeed`, `wheel_hit`): o pneu
+     estoura (`BurstTyre`) e a roda fica torta depois de cada `PreRender`. Batidas mais lentas não contam nem aprofundam a rápida (`Dent::hard`).
+   - **Colisão.** O `CColModel` é um por modelo. As chamadas de `CCollision` recebem uma cópia do carro amassado, com esferas e
+     vértices movidos na horizontal. Os planos dos triângulos são da cópia e saem pela função do jogo antes de ela mudar.
+   - **Tiros e golpes.** Marcas pequenas, até 16 por carro, separadas dos amassados. O ponto vem de `CVehicle::InflictDamage`;
+     o dos chumbos da escopeta, de `lcs_tyres.cpp`; o dos golpes, de `gaTempSphereColPoints`.
+   - **Frestas.** Borda aberta que se moveu ganha uma tira de 2 cm por trás. Vidro não.
+4. Falta: vidros trincarem pelo amassado, a peça que cai sair já amassada, e física de direção além do pneu estourado.
 
 ### Riscos
 

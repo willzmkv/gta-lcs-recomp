@@ -1497,9 +1497,16 @@ const RenderBridge::DentedMesh* RenderBridge::dent_car_mesh(int32_t count, uint3
     if (m_dented_ms > 2.0) return mesh.count ? &mesh : nullptr;
     struct Clock {
         double& ms;
+        const size_t& made;
         std::chrono::steady_clock::time_point from = std::chrono::steady_clock::now();
-        ~Clock() { ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count(); }
-    } const clock{m_dented_ms};
+        ~Clock() {
+            const double took = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count();
+            ms += took;
+            if (static const bool s_diag = std::getenv("LCS_DIAG_DENT") != nullptr; s_diag) std::printf("[Dents] made in %.2f ms, %zu triangles\n", took, made);
+        }
+    };
+    size_t made = 0;
+    const Clock clock{m_dented_ms, made};
     mesh.body_version = car.body->version, mesh.vbo_version = vbo->version, mesh.ebo_version = ebo->version, mesh.count = 0;
 
     if (fresh) {  // stored position -> world -> car
@@ -1548,17 +1555,32 @@ const RenderBridge::DentedMesh* RenderBridge::dent_car_mesh(int32_t count, uint3
         }
         tri.push_back(slot->second);
     }
-    const auto& dents = car.body->dents;
-    const auto cut = [&](Vec a, Vec b) {  // longer than 22 cm and near a dent; the same from either end
+    // The dents that reach this part. A mark is not for glass: its two sheets would cross.
+    Vec low = pos[0], high = pos[0];
+    for (const Vec p : pos) {
+        low = {std::min(low.x, p.x), std::min(low.y, p.y), std::min(low.z, p.z)};
+        high = {std::max(high.x, p.x), std::max(high.y, p.y), std::max(high.z, p.z)};
+    }
+    std::vector<lcs::game::dents::Dent> dents;
+    std::vector<std::pair<Vec, Vec>> boxes;  // round what each of them can move
+    const auto apart = [](const std::pair<Vec, Vec>& box, Vec lo, Vec hi) {
+        return box.second.x < lo.x || box.first.x > hi.x || box.second.y < lo.y || box.first.y > hi.y || box.second.z < lo.z || box.first.z > hi.z;
+    };
+    for (const auto& d : car.body->dents) {
+        if (m_blend_enabled && lcs::game::dents::is_mark(d)) continue;
+        const std::pair<Vec, Vec> box = lcs::game::dents::box_of(d);
+        if (apart(box, low, high)) continue;
+        dents.push_back(d), boxes.push_back(box);
+    }
+    if (dents.empty()) return nullptr;
+    const auto cut = [&](Vec a, Vec b) {  // longer than 13 cm and near a dent, or 5 cm and near a mark; the same from either end
         if (std::tie(b.x, b.y, b.z) < std::tie(a.x, a.y, a.z)) std::swap(a, b);
         const Vec ab = b - a;
         const float len2 = dot(ab, ab);
-        if (len2 < 0.22f * 0.22f) return false;
-        for (const auto& d : dents) {
-            const Vec to = d.at - a, off = to - ab * std::clamp(dot(to, ab) / len2, 0.0f, 1.0f);
-            const float limit = d.radius * 1.6f;
-            if (dot(off, off) < limit * limit) return true;
-        }
+        if (len2 < 0.05f * 0.05f) return false;
+        const Vec lo{a.x, std::min(a.y, b.y), std::min(a.z, b.z)}, hi{b.x, std::max(a.y, b.y), std::max(a.z, b.z)};
+        for (size_t i = 0; i < dents.size(); ++i)
+            if (const auto& d = dents[i]; !apart(boxes[i], lo, hi) && (len2 >= 0.13f * 0.13f || lcs::game::dents::is_mark(d)) && lcs::game::dents::touches(d, a, b)) return true;
         return false;
     };
     for (int pass = 0; pass < 5; ++pass) {
@@ -1616,10 +1638,11 @@ const RenderBridge::DentedMesh* RenderBridge::dent_car_mesh(int32_t count, uint3
     }
     if (pos.size() > 65535u) return nullptr;
     bool bent = false;
+    std::vector<bool> touched(pos.size());
     for (size_t v = 0; v < pos.size(); ++v) {
         const Vec to = lcs::game::dents::moved(dents, pos[v]);
         if (dot(to - pos[v], to - pos[v]) < 1e-8f) continue;
-        bent = true;
+        bent = touched[v] = true;
         const auto put = [&](size_t offset, Vec value) {
             const int16_t s[3] = {static_cast<int16_t>(std::clamp(value.x, -32767.0f, 32767.0f)), static_cast<int16_t>(std::clamp(value.y, -32767.0f, 32767.0f)),
                                   static_cast<int16_t>(std::clamp(value.z, -32767.0f, 32767.0f))};
@@ -1632,6 +1655,43 @@ const RenderBridge::DentedMesh* RenderBridge::dent_car_mesh(int32_t count, uint3
         put(na.pointer, lcs::game::gore::unit(turn(back, 3, lcs::game::dents::bent_normal(dents, pos[v], normal)) * (1.0f / 32767.0f), {0, 0, 1}) * 127.0f);
     }
     if (!bent) return nullptr;
+
+    // Parts meet along edges cut at different places, and bent they leave slits between them: every open edge that moved gets a
+    // narrow strip behind it, along its normals. An edge is open when no other triangle has its two places, whatever the
+    // vertices' texture. Not on glass, where one would see it.
+    std::unordered_map<uint64_t, std::pair<uint32_t, uint32_t>> open;
+    std::map<std::tuple<int, int, int>, uint32_t> places;
+    std::vector<uint32_t> spot(pos.size());
+    for (size_t v = 0; v < pos.size(); ++v)
+        spot[v] = places.emplace(std::tuple(static_cast<int>(std::lround(pos[v].x * 2000)), static_cast<int>(std::lround(pos[v].y * 2000)), static_cast<int>(std::lround(pos[v].z * 2000))), static_cast<uint32_t>(v)).first->second;
+    if (!m_blend_enabled) for (size_t i = 0; i < tri.size(); ++i) {
+        const uint32_t from = tri[i], to = tri[i % 3 == 2 ? i - 2 : i + 1], a = spot[from], b = spot[to];
+        const uint64_t edge = static_cast<uint64_t>(std::min(a, b)) << 32 | std::max(a, b);
+        if (!open.erase(edge)) open.emplace(edge, std::pair{from, to});
+    }
+    std::unordered_map<uint32_t, uint32_t> behind;
+    const auto back_of = [&](uint32_t v) {
+        const auto [slot, added] = behind.emplace(v, static_cast<uint32_t>(verts.size() / stride));
+        if (added) {
+            std::vector<uint8_t> copy(verts.begin() + v * stride, verts.begin() + (v + 1) * stride);
+            int16_t p[3], n[3];
+            std::memcpy(p, copy.data() + pa.pointer, 6);
+            std::memcpy(n, copy.data() + na.pointer, 6);
+            const Vec in = turn(back, 3, lcs::game::gore::unit(turn(t.data(), 4, {float(n[0]), float(n[1]), float(n[2])}) * 32767.0f, {0, 0, 1}) * -0.02f);
+            const float to[3] = {in.x, in.y, in.z};
+            for (int k = 0; k < 3; ++k) p[k] = static_cast<int16_t>(std::clamp(p[k] + to[k], -32767.0f, 32767.0f));
+            std::memcpy(copy.data() + pa.pointer, p, 6);
+            verts.insert(verts.end(), copy.begin(), copy.end());
+        }
+        return slot->second;
+    };
+    for (const auto& [edge, ends] : open) {
+        const auto [a, b] = ends;
+        if (!touched[a] && !touched[b]) continue;
+        if (verts.size() / stride + 2 > 65535u) break;
+        const uint32_t c = back_of(a), e = back_of(b);
+        tri.insert(tri.end(), {a, c, b, b, c, e, a, b, c, b, e, c}); // both faces
+    }
 
     if (!mesh.vbo) {
         if (!m_dented_free.empty()) {
@@ -1650,6 +1710,7 @@ const RenderBridge::DentedMesh* RenderBridge::dent_car_mesh(int32_t count, uint3
         ++b.version;
     };
     std::vector<uint16_t> list(tri.begin(), tri.end());
+    made = tri.size() / 3;
     fill(mesh.vbo, 0x8892, verts.data(), verts.size());
     fill(mesh.ebo, kGLElementArrayBuffer, list.data(), list.size() * 2);
     ++m_buffer_table_epoch;
