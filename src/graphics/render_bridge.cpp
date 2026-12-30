@@ -1069,25 +1069,24 @@ void RenderBridge::set_upload_filter(UploadFilter filter) {
     t_upload_filter = filter;
 }
 
-void RenderBridge::set_texture_clamped(uint32_t tex_id, bool clamped) {
+void RenderBridge::set_texture_clamped(uint32_t tex_id, uint8_t axes) {
     if (tex_id == 0) return;
-    const bool was = m_clamped_textures.count(tex_id) != 0;
-    if (clamped == was) return;
-    uint32_t wrap_s = 0x812F, wrap_t = 0x812F;
-    if (clamped) {
-        m_clamped_textures.insert(tex_id);
-    } else {
-        // The GL name now holds another texture: give it the wrap mode the game asked for.
-        m_clamped_textures.erase(tex_id);
-        std::lock_guard<std::mutex> lock(m_mutex);
-        auto it = m_textures.find(tex_id);
-        wrap_s = it != m_textures.end() ? it->second.wrap_s : 0x2901;
-        wrap_t = it != m_textures.end() ? it->second.wrap_t : 0x2901;
-    }
+    const auto found = m_clamped_textures.find(tex_id);
+    if (axes == (found != m_clamped_textures.end() ? found->second : 0)) return;
+    if (axes) m_clamped_textures[tex_id] = axes;
+    else m_clamped_textures.erase(found);
 #if defined(LCS_HAS_GPU_BACKEND)
+    uint32_t wrap_s = 0x2901, wrap_t = 0x2901;  // an axis left alone keeps the wrap mode the game asked for
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (auto it = m_textures.find(tex_id); it != m_textures.end()) {
+            wrap_s = it->second.wrap_s;
+            wrap_t = it->second.wrap_t;
+        }
+    }
     if (m_backend == gfx::active_backend() && gfx::is_initialized()) {
-        gfx::set_texture_param(tex_id, 0x2802, static_cast<int32_t>(wrap_s));
-        gfx::set_texture_param(tex_id, 0x2803, static_cast<int32_t>(wrap_t));
+        gfx::set_texture_param(tex_id, 0x2802, static_cast<int32_t>(axes & kClampS ? 0x812F : wrap_s));
+        gfx::set_texture_param(tex_id, 0x2803, static_cast<int32_t>(axes & kClampT ? 0x812F : wrap_t));
     }
 #endif
 }
@@ -2847,8 +2846,9 @@ void RenderBridge::gl_tex_parameteri(uint32_t target, uint32_t pname, int32_t pa
     }
 #if defined(LCS_HAS_GPU_BACKEND)
     if (m_backend == gfx::active_backend() && gfx::is_initialized()) {
-        const bool wrap = pname == 0x2802 || pname == 0x2803;
-        gfx::set_texture_param(id, pname, wrap && m_clamped_textures.count(id) ? 0x812F : param);
+        const uint8_t axis = pname == 0x2802 ? kClampS : pname == 0x2803 ? kClampT : 0;
+        const auto clamped = axis ? m_clamped_textures.find(id) : m_clamped_textures.end();
+        gfx::set_texture_param(id, pname, clamped != m_clamped_textures.end() && (clamped->second & axis) ? 0x812F : param);
     }
 #endif
 }
@@ -3631,6 +3631,49 @@ void RenderBridge::note_character_draw() {
     if (std::fabs(nx) < 0.8f && ny > -1.25f && ny < 0.8f) ++m_chars_in_view;
 }
 
+// Half a face is painted and mirrored down the middle, right at the edge of the texture. With the wrap mode the game asks
+// for, smoothing takes in the opposite edge there and draws a line down the face and the chest (Giovanni Casa). A mesh that
+// stays inside its texture has no use for wrapping: it stops at the edge.
+void RenderBridge::clamp_character_edges(int32_t count, uint32_t index_type, const void* indices) {
+    const uint32_t tex = m_bound_textures[0];
+    if (!m_cached_prog || m_cached_prog_id != m_bound_program || m_cached_prog->skin_bones_off < 0 || tex == 0 || index_type != 0x1403 || count <= 0) return;
+    auto& prog = *m_cached_prog;
+    const auto uv = prog.attrib_locations.find("in_texcoord");
+    if (uv == prog.attrib_locations.end() || uv->second < 0 || uv->second >= 16) return;
+    const auto& at = get_program_attribs(m_bound_program)[uv->second];
+    const GLBufferObject* vbo = at.enabled && at.vbo_id ? lookup_buffer_fast(at.vbo_id) : nullptr;
+    const GLBufferObject* ebo = lookup_buffer_fast(m_bound_element_buffer);
+    if (!vbo || !ebo || at.stride <= 0 || at.type != 0x1401 || at.normalized) return;  // bytes, over 255 in the shader
+    const uint64_t first = reinterpret_cast<uint64_t>(indices);
+    const uint64_t key = (static_cast<uint64_t>(at.vbo_id) * 0x9E3779B1ull) ^ (static_cast<uint64_t>(m_bound_element_buffer) << 21) ^ first ^
+                         (static_cast<uint64_t>(count) << 44);
+    CharacterUv& mesh = m_character_uv[key];
+    if (mesh.vbo_version != vbo->version || mesh.ebo_version != ebo->version) {
+        mesh = {vbo->version, ebo->version, {255, 255}};
+        if (first + static_cast<size_t>(count) * 2u > ebo->data.size()) return;
+        mesh.high[0] = mesh.high[1] = 0;
+        for (int32_t i = 0; i < count; ++i) {
+            uint16_t v = 0;
+            std::memcpy(&v, ebo->data.data() + first + static_cast<size_t>(i) * 2u, 2);
+            const size_t from = static_cast<size_t>(at.pointer) + v * static_cast<size_t>(at.stride);
+            if (from + 2 > vbo->data.size()) continue;
+            for (size_t axis = 0; axis < 2; ++axis) mesh.high[axis] = std::max(mesh.high[axis], vbo->data[from + axis]);
+        }
+    }
+    float scale[4] = {1, 1, 0, 0};
+    if (const auto ul = prog.uniform_locations.find("vc_ins_vec4_texture_params"); ul != prog.uniform_locations.end()) {
+        uint32_t off = 0, size = 0;
+        if (get_uniform_layout_offset(m_bound_program, ul->second, off, size) && off + 16 <= prog.uniform_staging.size())
+            std::memcpy(scale, prog.uniform_staging.data() + off, sizeof(scale));
+    }
+    uint8_t axes = 0;
+    for (size_t axis = 0; axis < 2; ++axis) {
+        // Texcoords come in steps of 1/255: the seam of a face mapped to 0..0.5 sits at 128, a little past the edge.
+        if ((mesh.high[axis] - 2.5f) / 255.0f * scale[axis] <= 1.0f) axes |= axis ? kClampT : kClampS;
+    }
+    set_texture_clamped(tex, axes);
+}
+
 // A weapon shop's display: the sun, wherever it is, leaves the side of the weapon facing the fixed
 // camera in shade (Portland's pistol and Micro SMG came out black). Like a spotlight behind the
 // camera, the lit draws within 3 m of it take a strong key light along the view, a little from
@@ -3728,6 +3771,7 @@ void RenderBridge::diag_near_draw() {
 void RenderBridge::gl_draw_elements(uint32_t mode, int32_t count, uint32_t type, const void* indices) {
     m_draw_calls++;
     note_character_draw();
+    clamp_character_edges(count, type, indices);
     diag_near_draw();
     if (m_draw_records.size() < 200) {
         std::lock_guard<std::mutex> lock(m_mutex);
@@ -3810,6 +3854,7 @@ void RenderBridge::draw_elements_batched_compact(uint32_t mode, int32_t count, u
                                                  const void* indices, uint32_t uniform_copy_bytes) {
     m_draw_calls++;
     note_character_draw();
+    clamp_character_edges(count, type, indices);
     diag_near_draw();
     uint32_t hubcap_tex = 0;  // the hubcap's smoothed copy, bound for this draw only
     if (m_bound_textures[0] < m_tyre_textures.size() && m_tyre_textures[m_bound_textures[0]]) {

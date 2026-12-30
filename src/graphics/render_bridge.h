@@ -170,7 +170,8 @@ public:
     void set_texture_is_tyre(uint32_t tex_id, uint8_t kind);
     // The texture is sampled clamped whatever wrap mode the game asks for (lcs_stochastic.cpp, by
     // name: the sniper and laser scope masks, drawn as four mirrored quadrants).
-    void set_texture_clamped(uint32_t tex_id, bool clamped);
+    static constexpr uint8_t kClampS = 1, kClampT = 2;
+    void set_texture_clamped(uint32_t tex_id, uint8_t axes);
     void set_stochastic_mode(int mode);
     void set_scene_quality(int msaa, int scale, int upscaler, int quality, float sharpness); // display.msaa, .scale, .upscale*
     void set_anisotropy(int max_anisotropy);  // mipmapped textures; 0/1 = trilinear
@@ -352,6 +353,7 @@ private:
     uint32_t m_chars_in_view = 0, m_chars_in_view_last = 0;
     bool m_display_light = false;
     void note_character_draw();
+    void clamp_character_edges(int32_t count, uint32_t index_type, const void* indices);
     struct DisplayLight {
         GLProgramObject* prog = nullptr;
         float dir[4]{}, col[4]{}, amb[4]{};
@@ -461,8 +463,13 @@ private:
     uint32_t m_cached_prog_id = 0;
     GLProgramObject* m_cached_prog = nullptr;
     std::vector<GLBufferObject*> m_buffer_ptrs;
-    std::vector<uint8_t> m_tyre_textures;
-    std::unordered_set<uint32_t> m_clamped_textures;  // set_texture_clamped  // GL texture names of the tyre tread (set_texture_is_tyre)
+    std::vector<uint8_t> m_tyre_textures;  // GL texture names of the tyre tread (set_texture_is_tyre)
+    std::unordered_map<uint32_t, uint8_t> m_clamped_textures;  // set_texture_clamped
+    struct CharacterUv {
+        uint64_t vbo_version = 0, ebo_version = 0;
+        uint8_t high[2] = {};  // the texcoords the draw uses, as stored
+    };
+    std::unordered_map<uint64_t, CharacterUv> m_character_uv;  // by mesh draw: see clamp_character_edges
     struct WheelRoundEntry {
         uint64_t vbo_version = 0;
         uint64_t ebo_version = 0;
