@@ -18,8 +18,14 @@ def problems(rows, blade=False):
         where = "%s at %d ms: " % (name, v["ms"][0])
         if min(v["size"]) < 0.9:
             out.append(where + "the body shrinks to %.2f" % min(v["size"]))
+        if min((float(r["bones"]) for r in g if "bones" in r), default=1) < 0.97:
+            out.append(where + "a bone shrinks to %.2f" % min(float(r["bones"]) for r in g))
+        if max((float(r["wring"]) for r in g if "wring" in r), default=0) > 0.87:  # the game's own walk backwards with a pistol has 49 degrees
+            out.append(where + "the waist is wrung %.0f degrees at one joint" % (57.3 * max(float(r["wring"]) for r in g)))
         if name == "up":
             continue  # stands on purpose
+        if not name:
+            continue  # :w, :r and :t, standing
         if min(v["ducking"][3:] or [1]) < 1:
             out.append(where + "no longer crouched")
         if max(v["pelvis"]) > 0.9 and name != "down":

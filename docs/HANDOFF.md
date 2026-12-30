@@ -144,6 +144,9 @@ Correr, pular ou entrar num carro levanta. A tecla C deixou de olhar para trás 
   - Lança-foguetes mira em primeira pessoa e fica parado, como no original. A tecla de andar vale na mira.
   - Não verificados no LCS: os consertos do mod para o cano da minigun, a recarga rápida, o pulo e a precisão da mira automática, que são do VC.
 - Aberto, anterior a isto: `LCS_BENCH_SPOTS=-1200,-620,14,270` (salto de ilha) cai em `cWorldStream::SwapToStreamedSector`.
+- Corpo inteiro ao mirar (`pose_blend.h`, 30/12): de uma pose a outra os ossos giram; misturar as matrizes deixava o jogador
+  fino como papel. O giro da arma de duas mãos se divide entre quadril, coluna e peito, e as pernas, que aqui pendem da coluna,
+  seguem o passo. `check_crouch.py` acusa osso encolhido e cintura torcida.
 - Nas execuções ninguém tem a colisão do jogo: `find_room` confere o caminho dos dois e afasta a cena da parede em até 1,2 m; sem
   espaço, sai o ataque comum do jogo.
 - Não conferido: paredes, escadas e rampas agachado, meio direcional, teclado e controle de verdade.

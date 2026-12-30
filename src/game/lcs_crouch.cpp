@@ -12,6 +12,7 @@
 #include "game/lcs_execution.h"
 #include "game/lcs_gore.h"
 #include "game/lcs_trainer.h"
+#include "game/pose_blend.h"
 #include "graphics/gfx_backend.h"
 #include "input/input_system.h"
 #include "input/pc_controls.h"
@@ -126,11 +127,17 @@ bool test_held() {
         {7100, "aim"}, {7200, "back"}, {8000, "back"}, {8100, "rest"}, {8250, "let go backwards"}, {8800, "running back"}, {8900, "aim"}, {9500, "side"}, {9600, "= five"}, {9700, "fire"},
         {10100, "firing 1"}, {10500, "firing 2"}, {10800, "firing 3"}, {11100, "firing 4"}, {11500, "firing 5"}, {12000, "firing 6"}, {12600, "firing 7"}, {13200, "hold"}, {13500, "after"}, {13600, "stop"}, {14200, "still"},
     };
+    static constexpr Step kTurning[] = { // towards the camera, stands still, aims: he turns right round; then the same without stopping
+        {2000, "weapon"}, {4000, "back"}, {4700, "stop"}, {5300, "aim"}, {5305, "still 1"}, {5335, "still 2"}, {5365, "still 3"}, {5395, "still 4"}, {5425, "still 5"}, {5455, "still 6"},
+        {5485, "still 7"}, {5515, "still 8"}, {5560, "still 9"}, {5620, "still 10"}, {5900, "still 11"}, {6500, "rest"}, {7000, "back"}, {7700, "aim"}, {7705, "moving 1"}, {7735, "moving 2"},
+        {7765, "moving 3"}, {7795, "moving 4"}, {7825, "moving 5"}, {7855, "moving 6"}, {7885, "moving 7"}, {7915, "moving 8"}, {7960, "moving 9"}, {8020, "moving 10"}, {8300, "moving 11"},
+        {9000, "rest"}, {9030, "let go 1"}, {9100, "let go 2"}, {9500, "stop"},
+    };
     static constexpr Step kHolding[] = {{2000, "weapon"}, {3000, "aim"}, {5500, "fire"}, {8500, "rest"}, {9000, "gets in"}, {9200, "gets in no more"}, {60000, "rest"}}; // LCS_DIAG_VEHICLE_SHOTS aims
     static const char* const s_vehicles = std::getenv("LCS_DIAG_VEHICLE_SHOTS");
     // Through a scope or a rocket launcher's sight, shot by shot.
     static constexpr Step kSight[] = {{2000, "weapon"}, {3000, "aim"}, {7500, "fire"}, {7700, "hold"}, {9500, "fire"}, {9700, "hold"}, {11500, "fire"}, {11700, "hold"}, {13500, "fire"}, {13700, "hold"}, {16000, "fire"}, {16200, "hold"}, {18000, "fire"}, {18200, "hold"}, {20000, "fire"}, {20200, "hold"}, {22000, "fire"}, {22200, "hold"}, {60000, "rest"}};
-    static const std::span<const Step> s_steps = g_test_way == 'h' && g_test_weapon >= 28 && g_test_weapon <= 30 ? std::span<const Step>(kSight) : g_test_way == 'h' ? std::span<const Step>(kHolding).first(!s_vehicles || std::strncmp(s_vehicles, "heli", 4) ? std::size(kHolding) : 3) : g_test_way == 'r' ? std::span<const Step>(kRunning) : g_test_way == 'w' ? std::span<const Step>(kWalking) : g_test_way == 'm' ? std::span<const Step>(kMoving) : g_test_way == 'a' || g_test_way == 'b' || g_test_way == 's' ? std::span<const Step>(kAiming) : std::span<const Step>(kSteps);
+    static const std::span<const Step> s_steps = g_test_way == 'h' && g_test_weapon >= 28 && g_test_weapon <= 30 ? std::span<const Step>(kSight) : g_test_way == 't' ? std::span<const Step>(kTurning) : g_test_way == 'h' ? std::span<const Step>(kHolding).first(!s_vehicles || std::strncmp(s_vehicles, "heli", 4) ? std::size(kHolding) : 3) : g_test_way == 'r' ? std::span<const Step>(kRunning) : g_test_way == 'w' ? std::span<const Step>(kWalking) : g_test_way == 'm' ? std::span<const Step>(kMoving) : g_test_way == 'a' || g_test_way == 'b' || g_test_way == 's' ? std::span<const Step>(kAiming) : std::span<const Step>(kSteps);
     if (s_next < s_steps.size() && time - s_start >= s_steps[s_next].at) { // one a frame: a press must be seen
         const std::string what = s_steps[s_next++].what;
         if (what[0] == '=') {
@@ -142,7 +149,7 @@ bool test_held() {
         }
         else if (what == "wheel") lcs::input::PCControls::instance().on_mouse_wheel(120);
         else if (what == "weapon") g_test_way == 'w' ? (void)LCSTrainer::instance().give_weapon(g_test_weapon == 17 ? 26 : 17, 50) : void(), LCSTrainer::instance().give_weapon(g_test_weapon, 200), std::getenv("LCS_DIAG_TYRES") ? LCSTrainer::instance().spawn_vehicle("kuruma", 152) : void();
-        else if (what == "down") s_down = g_test_way != 's' && g_test_way != 'w' && g_test_way != 'r' && g_test_way != 'h';
+        else if (what == "down") s_down = g_test_way != 's' && g_test_way != 'w' && g_test_way != 'r' && g_test_way != 'h' && g_test_way != 't';
         else if (what == "up") s_down = false;
         else if (what == "walk") input.queue_joy_axis(0, 1, g_test_way == 'b' ? 1.0f : -1.0f);
         else if (what == "sprint") input.queue_joy_axis(0, 1, -1.0f), input.queue_joy_button_down(0, 0);
@@ -195,7 +202,9 @@ bool just_down() {
     return s_pressed;
 }
 
-constexpr float kFade = 0.16f;
+using gore::Vec;
+using execution::Basis;
+constexpr float kFade = 0.16f, kFadeTurning = 0.12f; // seconds; as much longer for half a turn
 struct Motion {
     uint64_t ped = 0;             // the player
     float heading = 0;            // the game would face the camera all the time
@@ -208,13 +217,17 @@ struct Motion {
     float gap = 0;                // seconds since it was all there
     int weapon = 0;
     int count = 0;
+    float whole = kFade;          // of the fade
+    float turn = 0;               // of the body, on the way
+    bool changed = false;         // a fade is to start from the pose drawn last
+    Vec place;                    // of the pose drawn last
+    float facing = 0;             // the hips', as the game has them
+    bool armed = false;           // aiming or shooting then
     std::array<float, gore::kMaxBones * 16> drawn{}, own{}, from{}; // as drawn, in the world and in the ped's space; the fade's start
-    void change() { from = own, fade = kFade; }
+    void change() { changed = true, fade = std::max(fade, 0.01f); }
 };
 Motion g_move;
 
-using gore::Vec;
-using execution::Basis;
 bool ducking(uint64_t ped) { return (at<uint64_t>(ped + 0x1c0) >> 36 & 1) != 0; }
 
 // Lowering a weapon, the game goes back to the standing animations and forgets the crouched one (0x9b), while the ped still
@@ -350,6 +363,12 @@ void write_motion(const Motion& move, uint64_t ped, float* m, const gore::Skelet
     const auto was = [&](int i) { return basis_at(old.data() + i * 16); };
     const auto offset = [&](int i) { return was(s.parent[i]).in(place_at(old.data() + i * 16) - place_at(old.data() + s.parent[i] * 16)); };
 
+    // Aiming a long gun the game turns his back up to 64 degrees aside. The hips straight under it would wring the waist flat: hips,
+    // spine and chest take a third each.
+    const int chest = s.index(3);
+    const auto turn_of = [&](int i) { const Vec side = own.in(was(i).at); return std::atan2(-side.y, -side.x); };
+    const float aside = move.aiming && !move.roll && chest >= 0 ? turn_of(chest) : 0;
+
     const crouch::Roll roll = move.roll ? crouch::roll_at(move.roll_time) : crouch::Roll{};
     const float part = move.roll ? roll.tuck : 1.0f; // of the pose; the rest is the game's crouch
     crouch::Pose pose = move.roll ? crouch::tucked() : crouch::pose_of(move.walk, move.phase, move.aiming);
@@ -376,13 +395,14 @@ void write_motion(const Motion& move, uint64_t ped, float* m, const gore::Skelet
         const Basis turn{before.in(was(i).right), before.in(was(i).up), before.in(was(i).at)};
         Basis b{parent.out(turn.right), parent.out(turn.up), parent.out(turn.at)};
         const bool games = !move.roll && move.aiming && upper(i); // aims with the game's own arms and back
-        if (games && i == spine) b = was(i);
+        if (games && (i == spine || i == chest)) b = i == chest ? was(i) : pose_blend::turned(was(i), own.at, aside * 2 / 3 - turn_of(spine));
         else if (const Basis* want = games ? nullptr : pose.of(tag)) {
             const Basis w{own.out(want->right), own.out(want->up), own.out(want->at)};
             const Vec along = gore::unit(b.right + (w.right - b.right) * part, w.right), across = b.at + (w.at - b.at) * part;
             const Vec z = gore::unit(across - along * gore::dot(across, along), w.at);
             b = part >= 1.0f ? w : Basis{along, gore::cross(z, along), z};
         }
+        if (i == pelvis && aside != 0) b = pose_blend::turned(b, own.at, aside / 3);
         put_bone(m + i * 16, b, p);
     }
     if (!move.roll) return;
@@ -418,12 +438,33 @@ void show_crouch(uint64_t ped) {
     const float heading = at<float>(ped + 0x5c8), sn = std::sin(heading), cs = std::cos(heading);
     const Basis own{{cs, sn, 0}, {-sn, cs, 0}, {0, 0, 1}};
     const Vec origin = place_at(reinterpret_cast<const float*>(ped + 0x10));
-    if (s.count == move.count && move.fade > 0) {
-        const float k = crouch::smooth(1.0f - move.fade / kFade);
-        for (size_t i = 0; i < size; i += 4) {
-            const Vec v{move.from[i], move.from[i + 1], move.from[i + 2]}, old = i % 16 == 12 ? origin + own.out(v) : own.out(v);
-            m[i] = old.x + (m[i] - old.x) * k, m[i + 1] = old.y + (m[i + 1] - old.y) * k, m[i + 2] = old.z + (m[i + 2] - old.z) * k;
+    // The game turns him to the camera at once when he aims, and cuts from the raising of a long gun to the end of it: he turns
+    // instead. While he aims the body is as quick as the mouse.
+    const int pelvis = s.index(1);
+    const bool armed = at<uint32_t>(ped + 0x3dc) == 22 || at<uint32_t>(ped + 0x3dc) == 16;
+    const float facing = pelvis < 0 ? 0 : pose_blend::facing(m + pelvis * 16) - (armed || move.ducking ? heading : 0);
+    if (armed == move.armed) {
+        if (std::fabs(std::remainder(facing - move.facing, 2 * crouch::kPi)) > 0.35f && can_complete(ped)) move.change();
+    } else if (can_complete(ped)) move.change();
+    move.facing = facing, move.armed = armed;
+    if (std::exchange(move.changed, false)) {
+        move.fade = 0;
+        if (s.count == move.count && pelvis >= 0 && gore::length(origin - move.place) < 1.5f) {
+            for (size_t i = 0; i < size; i += 4) { // where it is in the world, whatever his heading has become
+                const Vec v{move.drawn[i], move.drawn[i + 1], move.drawn[i + 2]}, in = own.in(i % 16 == 12 ? v - move.place : v);
+                move.from[i] = in.x, move.from[i + 1] = in.y, move.from[i + 2] = in.z;
+            }
+            move.turn = std::remainder(pose_blend::facing(m + pelvis * 16) - pose_blend::facing(move.drawn.data() + pelvis * 16), 2 * crouch::kPi);
+            move.fade = move.whole = kFade + kFadeTurning * std::fabs(move.turn) / crouch::kPi;
         }
+    }
+    if (s.count == move.count && move.fade > 0) {
+        std::array<float, gore::kMaxBones * 16> from;
+        for (size_t i = 0; i < size; i += 4) {
+            const Vec v{move.from[i], move.from[i + 1], move.from[i + 2]}, w = i % 16 == 12 ? origin + own.out(v) : own.out(v);
+            from[i] = w.x, from[i + 1] = w.y, from[i + 2] = w.z;
+        }
+        pose_blend::blend(m, from.data(), s, pelvis, origin, move.turn, crouch::smooth(1.0f - move.fade / move.whole));
     }
     const float crouched = crouched_part(ped, false);
     if (!move.ducking) move.down = false;
@@ -441,6 +482,7 @@ void show_crouch(uint64_t ped) {
         move.own[i] = in.x, move.own[i + 1] = in.y, move.own[i + 2] = in.z;
     }
     move.count = s.count;
+    move.place = origin;
 }
 
 // One line a frame, scratch/crouch.csv: what the game thinks and what is shown.
@@ -449,18 +491,24 @@ void test_table(uint64_t ped) {
     static uint32_t s_frame = 0;
     gore::Skeleton s;
     const float* m = gore::skeleton_of(ped, s);
-    if (!m || g_test_part.empty() || s_frame == at<uint32_t>(g_frame)) return;
+    if (!m || (g_test_part.empty() && g_test_way != 'w' && g_test_way != 'r' && g_test_way != 't') || s_frame == at<uint32_t>(g_frame)) return;
     s_frame = at<uint32_t>(g_frame);
     const auto bone = [&](int tag) { return m + std::max(0, s.index(tag)) * 16; };
     const float heading = at<float>(ped + 0x5c8);
     const Vec p = place_at(reinterpret_cast<const float*>(ped + 0x10)), ahead{-std::sin(heading), std::cos(heading), 0};
     const Vec arm = gore::unit(place_at(bone(24)) - place_at(bone(22)), {}), chest{bone(3)[4], bone(3)[5], 0};
     const uint64_t weapon = ped + 0x6a8 + at<uint8_t>(ped + 0x7cc) * 0x1cULL;
-    if (!s_out.tellp()) s_out << "part,ms,ducking,state,flags,rounds,clip,pelvis,foot,size,arm_ahead,chest_ahead,heading_off,x,y,z,animations\n";
+    float least = 1; // the shortest axis of a bone: under 1 he is drawn thinner than he is
+    for (int i = 0; i < s.count * 16; i += i % 16 == 8 ? 8 : 4) least = std::min(least, gore::length({m[i], m[i + 1], m[i + 2]}));
+    const auto turn = [&](int tag) { return std::atan2(bone(tag)[9], bone(tag)[8]); }; // of the hips, the spine, the chest
+    const auto apart = [&](int a, int b) { return std::fabs(std::remainder(turn(a) - turn(b), 2 * crouch::kPi)); };
+    const Vec knee = gore::cross({0, 0, 1}, {bone(41)[8], bone(41)[9], 0});
+    if (!s_out.tellp()) s_out << "part,ms,ducking,state,flags,rounds,clip,pelvis,foot,size,arm_ahead,chest_ahead,heading_off,x,y,z,bones,wring,legs_ahead,heading,hips,fade,animations\n";
     s_out << g_test_part << ',' << g_test_time << ',' << (at<uint64_t>(ped + 0x1c0) >> 36 & 1) << ',' << at<uint32_t>(ped + 0x3dc) << ',' << (at<uint64_t>(ped + 0x1c0) & 0x188) << ','
           << at<int32_t>(weapon + 0xc) << ',' << at<int32_t>(weapon + 8) << ',' << bone(1)[14] - p.z + 1 << ',' << std::min({bone(43)[14], bone(53)[14], bone(54)[14], bone(55)[14]}) - p.z + 1 << ','
           << gore::length({bone(1)[0], bone(1)[1], bone(1)[2]}) << ',' << gore::dot(arm, ahead) << ',' << gore::dot(gore::unit(chest, {}), ahead) << ','
-          << std::remainder(heading + at<float>(g_camera + 0x160), 2 * crouch::kPi) << ',' << p.x << ',' << p.y << ',' << p.z << ',';
+          << std::remainder(heading + at<float>(g_camera + 0x160), 2 * crouch::kPi) << ',' << p.x << ',' << p.y << ',' << p.z << ','
+          << least << ',' << std::max(apart(1, 2), apart(2, 3)) << ',' << gore::dot(gore::unit(knee, {}), ahead) << ',' << heading << ',' << turn(1) << ',' << g_move.fade << ',';
     const uint64_t data = at<uint64_t>(at<uint64_t>(ped + 0x70) + 0x30);
     for (uint64_t a = data ? at<uint64_t>(data) : 0; a; a = at<uint64_t>(a))
         s_out << std::hex << at<int16_t>(a + 0x44) << std::dec << ':' << at<float>(a + 0x18) << ':' << at<float>(a + 0x38) << ' ';
@@ -477,6 +525,15 @@ void fade_player_pose() { g_move.change(); }
 
 // The test looks at the walk from right behind, then from the side.
 bool crouch_test_shot(execution::Shot& shot) {
+    static const char* const s_view = std::getenv("LCS_DIAG_CROUCH_VIEW");
+    if (g_test && s_view) {
+        const uint64_t ped = g_cpu->call_nested(g_find_player, {});
+        if (!ped || g_test_time < 3500) return false;
+        const float angle = static_cast<float>(std::atof(s_view)) * crouch::kPi / 180 + (g_test_way == 't' ? 0.0f : at<float>(ped + 0x5c8)); // turning, he is seen from one place
+        const Vec at = place_at(reinterpret_cast<const float*>(ped + 0x10));
+        shot = {{at.x + std::sin(angle) * 3.4f, at.y - std::cos(angle) * 3.4f, at.z + 0.5f}, {at.x, at.y, at.z - 0.1f}, 50, 0};
+        return true;
+    }
     const bool aside = g_test_time > 7200 && g_test_time < 8100;
     if (!g_test || g_test_way || (!aside && (g_test_time < 6200 || g_test_time > 7100))) return false;
     const uint64_t ped = g_cpu->call_nested(g_find_player, {});

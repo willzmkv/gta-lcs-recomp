@@ -164,7 +164,7 @@ void hold_legs(uint64_t ped) {
 // The last turn of the chest: the game shoots from where the weapon was before it.
 struct {
     bool on = false;
-    Vec axis, joints[2]; // from the ped's place
+    Vec axis, joints[3]; // from the ped's place
     float sine = 0, cosine = 1;
     Vec turned(const Vec& v) const {
         const float along = (axis.x * v.x + axis.y * v.y + axis.z * v.z) * (1 - cosine);
@@ -248,7 +248,9 @@ void move(uint64_t ped) {
 }
 
 // The clip turns him aside by the root, and the arms with it: without that, the weapon would point to the side. The chest gets
-// the turn of the clip back, half at each of the two joints of the spine.
+// the turn of the clip back, a third at each of the hips and the two joints of the spine: more at one joint wrings the waist
+// flat. The legs hang from the spine in this game; they keep to the way he walks, but for half of what is over 64 degrees:
+// to the left the clip has them turned past the side.
 void turn_chest(float* m, const gore::Skeleton& s, float heading, const float* place) {
     g_chest.on = false;
     const int pelvis = s.index(1), spine = s.index(2), chest = s.index(3);
@@ -268,17 +270,36 @@ void turn_chest(float* m, const gore::Skeleton& s, float heading, const float* p
             for (int j = 0; j < 3; ++j) c[i][j] += t[i] * now[j];
     }
     const Vec axis{c[2][1] - c[1][2], c[0][2] - c[2][0], c[1][0] - c[0][1]};
-    const float sine = std::hypot(axis.x, axis.y, axis.z), half = std::atan2(sine, c[0][0] + c[1][1] + c[2][2] - 1) * g_aimed.part / 2;
+    const float sine = std::hypot(axis.x, axis.y, axis.z), third = std::atan2(sine, c[0][0] + c[1][1] + c[2][2] - 1) * g_aimed.part / 3;
     if (sine < 1e-4f) return;
     g_chest.on = true;
     g_chest.axis = {axis.x / sine, axis.y / sine, axis.z / sine};
-    g_chest.sine = std::sin(half), g_chest.cosine = std::cos(half);
+    g_chest.sine = std::sin(third), g_chest.cosine = std::cos(third);
+    const float legs = std::copysign(std::max(0.0f, std::fabs(third) * 3 - 1.12f) / 2, third), legs_sine = std::sin(legs), legs_cosine = std::cos(legs);
+    const auto stepped = [&](const Vec& v) { // as the chest's turn, by the legs' part
+        const Vec& a = g_chest.axis;
+        return v * legs_cosine + gore::cross(a, v) * legs_sine + a * (gore::dot(a, v) * (1 - legs_cosine));
+    };
     Vec* kept = g_chest.joints;
-    for (const int joint : {spine, chest}) {
+    for (const int joint : {pelvis, spine, chest}) {
         const Vec at{m[joint * 16 + 12], m[joint * 16 + 13], m[joint * 16 + 14]};
         *kept++ = at - Vec{place[0], place[1], place[2]};
         for (int i = 0; i < s.count; ++i) {
             if (i != joint && !s.under(i, joint)) continue;
+            const int thigh = s.index(41), other = s.index(51), leg = thigh >= 0 && s.under(i, thigh) ? thigh : other >= 0 && s.under(i, other) ? other : -1;
+            if (leg >= 0) { // goes along with its hip
+                if (i != leg) continue;
+                const Vec hip{m[leg * 16 + 12], m[leg * 16 + 13], m[leg * 16 + 14]}, by = at + g_chest.turned(hip - at) - hip;
+                for (int k = leg; k < s.count; ++k) {
+                    if (!s.under(k, leg)) continue;
+                    for (int row = 0; row < 4; ++row) {
+                        float* p = m + k * 16 + row * 4;
+                        const Vec v{p[0], p[1], p[2]}, now = joint != spine ? (row == 3 ? v + by : v) : row == 3 ? hip + by + stepped(v - hip) : stepped(v);
+                        p[0] = now.x, p[1] = now.y, p[2] = now.z;
+                    }
+                }
+                continue;
+            }
             for (int row = 0; row < 4; ++row) {
                 float* p = m + i * 16 + row * 4;
                 const Vec v{p[0], p[1], p[2]}, now = row == 3 ? at + g_chest.turned(v - at) : g_chest.turned(v);
