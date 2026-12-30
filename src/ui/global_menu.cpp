@@ -2834,6 +2834,8 @@ namespace ui
                 }
                 toggleRow("##gore", "Desmembramento", cfg.dismemberment,
                           "DESMEMBRAMENTO", "Cabeças e membros são arrancados por vários tiros no mesmo lugar, uma lâmina ou uma explosão, e ficam onde caírem. Desligado: como no jogo original, em que só as cabeças somem.");
+                toggleRow("##dents", "Lataria amassada", cfg.car_dents,
+                          "LATARIA AMASSADA", "As batidas e as explosões amassam a lataria no lugar atingido, em cada carro. Some na oficina e não vai para o save. Em teste. Desligado: como no jogo original, que só troca peças prontas.");
                 if (lcs::game::execution::installed())
                     toggleRow("##exec", "Execuções", cfg.executions,
                               "EXECUÇÕES", "Por trás de alguém desprevenido, segure a mira nessa pessoa e aperte atacar, de perto, para executá-la. Quanto mais tempo mirando, mais violento: a partir de 2 e de 5 segundos. Sem mirar, o ataque é o normal.");

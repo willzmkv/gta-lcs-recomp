@@ -1445,7 +1445,7 @@ bool RenderBridge::round_wheel_mesh(int32_t& count, uint32_t index_type, const v
 // Edges are cut by their ends' positions alone, so that neighbours that share an edge cut it alike. Null: draw it as it is.
 const RenderBridge::DentedMesh* RenderBridge::dent_car_mesh(int32_t count, uint32_t index_type, const void* indices) {
     using lcs::game::gore::Vec;
-    if (index_type != 0x1403 || count < 3) return nullptr;
+    if (!lcs::game::dents::any.load(std::memory_order_relaxed) || index_type != 0x1403 || count < 3) return nullptr;
     const auto it = m_programs.find(m_bound_program);
     if (it == m_programs.end()) return nullptr;
     const auto& prog = it->second;
@@ -1492,6 +1492,14 @@ const RenderBridge::DentedMesh* RenderBridge::dent_car_mesh(int32_t count, uint3
     mesh.used = m_dented_draws;
     if (mesh.body_version == car.body->version && mesh.vbo_version == vbo->version && mesh.ebo_version == ebo->version)
         return mesh.count ? &mesh : nullptr;
+    // A blast dents every car around at once: what does not fit in this frame keeps its shape for another one.
+    if (std::exchange(m_dented_frame, m_frame_count) != m_frame_count) m_dented_ms = 0;
+    if (m_dented_ms > 2.0) return mesh.count ? &mesh : nullptr;
+    struct Clock {
+        double& ms;
+        std::chrono::steady_clock::time_point from = std::chrono::steady_clock::now();
+        ~Clock() { ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count(); }
+    } const clock{m_dented_ms};
     mesh.body_version = car.body->version, mesh.vbo_version = vbo->version, mesh.ebo_version = ebo->version, mesh.count = 0;
 
     if (fresh) {  // stored position -> world -> car

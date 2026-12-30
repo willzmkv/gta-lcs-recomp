@@ -490,6 +490,8 @@ private:
     std::unordered_map<uint64_t, DentedMesh> m_dented;  // by car and mesh draw
     std::vector<std::pair<uint32_t, uint32_t>> m_dented_free;
     uint64_t m_dented_draws = 0;
+    uint64_t m_dented_frame = 0;
+    double m_dented_ms = 0;  // spent on making them, in that frame
     const DentedMesh* dent_car_mesh(int32_t count, uint32_t index_type, const void* indices);
     template <class Draw> void draw_dented(int32_t& count, uint32_t index_type, const void*& indices, Draw&& draw);
     bool round_wheel_mesh(int32_t& count, uint32_t index_type, const void*& indices);

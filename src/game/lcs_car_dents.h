@@ -3,6 +3,7 @@
 #include "game/dent_math.h"
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <memory>
 
@@ -27,6 +28,7 @@ struct Drawn {
     std::shared_ptr<const Body> body;
     std::array<float, 16> matrix{}; // the car's, as the draw was recorded: right, forward, up, position
 };
+inline std::atomic<bool> any{false}; // some car was dented: until then the renderer has nothing to look for
 // For the renderer, on any thread: the car a draw belongs to, by the number in its texture parameters. Empty: none.
 Drawn drawn(float number);
 

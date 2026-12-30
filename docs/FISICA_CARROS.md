@@ -69,13 +69,17 @@ Não precisamos da Jolt nem da gaiola para o resultado que aparece na tela. A id
 
 ### Ordem sugerida
 
-1. Protótipo (30/12/2026, `enhance.car_dents=1`, desligado por padrão e fora do menu): amassado fixo e batida real contra
-   uma parede funcionam no Vulkan; o fixo também no D3D12 (Proton). Outro Kuruma na mesma cena continua intacto. `LCS_DIAG_DENT=1` põe três amassados no primeiro carro; `=2` só registra as batidas.
-   A batida real só foi vista no Vulkan, e sem uma foto da mesma batida com a opção desligada: parte do estrago no bico
-   pode ser do dano original (peças trocadas).
-   Falta ver essa comparação, a sombra, os vetores de movimento, a oficina (`Fix`), a troca de save e o custo no trânsito.
-2. Ajustar profundidade e largura jogando, e pôr a opção no menu.
-3. Tiros, golpes e explosões; rodas tortas; vidros.
+1. Protótipo (30/12/2026): `enhance.car_dents=1`, no menu como "Lataria amassada", desligado por padrão. `LCS_DIAG_DENT=1`
+   põe três amassados no primeiro carro; `=2` só registra as batidas. Visto no jogo:
+   - Batida contra parede, grade e outro carro, no Vulkan; amassado fixo também no D3D12 (Proton).
+   - Outro carro do mesmo modelo continua intacto. O passe de sombra desenha a malha amassada.
+   - Explosões (`CExplosion::AddExplosion`, menos o molotov) afundam os carros em volta, até 7 m; o que explode estufa.
+   - `CAutomobile::Fix` alisa. Todo carro criado (`CVehicle::CVehicle`) começa liso, inclusive ao carregar um save.
+   - Cada peça refeita custa de 0,07 a 0,5 ms na CPU, só quando o carro bate; o limite é cerca de 2 ms por quadro, e o que
+     sobra fica para o quadro seguinte.
+   Falta ver os vetores de movimento com FSR, a troca de save jogando e uma sessão longa no trânsito.
+2. Ajustar profundidade e largura jogando.
+3. Tiros e golpes; rodas tortas; vidros.
 4. Colisão que acompanha a lataria e física completa: só se ainda fizer falta. Mexem na direção e nas missões.
 
 ### Riscos

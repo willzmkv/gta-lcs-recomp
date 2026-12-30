@@ -41,6 +41,8 @@ constexpr uint64_t kGotFreeBatchRva = 0x808948ULL;    // BatchedModel::C_Deferre
 constexpr uint64_t kGotViewOffsetRva = 0x7f9750ULL;   // gCurrentViewOffs: what the game adds to the world's positions to draw
 constexpr uint64_t kGotEntityRenderRva = 0x802020ULL; // CEntity::Render: the body, called by CAutomobile::Render
 constexpr uint64_t kGotAlphaElementsRva = 0x803750ULL; // CVisibilityComponents::RenderAlphaElements
+constexpr uint64_t kGotVehicleRva = 0x8071c0ULL;      // CVehicle::CVehicle(uint8_t)
+constexpr uint64_t kGotExplosionRva = 0x8050d8ULL;    // CExplosion::AddExplosion
 constexpr uint64_t kGotFixRva = 0x804e18ULL;          // CAutomobile::Fix
 
 lcs::cpu::DynarmicCore* g_cpu = nullptr;
@@ -49,13 +51,8 @@ bool g_test = false;
 
 template <class T> T& at(uint64_t address) { return *reinterpret_cast<T*>(address); }
 
-struct Car {
-    uint8_t owner = 0; // the pool's byte for the place: another car there has another
-    uint16_t model = 0;
-    std::shared_ptr<const Body> body;
-};
-std::unordered_map<uint64_t, Car> g_cars; // game thread only
-uint64_t g_versions = 0, g_ever = 0, g_pool_seen = 0;
+std::unordered_map<uint64_t, std::shared_ptr<const Body>> g_cars; // game thread only; a new car at the address starts without
+uint64_t g_versions = 0, g_ever = 0;
 
 constexpr uint32_t kDraws = 8192; // several frames of dented cars; the numbers are exact as floats
 constexpr uint32_t kFirst = 1024; // other draws have 0 or 1 there
@@ -67,30 +64,14 @@ bool is_car(uint64_t entity) {
     return entity && (at<uint32_t>(entity + 0x58) & 0xe) == 4 && at<int32_t>(entity + 0x3a8) == 0;
 }
 
-uint8_t owner_of(uint64_t car) {
-    const uint64_t pool = g_pool ? at<uint64_t>(g_pool) : 0;
-    if (pool != g_pool_seen) g_cars.clear(), g_pool_seen = pool; // another save
-    if (!pool || car < at<uint64_t>(pool)) return 0;
-    const uint64_t place = (car - at<uint64_t>(pool)) / 0x7b0;
-    return place < at<uint32_t>(pool + 0x10) ? at<uint8_t>(at<uint64_t>(pool + 8) + place) : 0;
-}
-
-Car* known(uint64_t car) {
-    const uint8_t owner = owner_of(car);
-    const auto it = g_cars.find(car);
-    if (it == g_cars.end()) return nullptr;
-    if (it->second.owner == owner && it->second.model == at<uint16_t>(car + 0x7c)) return &it->second;
-    g_cars.erase(it);
-    return nullptr;
-}
-
 void dent(uint64_t car, Dent hit) {
-    Car* known_car = known(car);
-    auto body = std::make_shared<Body>(known_car && known_car->body ? *known_car->body : Body{});
+    const auto old = g_cars.find(car);
+    auto body = std::make_shared<Body>(old == g_cars.end() ? Body{} : *old->second);
     if (!body->car) body->car = ++g_ever;
     if (!add(body->dents, hit)) return; // scraping along a wall: the mesh is not made again
     body->version = ++g_versions;
-    g_cars[car] = {owner_of(car), at<uint16_t>(car + 0x7c), std::move(body)};
+    g_cars[car] = std::move(body);
+    any = true;
 }
 
 Vec row(uint64_t car, int i) { return {at<float>(car + 0x10 + i * 16), at<float>(car + 0x14 + i * 16), at<float>(car + 0x18 + i * 16)}; }
@@ -107,8 +88,8 @@ void on_hit(uint64_t car, uint64_t other, uint64_t point, float impulse) {
     const uint32_t kind = other ? at<uint32_t>(other + 0x58) >> 1 & 7 : 1;
     Dent hit{where, push, std::min(0.4f, (speed - 1.5f) * 0.03f), kind == 1 ? 0.75f : kind == 3 ? 0.3f : 0.55f};
     dent(car, hit);
-    if (g_test && known(car)) std::printf("[Dents] %.1f m/s at %.2f %.2f %.2f way %.2f %.2f %.2f by kind %u: %.2f m, %zu dents\n", speed, where.x, where.y, where.z,
-                            push.x, push.y, push.z, kind, hit.depth, g_cars[car].body->dents.size());
+    if (g_test && g_cars.count(car)) std::printf("[Dents] %.1f m/s at %.2f %.2f %.2f way %.2f %.2f %.2f by kind %u: %.2f m, %zu dents\n", speed, where.x, where.y, where.z,
+                            push.x, push.y, push.z, kind, hit.depth, g_cars[car]->dents.size());
 }
 
 bool on() { return lcs::settings::get().car_dents != 0; }
@@ -130,6 +111,33 @@ uint64_t on_collision_alt(const uint64_t* a) {
     return hit;
 }
 
+// CExplosion::AddExplosion(what explodes, who did it, type, position): the cars around cave in on that side, and one that
+// blows up swells between its crushed ends.
+void on_explosion(const uint64_t* a) {
+    constexpr uint32_t kMolotov = 1;
+    constexpr float kFar = 7.0f;
+    const uint64_t pool = at<uint64_t>(g_pool), where = a[3];
+    if (!on() || !pool || !where || static_cast<uint32_t>(a[2]) == kMolotov) return;
+    const Vec blast{at<float>(where), at<float>(where + 4), at<float>(where + 8)};
+    for (uint32_t i = 0; i < at<uint32_t>(pool + 0x10); ++i) {
+        const uint64_t car = at<uint64_t>(pool) + i * 0x7b0ull;
+        if ((at<uint8_t>(at<uint64_t>(pool + 8) + i) & 0x80) /* a free place */ || !is_car(car)) continue;
+        if (car == a[0]) {
+            for (const float end : {1.0f, -1.0f}) {
+                dent(car, {{0.1f, 1.9f * end, 0.3f}, gore::unit({0.1f, -0.5f * end, -0.8f}, {}), 0.3f, 0.8f});
+                dent(car, {{0.95f * end, 0.0f, 0.0f}, {end, 0, 0}, 0.14f, 0.8f});
+            }
+            dent(car, {{0.0f, -0.3f, 0.7f}, {0, 0, 1}, 0.14f, 0.8f});
+            continue;
+        }
+        const Vec from = into(car, blast - row(car, 3));
+        const float away = gore::length(from);
+        if (away > kFar || away < 0.1f) continue;
+        const Vec side{std::clamp(from.x, -0.95f, 0.95f), std::clamp(from.y, -2.3f, 2.3f), std::clamp(from.z, 0.0f, 0.4f)};
+        dent(car, {side, gore::unit({-from.x, -from.y, -0.3f * from.z}, {0, 0, -1}), 0.4f * (1.0f - away / kFar), 0.8f});
+    }
+}
+
 // LCS_DIAG_DENT=1: a dent in the front corner, one in the side and one in the back of the first car drawn.
 void test_dents(uint64_t car) {
     static bool s_done = false;
@@ -143,10 +151,9 @@ uint64_t on_render(const uint64_t* a) { // the number of this draw, as a float's
     static const bool s_put = g_test && std::atoi(std::getenv("LCS_DIAG_DENT")) == 1;
     if (!on() || !is_car(a[0])) return 0;
     if (s_put) test_dents(a[0]);
-    if (g_cars.empty()) return 0;
-    const Car* car = known(a[0]);
-    if (!car) return 0;
-    Drawn draw{car->body, {}};
+    const auto car = g_cars.find(a[0]);
+    if (car == g_cars.end()) return 0;
+    Drawn draw{car->second, {}};
     std::memcpy(draw.matrix.data(), reinterpret_cast<const void*>(a[0] + 0x10), sizeof(draw.matrix));
     for (int i = 0; i < 3; ++i) draw.matrix[12 + i] += at<float>(g_view_offset + i * 4);
     const std::lock_guard lock(g_draws_mutex);
@@ -226,12 +233,15 @@ void install_car_dents(const lcs::cpu::ElfImage& image_game, lcs::cpu::DynarmicC
     g_collision = image_game.find_symbol("_ZN9CPhysical14ApplyCollisionEPS_R9CColPointRfS3_");
     g_collision_alt = image_game.find_symbol("_ZN9CPhysical17ApplyCollisionAltEP7CEntityR9CColPointRfR7CVectorS6_");
     const uint64_t batch = at<uint64_t>(bias + kGotFreeBatchRva); // the port's own, by now
+    const uint64_t vehicle = image_game.find_symbol("_ZN8CVehicleC2Eh");
+    const uint64_t explosion = image_game.find_symbol("_ZN10CExplosion12AddExplosionEP7CEntityS1_14eExplosionTypeRK7CVectorjhbb");
     const uint64_t fix = image_game.find_symbol("_ZN11CAutomobile3FixEv");
     const uint64_t alpha = image_game.find_symbol("_ZN21CVisibilityComponents19RenderAlphaElementsEv");
     const uint64_t render = at<uint64_t>(bias + kGotEntityRenderRva); // the game's, or the dismemberment's before it
     if (!g_pool || !g_view_offset || !render || !g_collision || at<uint64_t>(bias + kGotCollisionRva) != g_collision ||
         !g_collision_alt || at<uint64_t>(bias + kGotCollisionAltRva) != g_collision_alt || !batch || !alpha ||
-        at<uint64_t>(bias + kGotAlphaElementsRva) != alpha || !fix || at<uint64_t>(bias + kGotFixRva) != fix) {
+        at<uint64_t>(bias + kGotAlphaElementsRva) != alpha || !fix || at<uint64_t>(bias + kGotFixRva) != fix ||
+        !vehicle || at<uint64_t>(bias + kGotVehicleRva) != vehicle || !explosion || at<uint64_t>(bias + kGotExplosionRva) != explosion) {
         std::cerr << "[Dents] The game differs: no dents in cars.\n";
         return;
     }
@@ -249,13 +259,19 @@ void install_car_dents(const lcs::cpu::ElfImage& image_game, lcs::cpu::DynarmicC
     const uint64_t alpha_words[] = {alpha, var};
     std::memcpy(page + 0x180, kAlphaStub, sizeof(kAlphaStub));
     std::memcpy(page + 0x1a0, alpha_words, sizeof(alpha_words));
-    gore::write_stub(page + 0x200, hle.register_function("__lcs_dents_fix", [](const uint64_t* a) -> uint64_t {
+    const uint64_t smooth = hle.register_function("__lcs_dents_smooth", [](const uint64_t* a) -> uint64_t {
         g_cars.erase(a[0]);
         return 0;
-    }), fix);
+    });
+    gore::write_stub(page + 0x200, smooth, fix);
+    gore::write_stub(page + 0x280, smooth, vehicle);
+    gore::write_stub(page + 0x300, hle.register_function("__lcs_dents_explosion", [](const uint64_t* a) -> uint64_t {
+        on_explosion(a);
+        return 0;
+    }), explosion);
     cpu.invalidate_cache(base, 0x1000);
     const std::pair<uint64_t, uint64_t> slots[] = {
-        {kGotEntityRenderRva, base}, {kGotFreeBatchRva, base + 0x100}, {kGotFixRva, base + 0x200}, {kGotAlphaElementsRva, base + 0x180},
+        {kGotEntityRenderRva, base}, {kGotFreeBatchRva, base + 0x100}, {kGotFixRva, base + 0x200}, {kGotVehicleRva, base + 0x280}, {kGotExplosionRva, base + 0x300}, {kGotAlphaElementsRva, base + 0x180},
         {kGotCollisionRva, hle.register_function("__lcs_dents_collision", on_collision)},
         {kGotCollisionAltRva, hle.register_function("__lcs_dents_collision_alt", on_collision_alt)},
     };
