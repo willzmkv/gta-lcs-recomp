@@ -111,6 +111,10 @@ Correr, pular ou entrar num carro levanta. A tecla C deixou de olhar para trás 
   mantém viva. A pose mostrada é guardada também de pé, porque é dela que parte a transição (vazia, o corpo encolhia).
 - `keep_crouched` só fora da mira e do ataque: mirar agachado é outra animação (0xca; recarregar, 0xcc), e mantê-la à força
   impedia de mirar e de atirar. Entre uma e outra o jogo passa pela pose em pé; `complete_crouch` corta isso.
+- Soltar a mira durante a recarga agachada (0xcc) tira todas as animações de uma vez, e `CPed::Duck` levantava o Toni no quadro
+  seguinte. Por isso `keep_crouched` também roda na atualização de posição, quando o estado volta a 1. Conferir com `26:f`: só `flags 0 -> 3`.
+- `CPed::SetAttack` não começa o tiro com algo sólido encostado no peito (esfera 0,2 m à frente), com qualquer arma. No lugar padrão
+  do teste, `17:f` chega na parede da loja antes de atirar agachado e parece defeito da pistola; começar em `910,-428` dá espaço.
 - Depois de mexer aqui: `LCS_DIAG_CROUCH=17:a`, `17:b`, `17:m`, `19:a` e `26:a`, cada um com `tools/check_crouch.py`.
 - Soco, lâmina e granada levantam o Toni: o jogo não tem golpe agachado. Lança-foguetes, lança-chamas, M60 e minigun (30 a 33)
   levantam já ao mirar, porque também não têm tiro agachado; ele continua em pé depois.

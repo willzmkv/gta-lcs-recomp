@@ -593,6 +593,9 @@ void show_crouch(uint64_t ped) {
     const float heading = at<float>(ped + 0x5c8), sn = std::sin(heading), cs = std::cos(heading);
     const Basis own{{cs, sn, 0}, {-sn, cs, 0}, {0, 0, 1}};
     const Vec origin = place_at(reinterpret_cast<const float*>(ped + 0x10));
+    // Letting go of the aim while he reloads, the game takes every animation off him; without a crouched one CPed::Duck stands him
+    // up in the next frame, before on_update_position.
+    if (move.ducking && ducking(ped) && at<uint32_t>(ped + 0x3dc) == 1 && !execution::owns(ped)) keep_crouched(ped);
     if (move.ducking) {
         move.breath = std::sin(static_cast<float>(at<uint32_t>(g_time_ms) % 3200u) * (2 * crouch::kPi / 3200.0f));
         hold_level(ped, {own, origin}, m, s);
