@@ -513,6 +513,7 @@ namespace launcher
             gameEnded = true;
             gameEnd = now;
             game.reset();
+            refreshMods(); // the options changed in the game's own menu
         }
         if (bench && !bench->running())
             bench.reset(); // perf_bench.ini is read where it's shown (model/perf.cpp)
