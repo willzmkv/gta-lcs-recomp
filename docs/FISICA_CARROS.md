@@ -1,0 +1,78 @@
+# Dano e física dos carros: estudo (30/12/2026)
+
+Estudo do mod Proper Vehicle Damage (III/VC/SA, x86) e do código de dano do LCS, para fazer a nossa própria versão
+depois da 1.0.0. **Nada disto está implementado.** O mod serve só para entender a ideia: nenhum código, tabela ou arquivo
+dele entra no repositório ou no pacote. Não achei o código-fonte publicado (busca no GitHub em 30/12).
+
+De onde vem cada afirmação: "lido" é o que está no código descompilado (Ghidra) ou no `.ini` do mod; "a confirmar" é
+dedução minha, que precisa de teste no jogo.
+
+## Como o mod funciona (lido)
+
+- Usa a biblioteca de física Jolt. No modo padrão (`Mode=0`, "Body damage only") o jogo continua dirigindo o carro e só a
+  lataria amassa. A física completa (`Mode=1`) é marcada como experimental pelo próprio autor.
+- O carro vira uma gaiola de nós ligados por barras, com anéis a cada 0,33 m (jogador) ou 0,42 m (outros).
+- A cada batida, pega o ponto de contato que o jogo já calculou e empurra os nós na direção do impacto:
+  - a profundidade cresce com a velocidade da batida (0,035 m por m/s no `.ini`, no máximo 0,75 m por batida) e diminui
+    quanto mais larga é a área atingida;
+  - a largura depende do que bateu: poste e pessoa marcam fundo e estreito; parede e prédio, largo;
+  - a força cai suavemente do centro para fora, com pequena variação por nó, para o amassado não parecer um carimbo;
+  - metal já amassado resiste mais (endurecimento logarítmico) e há um limite total de 0,9 m;
+  - a cabine é mais dura que a frente e a traseira, e o teto tem fator próprio.
+- A malha do carro é refeita com mais vértices (arestas de até 0,22 m), senão não há o que dobrar. Isso é feito em
+  fatias, ao longo de vários quadros, e a malha segue os nós.
+- Rodas próximas do impacto entortam ou soltam, portas e para-choques cedem e caem, vidros quebram, e a colisão do carro
+  acompanha a lataria. No máximo 4 carros são simulados ao mesmo tempo, num raio de 60 m.
+
+## Como o LCS faz hoje (lido, `libGame.so`)
+
+| O quê | Onde (RVA) |
+| --- | --- |
+| `CAutomobile::VehicleDamage(impulso, peça)` | `0x4c67c8` |
+| `CDamageManager::ApplyDamage` | `0x4ead0c` |
+| `CPhysical::ProcessCollisionSectorList` | `0x34a278` |
+| `CPhysical::ApplyCollision` (dois corpos) | `0x34e4e8` |
+| `CPhysical::ApplyCollisionAlt` | `0x350148` |
+| `CAutomobile::Fix` | `0x4d70e4` |
+| `Lucid::C_Mesh::Render` e `C_Batch::Render` | `0x55d634` e `0x55b5fc` |
+
+- O dano é por peça inteira: a colisão diz a peça atingida (1 a 17) e, acima de um limite, ela passa ao próximo estado
+  (inteira, amassada, solta). Por isso toda batida no mesmo para-lama fica igual.
+- O veículo guarda da batida mais forte o impulso (`+0x164`), o outro objeto (`+0x168`), a direção (`+0x170`) e a peça
+  (`+0x180`). **O ponto de contato não é guardado.** Ele existe no `CColPoint` passado a `ApplyCollision` e
+  `ApplyCollisionAlt`, chamadas pela PLT: dá para lê-lo ali, sem mexer no resultado.
+- Abaixo de impulso 25 nada acontece (há dois modelos com limite 1). A velocidade do jogo é em metros por 1/50 s. Para um
+  carro de 1500 kg: 25 / 1500 = 0,0167; × 50 = 0,83 m/s, se o impulso for massa × variação de velocidade (a confirmar).
+- As funções de desenho recebem um modelo por peça, e carros do mesmo modelo usam a mesma malha (a confirmar para todas as
+  peças). Mudar os vértices direto amassaria todos os carros iguais da rua.
+
+## Proposta para o nosso
+
+Não precisamos da Jolt nem da gaiola para o resultado que aparece na tela. A ideia:
+
+1. **Lista de amassados por carro.** Um hook nas funções de colisão guarda, no espaço do carro: ponto, direção,
+   profundidade e raio. Até 16 por carro; batidas próximas se juntam, com resistência crescente e limite.
+2. **O shader dobra a lataria.** O vertex shader desloca cada vértice pela soma dos amassados daquele carro e corrige a
+   normal, para a luz mostrar o vinco. A malha continua compartilhada: não há cópia de vértices por carro.
+3. **Malha mais densa, uma vez por modelo**, no nosso renderer, como `round_wheel_mesh` já faz com as rodas.
+4. **Qual carro é este desenho?** O desenho passa por uma fila, então não serve uma variável global. `C_Batch::Render`
+   grava sempre zero nos dois últimos valores de `vc_ins_vec4_texture_params` quando há textura, e o vertex shader de
+   modelos não os usa: podem levar o número do carro. A confirmar: peças sem textura e carros desenhados em lote.
+5. O dano original continua (peças soltas, fumaça, explosão, missões). O amassado some em `Fix`, na oficina e quando o
+   veículo é apagado, porque a vaga do pool é reaproveitada.
+
+### Ordem sugerida
+
+1. Protótipo: medir os vértices por carro e desenhar um amassado fixo em um carro, com outro do mesmo modelo ao lado
+   intacto. É o maior risco (itens 2 a 4); se falhar, a saída é uma cópia da malha só para os carros amassados.
+2. Amassado real pelo ponto de contato, com `enhance.*` próprio no menu.
+3. Tiros, golpes e explosões; rodas tortas; vidros.
+4. Colisão que acompanha a lataria e física completa: só se ainda fizer falta. Mexem na direção e nas missões.
+
+### Riscos
+
+- Vulkan, D3D12 e a passagem de sombra precisam da mesma deformação, senão a sombra não bate com o carro.
+- FSR e geração de quadros: os vetores de movimento precisam usar a mesma posição deformada.
+- Ocupantes e interior podem atravessar o teto ou a porta: a cabine precisa de um limite menor.
+- O amassado não vai para o save: um carro guardado na garagem volta liso, a menos que isso seja feito à parte.
+- Motos, barcos e helicópteros têm outro caminho de dano e ficam para depois.
