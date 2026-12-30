@@ -3,6 +3,8 @@
 #include <cstdio>
 
 using namespace lcs::game::dents;
+namespace gore = lcs::game::gore;
+using gore::length;
 
 static int g_failed = 0;
 static void check(bool ok, const char* what) {
@@ -34,17 +36,41 @@ int main() {
     check(!add(dents, {{-0.9f, 0.1f, 0}, {1, 0, 0}, 0.4f, 0.6f}) && add(dents, {{0, 2.3f, 0}, {0, -1, 0}, 0.1f, 0.6f}),
           "says whether something changed");
 
-    // The metal never folds: along the push, points keep their order.
+    // A wall presses the whole front to one plane; a post makes a V; half a front stays as it was.
+    const Dent wall{{0.2f, 2.3f, 0}, {0, -1, 0}, 0.4f, 0.4f, -1.2f, 0.8f, -0.4f, 0.6f};
+    const auto front = [&](float x) { return moved(dents, {x, 2.3f, -0.2f}).y; };
+    dents = {wall};
+    float least = 9, most = -9;
+    for (float x = -0.9f; x <= 0.9f; x += 0.05f) least = std::min(least, front(x)), most = std::max(most, front(x));
+    check(most < 2.0f && most - least < 0.13f, "a wall leaves the front flat");
+    dents = {{{0, 2.3f, 0}, {0, -1, 0}, 0.4f, 0.4f, -0.1f, 0.1f, -0.4f, 0.6f}};
+    check(front(0) < 2.0f && front(0.6f) == 2.3f, "a post goes in where it stands");
+    dents = {{{0.5f, 2.3f, 0}, {0, -1, 0}, 0.4f, 0.4f, -0.4f, 0.5f, -0.4f, 0.6f}};
+    check(front(0.7f) < 2.0f && front(-0.6f) == 2.3f, "half a front: the other half stays");
+    check(moved({wall}, {0, 0.4f, 0}).y == 0.4f, "the people behind the front stay clear");
+    check(moved({wall}, {0, 1.6f, 0.3f}).z > 0.33f && moved({wall}, {0, 0.4f, 1.0f}).z == 1.0f, "the bonnet buckles, the roof does not");
+
     dents.clear();
-    for (int i = 0; i < 9; ++i) add(dents, {{0, 2, 0}, {0, -1, 0}, 0.4f, 0.3f});
-    float last = -9;
-    bool order = true;
-    for (float y = 0; y < 3.5f; y += 0.01f) {
-        const float now = moved(dents, {0, y, 0}).y;
-        order = order && now >= last - 1e-4f;
-        last = now;
-    }
-    check(order, "the metal does not fold");
+    for (float x : {-0.8f, 0.8f}) add(dents, {{x, 2.3f, 0}, {0, -1, 0}, 0.2f, 0.4f, -0.9f - x, 0.9f - x, -0.4f, 0.6f});
+    check(dents.size() == 1, "both ends of a bumper on one wall: one dent");
+    for (float y = 2.6f; y > 0; y -= 0.1f)
+        for (float x = -1; x < 1; x += 0.3f) check(touches(wall, {x, y, 0}, {x + 0.1f, y, 0.1f}) || length(moved({wall}, {x, y, 0}) - Vec{x, y, 0}) == 0, "says so of every edge it moves");
+
+    // The metal never folds: along the push, points keep their order, wherever two dents meet too.
+    for (const bool two : {false, true})
+        for (const float x : {-0.8f, -0.3f, 0.1f, 0.5f}) {
+            dents.clear();
+            for (int i = 0; i < 9; ++i) add(dents, {{0, 2, 0}, {0, -1, 0}, 0.4f, 0.3f, -0.9f, 0.9f});
+            if (two) for (int i = 0; i < 9; ++i) add(dents, {{0.6f, 2, 0}, gore::unit({-0.8f, -0.6f, 0}, {}), 0.4f, 0.4f, -0.5f, 0.5f});
+            float last = -9;
+            bool order = true;
+            for (float y = 0; y < 3.5f; y += 0.01f) {
+                const float now = moved(dents, {x, y, 0.1f}).y;
+                order = order && now >= last - 1e-3f;
+                last = now;
+            }
+            check(order, two ? "two dents do not fold" : "the metal does not fold");
+        }
     if (!g_failed) std::printf("ok\n");
     return g_failed != 0;
 }

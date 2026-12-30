@@ -1554,11 +1554,8 @@ const RenderBridge::DentedMesh* RenderBridge::dent_car_mesh(int32_t count, uint3
         const Vec ab = b - a;
         const float len2 = dot(ab, ab);
         if (len2 < 0.22f * 0.22f) return false;
-        for (const auto& d : dents) {
-            const Vec to = d.at - a, off = to - ab * std::clamp(dot(to, ab) / len2, 0.0f, 1.0f);
-            const float limit = d.radius * 1.6f;
-            if (dot(off, off) < limit * limit) return true;
-        }
+        for (const auto& d : dents)
+            if (lcs::game::dents::touches(d, a, b)) return true;
         return false;
     };
     for (int pass = 0; pass < 5; ++pass) {

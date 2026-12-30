@@ -46,7 +46,7 @@ constexpr uint64_t kGotExplosionRva = 0x8050d8ULL;    // CExplosion::AddExplosio
 constexpr uint64_t kGotFixRva = 0x804e18ULL;          // CAutomobile::Fix
 
 lcs::cpu::DynarmicCore* g_cpu = nullptr;
-uint64_t g_collision = 0, g_collision_alt = 0, g_pool = 0, g_view_offset = 0;
+uint64_t g_collision = 0, g_collision_alt = 0, g_pool = 0, g_view_offset = 0, g_models = 0; // CModelInfo::ms_modelInfoPtrs
 bool g_test = false;
 
 template <class T> T& at(uint64_t address) { return *reinterpret_cast<T*>(address); }
@@ -54,6 +54,7 @@ template <class T> T& at(uint64_t address) { return *reinterpret_cast<T*>(addres
 std::unordered_map<uint64_t, std::shared_ptr<const Body>> g_cars; // game thread only; a new car at the address starts without
 uint64_t g_versions = 0, g_ever = 0;
 
+constexpr uint64_t kModelIndex = 0x7c; // CEntity
 constexpr uint32_t kDraws = 8192; // several frames of dented cars; the numbers are exact as floats
 constexpr uint32_t kFirst = 1024; // other draws have 0 or 1 there
 std::mutex g_draws_mutex;
@@ -77,6 +78,22 @@ void dent(uint64_t car, Dent hit) {
 Vec row(uint64_t car, int i) { return {at<float>(car + 0x10 + i * 16), at<float>(car + 0x14 + i * 16), at<float>(car + 0x18 + i * 16)}; }
 Vec into(uint64_t car, Vec v) { return {dot(v, row(car, 0)), dot(v, row(car, 1)), dot(v, row(car, 2))}; }
 
+// How far the box round an entity reaches, across a push into the car, from the place that was hit.
+void span_of(uint64_t car, uint64_t entity, const Dent& hit, float (&low)[2], float (&high)[2]) {
+    const uint64_t models = at<uint64_t>(g_models), model = models ? at<uint64_t>(models + at<int16_t>(entity + kModelIndex) * 8ull) : 0;
+    const uint64_t shape = model ? at<uint64_t>(model + 0x30) : 0; // CColModel: a sphere, then the box
+    low[0] = low[1] = high[0] = high[1] = 0;
+    if (!shape) return;
+    const float* box = &at<float>(shape + 0x10);
+    const Across a = across(hit.push);
+    for (int i = 0; i < 8; ++i) {
+        const Vec corner = row(entity, 0) * box[i & 1 ? 4 : 0] + row(entity, 1) * box[i & 2 ? 5 : 1] + row(entity, 2) * box[i & 4 ? 6 : 2] + row(entity, 3);
+        const Vec from = into(car, corner - row(car, 3)) - hit.at;
+        const float to[2] = {dot(from, a.side), dot(from, a.up)};
+        for (int k = 0; k < 2; ++k) low[k] = std::min(low[k], to[k]), high[k] = std::max(high[k], to[k]);
+    }
+}
+
 void on_hit(uint64_t car, uint64_t other, uint64_t point, float impulse) {
     if (!is_car(car) || (at<uint8_t>(car + 0x5b) & 0x10) /* proof against collisions */) return;
     const float mass = at<float>(car + 0xf0), speed = mass > 0 ? impulse / mass * 50.0f : 0.0f; // m/s the crash took
@@ -85,11 +102,22 @@ void on_hit(uint64_t car, uint64_t other, uint64_t point, float impulse) {
     Vec push = gore::unit(into(car, {at<float>(point + 0x14), at<float>(point + 0x18), at<float>(point + 0x1c)}), {0, 1, 0});
     if (dot(push, where) > 0) push = push * -1.0f; // always into the car
     if (gore::length(where) > 12.0f || push.z > 0.7f) return; // a landing: the suspension's matter
+    // The game's cars are spheres under their boxes: what meets a wall below the middle of one seems to push down.
+    if (std::fabs(push.z) < 0.6f) push = gore::unit({push.x, push.y, 0}, push);
     const uint32_t kind = other ? at<uint32_t>(other + 0x58) >> 1 & 7 : 1;
-    Dent hit{where, push, std::min(0.4f, (speed - 1.5f) * 0.03f), kind == 1 ? 0.75f : kind == 3 ? 0.3f : 0.55f};
+    // A lorry's frame is stronger than a car's.
+    const float strength = std::clamp(std::pow(mass / 1500.0f, 0.35f), 0.8f, 1.6f);
+    Dent hit{where, push, std::min(0.5f, (speed - 1.2f) * 0.035f / strength), kind == 3 ? 0.3f : 0.4f};
+    if (other && kind != 3) { // as wide as the two of them meet
+        float low[2], high[2], own_low[2], own_high[2];
+        span_of(car, other, hit, low, high);
+        span_of(car, car, hit, own_low, own_high);
+        hit.left = std::max(low[0], own_low[0]), hit.right = std::min(high[0], own_high[0]);
+        hit.down = std::max(low[1], own_low[1]), hit.up = std::min(high[1], own_high[1]);
+    }
     dent(car, hit);
-    if (g_test && g_cars.count(car)) std::printf("[Dents] %.1f m/s at %.2f %.2f %.2f way %.2f %.2f %.2f by kind %u: %.2f m, %zu dents\n", speed, where.x, where.y, where.z,
-                            push.x, push.y, push.z, kind, hit.depth, g_cars[car]->dents.size());
+    if (g_test && g_cars.count(car)) std::printf("[Dents] %.1f m/s at %.2f %.2f %.2f way %.2f %.2f %.2f by kind %u: %.2f m, span %.2f %.2f, %.2f %.2f, %zu dents\n", speed, where.x, where.y, where.z,
+                            push.x, push.y, push.z, kind, hit.depth, hit.left, hit.right, hit.down, hit.up, g_cars[car]->dents.size());
 }
 
 bool on() { return lcs::settings::get().car_dents != 0; }
@@ -138,17 +166,31 @@ void on_explosion(const uint64_t* a) {
     }
 }
 
-// LCS_DIAG_DENT=1: a dent in the front corner, one in the side and one in the back of the first car drawn.
+// LCS_DIAG_DENT=1: a dent in the front corner, one in the side and one in the back of the first car drawn. 3: its front in a wall,
+// 4: in a post, 5: half of it in a wall, 6: its side in a lorry's front.
 void test_dents(uint64_t car) {
     static bool s_done = false;
     if (std::exchange(s_done, true)) return;
+    if (const int kind = std::atoi(std::getenv("LCS_DIAG_DENT")); kind >= 3) {
+        const uint64_t models = at<uint64_t>(g_models), shape = at<uint64_t>(at<uint64_t>(models + at<int16_t>(car + kModelIndex) * 8ull) + 0x30);
+        Dent hit{{0, at<float>(shape + 0x20), -0.1f}, {0, -1, 0}, 0.5f, 0.4f};
+        if (kind == 6) hit.at = {at<float>(shape + 0x1c), 0.3f, 0}, hit.push = {-1, 0, 0};
+        float low[2], high[2];
+        span_of(car, car, hit, low, high);
+        hit.left = low[0], hit.right = high[0], hit.down = low[1], hit.up = high[1];
+        if (kind == 4) hit.left = -0.12f, hit.right = 0.12f;
+        if (kind == 5) hit.left = 0;
+        if (kind == 6) hit.left = -1, hit.right = 1;
+        dent(car, hit);
+        return;
+    }
     dent(car, {{0.7f, 2.2f, 0.0f}, gore::unit({-0.3f, -1.0f, 0.0f}, {}), 0.45f, 0.75f});
     dent(car, {{-0.95f, 0.0f, 0.0f}, {1, 0, 0}, 0.3f, 0.6f});
     dent(car, {{0.0f, -2.3f, 0.1f}, {0, 1, 0}, 0.4f, 0.6f});
 }
 
 uint64_t on_render(const uint64_t* a) { // the number of this draw, as a float's bits
-    static const bool s_put = g_test && std::atoi(std::getenv("LCS_DIAG_DENT")) == 1;
+    static const bool s_put = g_test && std::atoi(std::getenv("LCS_DIAG_DENT")) != 2;
     if (!on() || !is_car(a[0])) return 0;
     if (s_put) test_dents(a[0]);
     const auto car = g_cars.find(a[0]);
@@ -230,6 +272,7 @@ void install_car_dents(const lcs::cpu::ElfImage& image_game, lcs::cpu::DynarmicC
     g_test = std::getenv("LCS_DIAG_DENT") != nullptr;
     g_pool = image_game.find_symbol("_ZN6CPools15ms_pVehiclePoolE");
     g_view_offset = at<uint64_t>(bias + kGotViewOffsetRva);
+    g_models = at<uint64_t>(bias + 0x7f8fb0ULL);
     g_collision = image_game.find_symbol("_ZN9CPhysical14ApplyCollisionEPS_R9CColPointRfS3_");
     g_collision_alt = image_game.find_symbol("_ZN9CPhysical17ApplyCollisionAltEP7CEntityR9CColPointRfR7CVectorS6_");
     const uint64_t batch = at<uint64_t>(bias + kGotFreeBatchRva); // the port's own, by now
