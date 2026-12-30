@@ -82,12 +82,18 @@ int main() {
     // Wheels: a hard blow reaches them, a light one does not.
     Vec way;
     const Vec wheel{-0.8f, 1.4f, -0.3f};
-    check(wheel_hit({{{-1, 1.4f, 0}, {1, 0, 0}, 0.4f, 0.4f, -0.5f, 0.5f, -0.4f, 0.4f, 30}}, wheel, way) > 0 && way.x == 1, "a wheel hit from the side");
-    check(wheel_hit({{{-1, 1.4f, 0}, {1, 0, 0}, 0.1f, 0.4f, -0.5f, 0.5f, -0.4f, 0.4f, 30}}, wheel, way) == 0, "a scratch spares the wheel");
-    check(wheel_hit({{{1, -1.4f, 0}, {-1, 0, 0}, 0.4f, 0.4f, -0.5f, 0.5f, -0.4f, 0.4f, 30}}, wheel, way) == 0, "the other side's wheel is spared");
+    check(wheel_hit({{{-1, 1.4f, 0}, {1, 0, 0}, 0.4f, 0.4f, -0.5f, 0.5f, -0.4f, 0.4f, 30, 0.4f}}, wheel, way) > 0 && way.x == 1, "a wheel hit from the side");
+    check(wheel_hit({{{-1, 1.4f, 0}, {1, 0, 0}, 0.1f, 0.4f, -0.5f, 0.5f, -0.4f, 0.4f, 30, 0.1f}}, wheel, way) == 0, "a scratch spares the wheel");
+    check(wheel_hit({{{1, -1.4f, 0}, {-1, 0, 0}, 0.4f, 0.4f, -0.5f, 0.5f, -0.4f, 0.4f, 30, 0.4f}}, wheel, way) == 0, "the other side's wheel is spared");
     dents.clear();
     for (int i = 0; i < 20; ++i) add(dents, {{-1, 1.4f, 0}, {1, 0, 0}, 0.4f, 0.4f, -0.5f, 0.5f, -0.4f, 0.4f, 20});
     check(wheel_hit(dents, wheel, way) == 0, "slower crashes never burst a tyre, however many");
+    dents.clear();
+    add(dents, {{-1, 1.4f, 0}, {1, 0, 0}, 0.1f, 0.4f, -0.5f, 0.5f, -0.4f, 0.4f, 30});
+    for (int i = 0; i < 20; ++i) add(dents, {{-1, 1.4f, 0}, {1, 0, 0}, 0.4f, 0.4f, -0.5f, 0.5f, -0.4f, 0.4f, 20});
+    check(dents.size() == 1 && wheel_hit(dents, wheel, way) == 0, "nor after a fast one that spared the wheel");
+    add(dents, {{-1, 1.4f, 0}, {1, 0, 0}, 0.4f, 0.4f, -0.5f, 0.5f, -0.4f, 0.4f, 30});
+    check(wheel_hit(dents, wheel, way) > 0, "a fast one that reaches it does");
 
     if (!g_failed) std::printf("ok\n");
     return g_failed != 0;

@@ -18,7 +18,8 @@ struct Dent {
     float radius = 0; // metres: how far across it fades beyond the span
     // What hit it, across the push, from `at` (see Across): a wall presses the whole front flat, a post only its own width.
     float left = 0, right = 0, down = 0, up = 0;
-    float speed = 0; // m/s the hardest single hit took from the car
+    float speed = 0; // m/s the hit took from the car
+    float hard = 0;  // how deep it was after the last hit hard enough for the wheels (kWheelSpeed)
 };
 
 inline float smooth(float t) {
@@ -40,6 +41,9 @@ inline constexpr float kDeepest = 0.65f;
 inline constexpr float kMarkRadius = 0.2f; // narrower than this it is a mark
 inline constexpr size_t kMostMarks = 16;
 inline bool is_mark(const Dent& d) { return d.radius < kMarkRadius; }
+
+// Only a crash this hard, 90 km/h into a wall, bends a wheel and bursts its tyre; light ones never do, nor deepen a hard one to it.
+inline constexpr float kWheelSpeed = 25.0f;
 
 // Between the axles people sit, and the frame holds.
 inline float deepest_at(Vec at) { return 0.26f + (kDeepest - 0.26f) * smooth((std::fabs(at.y) - 0.9f) / 0.45f); }
@@ -78,7 +82,7 @@ inline bool add(std::vector<Dent>& dents, Dent hit) {
     }
     const float most = deepest_at(closest->at), before = closest->depth;
     closest->depth = std::min(most, closest->depth + hit.depth * std::max(0.0f, 1.0f - closest->depth / most));
-    closest->speed = std::max(closest->speed, hit.speed);
+    if (hit.speed >= kWheelSpeed) closest->hard = closest->depth;
     closest->radius = std::max({closest->radius, hit.radius, closest->depth * 1.1f});
     return closest->depth - before > 0.005f;
 }
@@ -190,13 +194,12 @@ inline Vec unmoved(const std::vector<Dent>& dents, Vec p) {
     return from;
 }
 
-// Only one crash this hard, 90 km/h into a wall, bends a wheel and bursts its tyre; many light ones never do.
-inline constexpr float kWheelSpeed = 25.0f;
 // How far a wheel was pushed over what it stands: 0 not at all, 1 a lot. The way of the push goes in `way`.
 inline float wheel_hit(const std::vector<Dent>& dents, Vec wheel, Vec& way) {
     float most = 0;
-    for (const Dent& d : dents) {
-        if (is_mark(d) || d.speed < kWheelSpeed || std::fabs(d.push.z) > 0.6f) continue;
+    for (Dent d : dents) {
+        if (is_mark(d) || d.hard <= 0 || std::fabs(d.push.z) > 0.6f) continue;
+        d.depth = d.hard;
         Vec face = wheel - d.push * 0.3f;
         face.z = std::clamp(face.z, d.at.z + d.down, std::max(d.at.z + d.down, d.at.z + d.up));
         const float by = d.depth * reach(d, face), enough = std::fabs(d.push.x) > 0.7f ? 0.17f : 0.08f;

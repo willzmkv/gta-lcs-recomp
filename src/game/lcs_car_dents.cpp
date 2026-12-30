@@ -60,6 +60,7 @@ lcs::cpu::DynarmicCore* g_cpu = nullptr;
 uint64_t g_collision = 0, g_collision_alt = 0, g_pool = 0, g_view_offset = 0, g_models = 0; // CModelInfo::ms_modelInfoPtrs
 uint64_t g_remove_planes = 0, g_burst = 0, g_touched = 0; // CCollision::RemoveTrianglePlanes, CAutomobile::BurstTyre, gaTempSphereColPoints
 uint64_t g_get_door = 0, g_set_door = 0, g_door = 0, g_get_panel = 0, g_set_panel = 0, g_panel = 0, g_bumper = 0, g_get_wheel = 0;
+uint64_t g_find_player = 0, g_find_vehicle = 0, g_moved = 0; // for the tests
 uint32_t* g_dented = nullptr; // how many cars have dents, for the stubs
 bool g_test = false;
 
@@ -383,7 +384,34 @@ uint64_t on_line(const uint64_t* a) { // (line, matrix, model, ...)
 
 // LCS_DIAG_DENT=1: a dent in the front corner, one in the side and one in the back of the first car drawn. 3: its front in a wall,
 // 4: in a post, 5: half of it in a wall, 6: its side in a lorry's front, 7: shots and two blows on its side, 8: a wall, fast enough for the wheels.
+// 9: the player's car goes on at 126 km/h once it has reached 40. 10: a car is kept side on before the player on foot, to be struck.
+void test_player(uint64_t car, int kind) {
+    if (kind == 9) {
+        static bool s_done = false;
+        float* v = &at<float>(car + 0x90); // units per 1/50 s
+        const float speed = gore::length({v[0], v[1], v[2]}) * 50.0f;
+        if (s_done || car != g_cpu->call_nested(g_find_vehicle, {}) || speed < 11.0f) return;
+        s_done = true;
+        const Vec way = row(car, 1) * (35.0f / 50.0f);
+        v[0] = way.x, v[1] = way.y, v[2] = way.z;
+        return;
+    }
+    static uint64_t s_car = 0;
+    const uint64_t ped = g_cpu->call_nested(g_find_player, {}), shape = shape_of(car);
+    if (!s_car && at<int16_t>(car + kModelIndex) == 152) s_car = car; // the Kuruma of LCS_DIAG_TYRES=1
+    if (!ped || !shape || car != s_car) return;
+    const Vec front = gore::unit({at<float>(ped + 0x20), at<float>(ped + 0x24), 0}, {0, 1, 0}), at_ped = row(ped, 3);
+    const Vec place = at_ped + front * (at<float>(shape + 0x20) + (g_cars.count(car) ? 2.0f : 0.55f)); // struck: away, to be seen
+    float* m = &at<float>(car + 0x10);
+    const float turned[] = {front.x, front.y, 0, m[3], -front.y, front.x, 0, m[7], 0, 0, 1, m[11], place.x, place.y, at_ped.z - 0.4f};
+    std::memcpy(m, turned, sizeof(turned));
+    std::memset(&at<float>(car + 0x90), 0, 12);
+    std::memset(&at<float>(car + 0xa0), 0, 12);
+    g_cpu->call_nested(g_moved, {car});
+}
+
 void test_dents(uint64_t car) {
+    if (const int kind = std::atoi(std::getenv("LCS_DIAG_DENT")); kind >= 9) return test_player(car, kind);
     static bool s_done = false;
     if (std::exchange(s_done, true)) return;
     if (const int kind = std::atoi(std::getenv("LCS_DIAG_DENT")); kind >= 3) {
@@ -404,6 +432,7 @@ void test_dents(uint64_t car) {
         if (kind == 5) hit.left = 0;
         if (kind == 6) hit.left = -1, hit.right = 1;
         dent(car, hit);
+        if (kind == 8) dent(car, hit); // both ends of the bumper
         return;
     }
     dent(car, {{0.7f, 2.2f, 0.0f}, gore::unit({-0.3f, -1.0f, 0.0f}, {}), 0.45f, 0.75f});
@@ -556,6 +585,9 @@ void install_car_dents(const lcs::cpu::ElfImage& image_game, lcs::cpu::DynarmicC
     const uint64_t render = at<uint64_t>(bias + kGotEntityRenderRva); // the game's, or the dismemberment's before it
     g_remove_planes = image_game.find_symbol("_ZN10CCollision20RemoveTrianglePlanesEP9CColModel");
     g_burst = image_game.find_symbol("_ZN11CAutomobile9BurstTyreEhb");
+    g_find_player = image_game.find_symbol("_Z13FindPlayerPedv");
+    g_find_vehicle = image_game.find_symbol("_Z17FindPlayerVehiclev");
+    g_moved = image_game.find_symbol("_ZN9CPhysical12RemoveAndAddEv");
     g_touched = image_game.find_symbol("gaTempSphereColPoints");
     g_get_door = image_game.find_symbol("_ZN14CDamageManager13GetDoorStatusEi");
     g_set_door = image_game.find_symbol("_ZN14CDamageManager13SetDoorStatusEij");
