@@ -34,7 +34,7 @@ PASSO A PASSO
 NO LINUX
 
 Baixe o .AppImage, permita que ele seja executado (propriedades do arquivo, ou chmod +x) e abra-o. Precisa de um
-sistema de 2024 ou mais novo (glibc 2.38), Python 3 e placa de vídeo com Vulkan 1.3; os passos 3 a 6 são os mesmos. O
+sistema de 2024 ou mais novo (glibc 2.39), Python 3 e placa de vídeo com Vulkan 1.3; os passos 3 a 6 são os mesmos. O
 compilador vem dos pacotes da sua distribuição: o launcher os instala com a sua senha. O jogo é montado em
 ~/.local/share/LCSRecomp/install. Para ver os vídeos do jogo, tenha o ffmpeg instalado.
 
