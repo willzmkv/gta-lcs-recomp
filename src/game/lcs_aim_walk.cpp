@@ -201,8 +201,10 @@ void draw_health() {
         g_cpu->call_nested_f(g_polygon, {reinterpret_cast<uint64_t>(rgba)}, {x - wide * unit, y + top * unit, x + wide * unit, y + top * unit, x, y + tip * unit, x, y + tip * unit});
     };
     const auto red = static_cast<uint32_t>(255 * std::min(1.0f, 2 * (1 - health))), green = static_cast<uint32_t>(255 * std::min(1.0f, 2 * health));
-    arrow(11.5f, -9.0f, 9.0f, 0xb0000000u);
-    arrow(8.0f, -7.0f, 5.5f, 0xf0000000u | green << 8 | red);
+    constexpr float kHalf = 7.5f, kTall = 14.0f, kTop = -10.0f, kEdge = 1.25f; // the outline is as thick on every side
+    const float side = std::hypot(kHalf, kTall);
+    arrow(kHalf + kEdge * (side + kHalf) / kTall, kTop - kEdge, kTop + kTall + kEdge * side / kHalf, 0xb0000000u);
+    arrow(kHalf, kTop, kTop + kTall, 0xf0000000u | green << 8 | red);
     state(10, 0), state(6, 1), state(4, 1);
 }
 
