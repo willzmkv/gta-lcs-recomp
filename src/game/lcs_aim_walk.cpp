@@ -264,7 +264,11 @@ void pose_walk(float* m, const gore::Skeleton& s, float heading, const float* pl
     const Vec side = aimed(was(chest).at);
     const float after = std::clamp(std::remainder(std::atan2(side.y, side.x) - square, 2 * kPi), -kAside, kAside);
     // To the sides the clips lean over and, without the aiming clip's hips, turn a little too far or too short.
-    const float legs = g_walk.turn - part * (g_walk.group == kLeft ? 0.35f : g_walk.group == kRight ? 0.15f : 0.0f), hips = legs * 0.6f, back = (after - before) * part, middle = (hips + back) / 2;
+    const float legs = g_walk.turn - part * (g_walk.group == kLeft ? 0.35f : g_walk.group == kRight ? 0.15f : 0.0f), hips = legs * 0.6f, back = (after - before) * part;
+    // The spine half way between the hips and the chest, wherever the clips had it: neither joint takes all of the turn.
+    const auto yaw = [&](int i) { return facing(old.data() + i * 16); };
+    const float low = yaw(pelvis) + hips, over = std::remainder(yaw(chest) + back - low, 2 * kPi);
+    const float middle = std::remainder(low + over / 2 - yaw(spine), 2 * kPi);
     const auto under = [&](int i, int tag) { const int root = s.index(tag); return root >= 0 && s.under(i, root); };
     for (int i = 0; i < s.count; ++i) {
         const int parent = s.parent[i], tag = s.id[i];
@@ -314,6 +318,17 @@ void test_target(uint64_t pool, uint64_t player, uint64_t aimed, float x, float 
     if (!s_on || !g_cpu) return;
     for (int i = 0; !s_ped && i < at<int32_t>(pool + 0x10); ++i)
         if (const uint64_t p = at<uint64_t>(pool) + 0xdc0ULL * i; !(at<uint8_t>(at<uint64_t>(pool + 8) + i) & 0x80) && p != player && !at<uint8_t>(p + 0x618) && at<float>(p + 0x5a0) > 0) s_ped = p;
+    static const bool s_hits = s_on && !std::strcmp(std::getenv("LCS_DIAG_AIM_HEALTH"), "hits");
+    if (s_hits && s_ped) { // always 8 m away and well: what each shot takes from him
+        const float full = 1000, left = at<float>(s_ped + 0x5a0);
+        if (s_time > 0 && left < full) std::cout << "[AimHealth] hit: " << full - left << ", ducking " << (at<uint64_t>(player + 0x1c0) >> 36 & 1) << ", walking " << walking() << "\n";
+        s_time = 1;
+        alignas(16) const float to[4] = {x + to_x * 8, y + to_y * 8, z - 0.6f, 1};
+        g_cpu->call_nested(g_teleport, {s_ped, reinterpret_cast<uint64_t>(to)});
+        pitch = std::atan2(at<float>(s_ped + 0x48) + 0.2f - z, 8.0f);
+        at<float>(s_ped + 0x5a0) = full;
+        return;
+    }
     const auto step = static_cast<size_t>(s_time / 0.45f);
     if (!s_ped || step >= std::size(kCases)) return;
     s_time += at<float>(g_time_step) / 50.0f;
