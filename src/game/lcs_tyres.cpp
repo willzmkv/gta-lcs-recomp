@@ -9,6 +9,7 @@
 #include "cpu/callbacks.h"
 #include "cpu/dynarmic_core.h"
 #include "cpu/elf_loader.h"
+#include "game/lcs_car_dents.h"
 #include "game/lcs_gore.h"
 #include "game/lcs_vehicle_shots.h"
 #include "game/near_stub_page.h"
@@ -121,6 +122,7 @@ uint64_t on_pellet(const uint64_t*) {
     if (!entity || (at<uint32_t>(entity + 0x58) & 0xe) != 4) return 0; // a vehicle
     const uint8_t piece = at<uint8_t>(g_line[1] + 0x27);
     if (g_test.on) std::cout << "[Tyres] piece " << static_cast<int>(piece) << "\n";
+    dent_by_pellet(entity, g_line[1], &at<float>(g_line[4]));
     vehicle_shots::through_glass(entity, &at<float>(g_line[4]), &at<float>(g_line[5]));
     if (piece >= 13 && piece <= 16) g_cpu->call_nested(at<uint64_t>(at<uint64_t>(entity) + 0x128), {entity, piece, 1}); // BurstTyre
     return 0;
