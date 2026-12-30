@@ -75,6 +75,7 @@ private:
     bool m_in_cutscene = false;
     bool m_in_vehicle = false;
     bool m_active = false;
+    bool m_weapon_asked = true, m_no_weapon = false; // ProcessPlayerWeapon ran since the last ProcessControl; it did not
     bool m_mouse_look_mode = true;
     bool m_zelda_suspended_free_aim = false;
     bool m_forced_mouse_3rd = false;
@@ -131,6 +132,7 @@ private:
     uint64_t get_active_cam() const;
     bool is_player_on_foot_with_gun(uint64_t ped) const;
     void react_aimed_ped(uint64_t player);
+    void watch_aim(uint64_t ped);
     uint64_t m_aimed_ped = 0;
 
     // The camera behind Toni or his vehicle, kept clear of walls (camera_boom.h). False when it is not one of those.

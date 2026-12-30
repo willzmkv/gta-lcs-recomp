@@ -105,6 +105,17 @@ Correr, pular ou entrar num carro levanta. A tecla C deixou de olhar para trás 
   mira automática ficam como eram. A sniper usa um projétil próprio e não depende disso.
 - Pedestre fora da tela pode ter os ossos longe de onde está, e aí nenhuma bala o atinge. Das 55 pessoas na tela (de 120 a 200 m)
   conferidas com `LCS_DIAG_TYRES=people`, nenhuma escapou de todas as linhas; 5 escaparam de alguma.
+- Mira travada (29/12), em `lcs_free_aim.cpp`. Duas causas, achadas com `LCS_DIAG_CROUCH=26:z`: pulando, caindo ou derrubado, o jogo não
+  chama `ProcessPlayerWeapon`, a mira girava sozinha e a câmera ficava parada; e correndo com o botão de correr o jogo não mira. Agora a
+  mira sai até o personagem poder atirar de novo, e mirar vence correr.
+- Tiros em veículos (29/12), em `src/game/lcs_vehicle_shots.cpp`:
+  - Helicóptero cai com mais de 500 pontos, e o jogo somava 4 por bala, de qualquer arma. A do jogador soma o dano da arma (20 a 100):
+    21 tiros de pistola, 13 de fuzil.
+  - `CWeapon::CheckForShootingVehicleOccupant` só roda sem alvo, e o ponto da mira livre conta como alvo. Agora a bala do jogador
+    procura a cabeça de motorista e passageiros, quebra o vidro e mata. O corpo fica no banco, sem vida e sem cabeça (com o
+    desmembramento ligado); o jogo o arrastaria para fora ou apagaria.
+  - Limites: só carros. Os vidros laterais não são peças separadas no modelo: caem cacos com som, mas o vidro continua desenhado. Ao
+    roubar o carro, o corpo é puxado com a animação de gente viva, fica uns 3 s em pé e cai. Entrando pela porta do passageiro, ele some.
 - Classic AXIS (mod de III e VC), código público lido em 29/12 (sem licença: só estudo, nada copiado). O que faltava aqui e entrou,
   em `src/game/lcs_aim_walk.cpp`: andar para todos os lados na mira livre e a seta de vida sobre a cabeça de quem está na mira.
   - Os passos são do próprio LCS: grupos de animação 0x36 a 0x38 (costas, esquerda, direita), que o jogo não usa. O jogo continua

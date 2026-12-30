@@ -77,6 +77,7 @@ constexpr uint64_t kCamActiveCamOffset    = 0x8fULL;   // uint8_t active cam ind
 constexpr uint64_t kCamArrayOffset        = 0x1a0ULL;  // CCam Cams[2]
 constexpr uint64_t kCamStride             = 0x298ULL;
 constexpr uint64_t kCamResetStaticsOffset = 0x1aULL;   // uint8_t m_bResetStatics (instant camera aim follow)
+constexpr uint64_t kGotGetSprint          = 0x802fd8ULL;
 constexpr uint64_t kCamModeOffset         = 0x1cULL;   // int16_t m_nMode (4 = FollowPed, 11 = AimWeapon)
 constexpr uint64_t kCamCarLookDirOffset   = 0x38ULL;   // uint32_t direction (3 = behind, 0/1/2 = look back/L/R)
 constexpr uint64_t kCamVertAngleOffset    = 0xbcULL;   // float vertical pitch angle
@@ -129,7 +130,7 @@ uint64_t LCSFreeAim::get_active_cam() const {
 }
 
 bool LCSFreeAim::is_player_on_foot_with_gun(uint64_t ped) const {
-    if (!ped) return false;
+    if (!ped || m_no_weapon) return false;
     if (*reinterpret_cast<const uint8_t*>(ped + kPedInVehicleFlag) != 0) return false;
     const int8_t slot = *reinterpret_cast<const int8_t*>(ped + kPedCurWeaponSlot);
     // Slots 3..7: Handgun, Shotgun, SMG, Rifle, Heavy (excludes 0..2 fists/melee/thrown and 8 sniper/RPG).
@@ -366,6 +367,34 @@ void LCSFreeAim::update_frame_input(bool enabled,
 // and then target->ReactToPointGun(aimer) for its m_pPointGunAt (+0x7d0), which free aim keeps on its
 // dummy - so no ped ever reacted. The ped the reticle's line passes through (within 0.6 m of its
 // body, nearest first, up to 40 m) gets the same two calls.
+// LCS_DIAG_AIM_STUCK: the right stick turns the aim all the time; writes when, with the aim held, neither it nor the camera
+// has turned for 0.2 s ([AimStuck]).
+void LCSFreeAim::watch_aim(uint64_t ped) {
+    static const bool s_on = std::getenv("LCS_DIAG_AIM_STUCK") != nullptr;
+    if (!s_on) return;
+    static float s_yaw = 0, s_seen = 0, s_still = 0, s_unseen = 0;
+    static bool s_told = false;
+    m_stick_rx = 0.35f;
+    CameraBlend::View view{};
+    static float s_left = 0; // let go, and aiming still
+    const uint64_t cam = get_active_cam();
+    const bool aiming_camera = cam && *reinterpret_cast<const int16_t*>(cam + kCamModeOffset) == 11;
+    const bool wants = m_want_aim && is_player_on_foot_with_gun(ped) && drawn_view(ped, view);
+    s_left = !m_want_aim && (m_active || aiming_camera || *reinterpret_cast<const uint8_t*>(ped + kPedFreeAimActive)) ? s_left + m_dt_sec : 0;
+    s_still = wants && m_yaw == s_yaw ? s_still + m_dt_sec : 0;
+    s_unseen = wants && std::fabs(wrap_pi(view.yaw - s_seen)) < 1e-5f ? s_unseen + m_dt_sec : 0;
+    s_yaw = m_yaw, s_seen = view.yaw;
+    const bool stuck = s_still > 0.2f || s_unseen > 0.2f || s_left > 0.5f;
+    if (stuck != s_told)
+        std::cout << "[AimStuck] " << (stuck ? "stuck" : "turns again") << ": aim still " << s_still << " s, camera still " << s_unseen << " s, let go " << s_left << " s ago, active " << m_active
+                  << ", ped's flag " << int(*reinterpret_cast<const uint8_t*>(ped + kPedFreeAimActive)) << ", state " << *reinterpret_cast<const uint32_t*>(ped + kPedPedStateOffset)
+                  << ", move state " << *reinterpret_cast<const uint32_t*>(ped + 0x3e4) << ", ducking " << (*reinterpret_cast<const uint64_t*>(ped + 0x1c0) >> 36 & 1)
+                  << ", weapon " << *reinterpret_cast<const uint32_t*>(ped + kPedWeaponsOffset + *reinterpret_cast<const uint8_t*>(ped + kPedCurWeaponSlot) * kPedWeaponStride)
+                  << ", camera mode " << (cam ? *reinterpret_cast<const int16_t*>(cam + kCamModeOffset) : -1) << ", wanted camera " << *reinterpret_cast<const uint16_t*>(m_the_camera + 0x984) << ", its target " << std::hex << *reinterpret_cast<const uint64_t*>(ped + kPedTargetEntity) << ", there " << std::dec
+                  << int(*reinterpret_cast<const uint8_t*>(*reinterpret_cast<const uint64_t*>(ped + kPedFreeAimDummy) + 0x618)) << " " << *reinterpret_cast<const uint32_t*>(*reinterpret_cast<const uint64_t*>(ped + kPedFreeAimDummy) + 0x3dc) << ", aim " << m_yaw << ", camera " << view.yaw << "\n" << std::flush;
+    s_told = stuck;
+}
+
 void LCSFreeAim::react_aimed_ped(uint64_t player) {
     const uint64_t last = std::exchange(m_aimed_ped, 0);
     if (!m_cpu || !m_fn_can_see_entity || !m_fn_react_point_gun || !player) return;
@@ -820,6 +849,7 @@ bool LCSFreeAim::install(const lcs::cpu::ElfImage& image_game, lcs::cpu::Dynarmi
     install_pre_post(kGotProcessWeapon, "_ZN10CPlayerPed19ProcessPlayerWeaponEP4CPad",
         "__aim_weap_pre",
         [this, exit_free_aim](const uint64_t* args) -> uint64_t {
+            if (args[0] == get_player_ped()) m_weapon_asked = true, m_no_weapon = false;
             if (!m_zelda_suspended_free_aim) return 0;
             m_zelda_suspended_free_aim = false;
             const uint64_t ped = args[0];
@@ -912,12 +942,21 @@ bool LCSFreeAim::install(const lcs::cpu::ElfImage& image_game, lcs::cpu::Dynarmi
         cursor = (cursor + 15) & ~size_t(15);
     }
 
+    // 5a. CPad::GetSprint(): the game does not aim while he sprints. Asked for both, he aims.
+    install_pre_override(kGotGetSprint, "_ZN4CPad9GetSprintEv", "__aim_no_sprint",
+        [this](const uint64_t*) -> uint64_t { return m_enabled && m_want_aim && is_player_on_foot_with_gun(get_player_ped()) ? 1 : 0; });
+
     // 5b. CPlayerPed::ProcessControl(): keep player stationary and facing the reticle while Free Aim is active.
     install_pre_override(kVtblPlayerProcessCtrl, "_ZN10CPlayerPed14ProcessControlEv", "__aim_ped_ctrl",
-        [this](const uint64_t* args) -> uint64_t {
+        [this, exit_free_aim](const uint64_t* args) -> uint64_t {
             const uint64_t ped = get_player_ped();
             if (!ped || args[0] != ped) return 0;
+            // Jumping, falling or knocked over, the game asks for no weapon. The aim went on turning by itself then, the
+            // camera stood still, and at the end it jumped to where the aim had gone: until he can shoot again there is none.
+            m_no_weapon = !std::exchange(m_weapon_asked, false);
+            if (m_no_weapon && m_active) exit_free_aim(ped);
             aim_walk::frame(ped, m_enabled && m_active && m_want_aim);
+            watch_aim(ped);
             vehicle_shots::test_frame();
             if (!m_enabled || !m_active) return 0;
 
