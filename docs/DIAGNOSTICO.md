@@ -71,6 +71,7 @@ Todas são lidas por `lcs.exe` (`src/core/main.cpp`, salvo indicação).
 | `LCS_SET="chave=valor;…"` | Opções do `lcs.ini` só nesta execução |
 | `LCS_DIAG_BACKGROUND=a,b` | Finge que outra janela está em uso entre os segundos `a` e `b` (`game.background`) |
 | `LCS_DIAG_CLONE=1` | Desenha o carro mais próximo outra vez, 4 m ao lado, em vermelho (`[Clone]`) |
+| `LCS_DIAG_FIRE=1` | Loga cada tiro do jogador e o raio dele (`[Fire]`); com `LCS_DIAG_CROUCH=arma:f` (`:p`, em cliques curtos), atira andando: do quadril e mirando, em pé e agachado |
 | `LCS_DIAG_FILM=quadro,quantos[,clima]` | Grava quadros seguidos em `scratch/film_<n>.bmp`, para ver o que pisca; o clima muda 400 quadros antes |
 | `LCS_DIAG_FPS_TARGET=1` | Loga cada mudança do orçamento de `world.fps_target` (`[FpsTarget]`) |
 | `LCS_DIAG_DRIVEBY=1` | Loga a hora de cada tiro dado de um veículo (`[DriveBy]`; `enhance.driveby_rate`) |

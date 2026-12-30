@@ -1248,6 +1248,8 @@ bool LCSFreeAim::install(const lcs::cpu::ElfImage& image_game, lcs::cpu::Dynarmi
                 end[2] = new_start[2] + dir[2] * range;
 
                 ++m_shot_rays;
+                if (static const bool s_log = std::getenv("LCS_DIAG_FIRE") != nullptr; s_log)
+                    std::cout << "[Fire] ray " << range << " m, from " << new_start[0] << " " << new_start[1] << " " << new_start[2] << " to " << end[0] << " " << end[1] << " " << end[2] << "\n";
                 return m_scratch_start_va;
             });
 

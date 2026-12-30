@@ -164,18 +164,6 @@ void hold_legs(uint64_t ped) {
     g_held.clear();
 }
 
-// Where the hand that shoots went: the game shoots from where the weapon was before it.
-struct {
-    bool on = false;
-    Vec axis{0, 0, 1}, was, now; // the turn of the arms; the hand, from the ped's place
-    float angle = 0;
-} g_hand;
-void move_muzzle(uint64_t ped, float* p) {
-    const Vec place{at<float>(ped + 0x40), at<float>(ped + 0x44), at<float>(ped + 0x48)};
-    const Vec v = place + g_hand.now + gore::turned(Vec{p[0], p[1], p[2]} - place - g_hand.was, g_hand.axis, g_hand.angle);
-    p[0] = v.x, p[1] = v.y, p[2] = v.z;
-}
-
 void draw_health() {
     const uint64_t ped = LCSFreeAim::instance().aimed_ped();
     if (!ped || !lcs::settings::get().aim_health || !at<uint8_t>(g_hud) || !at<uint8_t>(g_hud_on)) return;
@@ -255,7 +243,6 @@ void move(uint64_t ped) {
 // the left hand its hold of the weapon. The legs turn to the way he walks, the hips half as much. A pistol's arm stays as it is.
 void pose_walk(float* m, const gore::Skeleton& s, float heading, const float* place) {
     using namespace pose_blend;
-    g_hand.on = false;
     const int pelvis = s.index(1), spine = s.index(2), chest = s.index(3), hand = s.index(24);
     if (!walking() || pelvis < 0 || spine < 0 || chest < 0 || hand < 0) return;
     constexpr float kAside = 0.45f; // of the chest, at most
@@ -295,7 +282,6 @@ void pose_walk(float* m, const gore::Skeleton& s, float heading, const float* pl
         }
         put(m + i * 16, b, p);
     }
-    g_hand = {true, axis, stood(hand) - origin, place_at(m + hand * 16) - origin, angle};
     const int shoulder = s.index(32), elbow = s.index(33), left = s.index(34);
     if (part <= 0 || shoulder < 0 || elbow < 0 || left < 0) return;
     const Vec from = place_at(m + shoulder * 16), bend = place_at(m + elbow * 16), to = place_at(m + left * 16);
@@ -385,8 +371,15 @@ void install_aim_walk(const lcs::cpu::ElfImage& image_game, lcs::cpu::DynarmicCo
         }),
         hle.register_function("__lcs_aim_fire", [](const uint64_t* a) -> uint64_t {
             const uint64_t weapon = a[0], ped = a[1], muzzle = a[2];
-            if (muzzle && aim_walk::walking() && g_hand.on && ped == g_cpu->call_nested(g_player, {})) move_muzzle(ped, &at<float>(muzzle));
-            return g_cpu->call_nested(g_fire, {weapon, ped, muzzle});
+            static const bool s_log = std::getenv("LCS_DIAG_FIRE") != nullptr;
+            if (!s_log || ped != g_cpu->call_nested(g_player, {})) return g_cpu->call_nested(g_fire, {weapon, ped, muzzle});
+            const int before = at<int32_t>(weapon + 0xc);
+            const uint64_t fired = g_cpu->call_nested(g_fire, {weapon, ped, muzzle});
+            std::cout << "[Fire] weapon " << at<int32_t>(weapon) << ", state " << at<uint32_t>(ped + 0x3dc) << ", ducking " << (at<uint64_t>(ped + 0x1c0) >> 36 & 1) << ", walking "
+                      << aim_walk::walking() << ", speed " << std::hypot(at<float>(ped + 0x5c0), at<float>(ped + 0x5c4)) * 50 << ", fired " << (fired & 0xff) << ", rounds " << before << " to " << at<int32_t>(weapon + 0xc);
+            if (muzzle) std::cout << ", muzzle " << at<float>(muzzle) - at<float>(ped + 0x40) << " " << at<float>(muzzle + 4) - at<float>(ped + 0x44) << " " << at<float>(muzzle + 8) - at<float>(ped + 0x48);
+            std::cout << "\n";
+            return fired;
         }),
     };
     for (size_t i = 0; i < std::size(hooks); ++i) {

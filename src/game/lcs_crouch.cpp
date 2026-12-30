@@ -133,15 +133,21 @@ bool test_held() {
         {7765, "moving 3"}, {7795, "moving 4"}, {7825, "moving 5"}, {7855, "moving 6"}, {7885, "moving 7"}, {7915, "moving 8"}, {7960, "moving 9"}, {8020, "moving 10"}, {8300, "moving 11"},
         {9000, "rest"}, {9030, "let go 1"}, {9100, "let go 2"}, {9500, "stop"},
     };
+    static constexpr Step kFiring[] = { // shoots on the way: from the hip and aiming, standing and then crouched (with LCS_DIAG_FIRE)
+        {2000, "weapon"}, {3500, "walk"}, {4490, "= hip"}, {4500, "fire"}, {5000, "hip"}, {5500, "hold"}, {6000, "= aim"}, {6010, "aim"}, {7000, "fire"}, {7500, "aimed"}, {8000, "hold"}, {8500, "rest"}, {8510, "stop"},
+        {9500, "down"}, {9600, "up"}, {10000, "= crouched hip"}, {10010, "walk"}, {11000, "fire"}, {11500, "crouched hip"}, {12000, "hold"}, {12500, "= crouched aim"}, {12510, "aim"}, {13500, "fire"}, {14000, "crouched aim"}, {14500, "rest"}, {14600, "stop"},
+    };
     static constexpr Step kHolding[] = {{2000, "weapon"}, {3000, "aim"}, {5500, "fire"}, {8500, "rest"}, {9000, "gets in"}, {9200, "gets in no more"}, {60000, "rest"}}; // LCS_DIAG_VEHICLE_SHOTS aims
     static const char* const s_vehicles = std::getenv("LCS_DIAG_VEHICLE_SHOTS");
     // Through a scope or a rocket launcher's sight, shot by shot.
     static constexpr Step kSight[] = {{2000, "weapon"}, {3000, "aim"}, {7500, "fire"}, {7700, "hold"}, {9500, "fire"}, {9700, "hold"}, {11500, "fire"}, {11700, "hold"}, {13500, "fire"}, {13700, "hold"}, {16000, "fire"}, {16200, "hold"}, {18000, "fire"}, {18200, "hold"}, {20000, "fire"}, {20200, "hold"}, {22000, "fire"}, {22200, "hold"}, {60000, "rest"}};
-    static const std::span<const Step> s_steps = g_test_way == 'h' && g_test_weapon >= 28 && g_test_weapon <= 30 ? std::span<const Step>(kSight) : g_test_way == 't' ? std::span<const Step>(kTurning) : g_test_way == 'h' ? std::span<const Step>(kHolding).first(!s_vehicles || std::strncmp(s_vehicles, "heli", 4) ? std::size(kHolding) : 3) : g_test_way == 'r' ? std::span<const Step>(kRunning) : g_test_way == 'w' ? std::span<const Step>(kWalking) : g_test_way == 'm' ? std::span<const Step>(kMoving) : g_test_way == 'a' || g_test_way == 'b' || g_test_way == 's' ? std::span<const Step>(kAiming) : std::span<const Step>(kSteps);
+    static const std::span<const Step> s_steps = g_test_way == 'f' || g_test_way == 'p' ? std::span<const Step>(kFiring) : g_test_way == 'h' && g_test_weapon >= 28 && g_test_weapon <= 30 ? std::span<const Step>(kSight) : g_test_way == 't' ? std::span<const Step>(kTurning) : g_test_way == 'h' ? std::span<const Step>(kHolding).first(!s_vehicles || std::strncmp(s_vehicles, "heli", 4) ? std::size(kHolding) : 3) : g_test_way == 'r' ? std::span<const Step>(kRunning) : g_test_way == 'w' ? std::span<const Step>(kWalking) : g_test_way == 'm' ? std::span<const Step>(kMoving) : g_test_way == 'a' || g_test_way == 'b' || g_test_way == 's' ? std::span<const Step>(kAiming) : std::span<const Step>(kSteps);
+    static bool s_taps = false, s_tapped = false; // p: short clicks instead of the button held down
+    if (const bool tap = s_taps && (time - s_start) % 300 < 60; tap != s_tapped) s_tapped = tap, tap ? input.queue_joy_button_down(0, 1) : input.queue_joy_button_up(0, 1);
     if (s_next < s_steps.size() && time - s_start >= s_steps[s_next].at) { // one a frame: a press must be seen
         const std::string what = s_steps[s_next++].what;
         if (what[0] == '=') {
-            if (const uint64_t ped = g_test_part.empty() ? g_cpu->call_nested(g_find_player, {}) : 0) { // five in the clip: he reloads on the way
+            if (const uint64_t ped = g_test_part.empty() && g_test_way != 'f' && g_test_way != 'p' ? g_cpu->call_nested(g_find_player, {}) : 0) { // five in the clip: he reloads on the way
                 auto& clip = at<int32_t>(ped + 0x6a8 + at<uint8_t>(ped + 0x7cc) * 0x1cULL + 8);
                 clip = std::min(clip, 5);
             }
@@ -158,13 +164,14 @@ bool test_held() {
         else if (what == "slow") input.queue_joy_axis(0, 1, -0.45f); // the Walk key
         else if (what == "left") input.queue_joy_axis(0, 0, -1.0f);
         else if (what == "diagonal") input.queue_joy_axis(0, 1, -1.0f);
-        else if (what == "hold") input.queue_joy_button_up(0, 1);
+        else if (what == "hold") s_taps = false, input.queue_joy_button_up(0, 1);
         else if (what == "stop") input.queue_joy_axis(0, 0, 0.0f), input.queue_joy_axis(0, 1, 0.0f), input.queue_joy_button_up(0, 0);
         else if (what == "aim") input.queue_joy_button_down(0, 7);
+        else if (what == "fire" && g_test_way == 'p') s_taps = true;
         else if (what == "fire") input.queue_joy_button_down(0, 1);
         else if (what == "gets in") input.queue_joy_button_down(0, 3);
         else if (what == "gets in no more") input.queue_joy_button_up(0, 3);
-        else if (what == "rest") input.queue_joy_button_up(0, 1), input.queue_joy_button_up(0, 7);
+        else if (what == "rest") s_taps = false, input.queue_joy_button_up(0, 1), input.queue_joy_button_up(0, 7);
         else {
             const uint64_t ped = g_cpu->call_nested(g_find_player, {});
             const auto* p = reinterpret_cast<const float*>(ped + 0x40);
