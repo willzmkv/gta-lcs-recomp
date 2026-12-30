@@ -70,8 +70,8 @@ Não precisamos da Jolt nem da gaiola para o resultado que aparece na tela. A id
 ### Ordem sugerida
 
 1. Protótipo (30/12/2026, `enhance.car_dents=1`, desligado por padrão e fora do menu): amassado fixo e batida real contra
-   uma parede funcionam no Vulkan. `LCS_DIAG_DENT=1` põe três amassados no primeiro carro; `=2` só registra as batidas.
-   Falta ver um carro igual intacto ao lado, o D3D12, a sombra, os vetores de movimento e o custo no trânsito.
+   uma parede funcionam no Vulkan; o fixo também no D3D12 (Proton). Outro Kuruma na mesma cena continua intacto. `LCS_DIAG_DENT=1` põe três amassados no primeiro carro; `=2` só registra as batidas.
+   Falta ver a sombra, os vetores de movimento, a oficina (`Fix`), a troca de save e o custo no trânsito.
 2. Ajustar profundidade e largura jogando, e pôr a opção no menu.
 3. Tiros, golpes e explosões; rodas tortas; vidros.
 4. Colisão que acompanha a lataria e física completa: só se ainda fizer falta. Mexem na direção e nas missões.

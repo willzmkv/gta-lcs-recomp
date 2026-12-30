@@ -1630,7 +1630,8 @@ const RenderBridge::DentedMesh* RenderBridge::dent_car_mesh(int32_t count, uint3
             std::tie(mesh.vbo, mesh.ebo) = m_dented_free.back();
             m_dented_free.pop_back();
         } else {
-            mesh.vbo = m_dented_next++, mesh.ebo = m_dented_next++;
+            gl_gen_buffers(1, &mesh.vbo);
+            gl_gen_buffers(1, &mesh.ebo);
         }
     }
     const auto fill = [&](uint32_t id, uint32_t target, const void* data, size_t size) {
