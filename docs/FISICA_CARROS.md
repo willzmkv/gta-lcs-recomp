@@ -13,16 +13,18 @@ dedução minha, que precisa de teste no jogo.
   lataria amassa. A física completa (`Mode=1`) é marcada como experimental pelo próprio autor.
 - O carro vira uma gaiola de nós ligados por barras, com anéis a cada 0,33 m (jogador) ou 0,42 m (outros).
 - A cada batida, pega o ponto de contato que o jogo já calculou e empurra os nós na direção do impacto:
-  - a profundidade cresce com a velocidade da batida (0,035 m por m/s no `.ini`, no máximo 0,75 m por batida) e diminui
-    quanto mais larga é a área atingida;
-  - a largura depende do que bateu: poste e pessoa marcam fundo e estreito; parede e prédio, largo;
+  - a profundidade cresce com a velocidade da batida (0,035 m por m/s no `.ini`, no máximo 0,75 m por batida) e é
+    dividida por uma resistência própria de cada modelo, diferente para frente, traseira, laterais e teto;
+  - a largura depende do que bateu: pessoa e moto marcam estreito, outro carro marca médio, objeto segue o próprio
+    tamanho, e parede ou prédio marca largo;
   - a força cai suavemente do centro para fora, com pequena variação por nó, para o amassado não parecer um carimbo;
   - metal já amassado resiste mais (endurecimento logarítmico) e há um limite total de 0,9 m;
   - a cabine é mais dura que a frente e a traseira, e o teto tem fator próprio.
 - A malha do carro é refeita com mais vértices (arestas de até 0,22 m), senão não há o que dobrar. Isso é feito em
   fatias, ao longo de vários quadros, e a malha segue os nós.
 - Rodas próximas do impacto entortam ou soltam, portas e para-choques cedem e caem, vidros quebram, e a colisão do carro
-  acompanha a lataria. No máximo 4 carros são simulados ao mesmo tempo, num raio de 60 m.
+  acompanha a lataria. No máximo 4 carros são simulados ao mesmo tempo, num raio de 60 m. (Este item vem do `.ini` e dos
+  textos do mod; essas funções não foram estudadas, nem a física completa do `Mode=1`.)
 
 ## Como o LCS faz hoje (lido, `libGame.so`)
 
@@ -55,9 +57,12 @@ Não precisamos da Jolt nem da gaiola para o resultado que aparece na tela. A id
 2. **O shader dobra a lataria.** O vertex shader desloca cada vértice pela soma dos amassados daquele carro e corrige a
    normal, para a luz mostrar o vinco. A malha continua compartilhada: não há cópia de vértices por carro.
 3. **Malha mais densa, uma vez por modelo**, no nosso renderer, como `round_wheel_mesh` já faz com as rodas.
-4. **Qual carro é este desenho?** O desenho passa por uma fila, então não serve uma variável global. `C_Batch::Render`
-   grava sempre zero nos dois últimos valores de `vc_ins_vec4_texture_params` quando há textura, e o vertex shader de
-   modelos não os usa: podem levar o número do carro. A confirmar: peças sem textura e carros desenhados em lote.
+4. **Qual carro é este desenho?** O desenho passa por uma fila, então não serve uma variável global. Candidato: os dois
+   últimos valores de `vc_ins_vec4_texture_params`, que os três vertex shaders de modelos não usam. `C_Batch::Render`
+   grava zeros nos dois últimos valores da constante 25 quando há textura. A confirmar: que a constante 25 é esse
+   uniform, as peças sem textura e os carros desenhados em lote.
+   Cada porta ou para-choque tem a própria matriz: os amassados precisam ir ao shader em coordenadas do mundo, refeitas
+   a cada quadro a partir da matriz do carro.
 5. O dano original continua (peças soltas, fumaça, explosão, missões). O amassado some em `Fix`, na oficina e quando o
    veículo é apagado, porque a vaga do pool é reaproveitada.
 
