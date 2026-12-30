@@ -6,6 +6,7 @@
 
 #include "core/perf_log.h"
 #include "cpu/dynarmic_core.h"
+#include "game/lcs_car_dents.h"
 #include "game/lcs_distance.h"
 
 #include <algorithm>
@@ -19,6 +20,7 @@
 #include <iostream>
 #include <map>
 #include <set>
+#include <tuple>
 
 #if defined(_M_X64) || defined(__x86_64__) || defined(__SSE2__)
 #define LCS_PVRTC_SSE2 1
@@ -1439,6 +1441,229 @@ bool RenderBridge::round_wheel_mesh(int32_t& count, uint32_t index_type, const v
     return true;
 }
 
+// A dented car's part: the triangles of this draw, cut finer within the dents' reach, moved, in buffers of our own.
+// Edges are cut by their ends' positions alone, so that neighbours that share an edge cut it alike. Null: draw it as it is.
+const RenderBridge::DentedMesh* RenderBridge::dent_car_mesh(int32_t count, uint32_t index_type, const void* indices) {
+    using lcs::game::gore::Vec;
+    if (index_type != 0x1403 || count < 3) return nullptr;
+    const auto it = m_programs.find(m_bound_program);
+    if (it == m_programs.end()) return nullptr;
+    const auto& prog = it->second;
+    if (prog.texture_params_off < 0 || prog.world_off < 0 || prog.skin_bones_off >= 0 ||
+        static_cast<size_t>(prog.texture_params_off) + 16 > prog.uniform_staging.size() ||
+        static_cast<size_t>(prog.world_off) + 64 > prog.uniform_staging.size()) return nullptr;
+    float number = 0;
+    std::memcpy(&number, prog.uniform_staging.data() + prog.texture_params_off + 8, 4);
+    if (number < 2) return nullptr;  // most draws
+    if (m_bound_textures[0] >= 0x3f000000u ||  // a wheel: our own hubcap texture (m_next_derived_texture), or the tread
+        (m_bound_textures[0] < m_tyre_textures.size() && m_tyre_textures[m_bound_textures[0]])) return nullptr;
+    const lcs::game::dents::Drawn car = lcs::game::dents::drawn(number);
+    if (!car.body) return nullptr;
+
+    const auto& attribs = get_program_attribs(m_bound_program);
+    const auto place = [&](const char* name) {
+        const auto f = prog.attrib_locations.find(name);
+        return f != prog.attrib_locations.end() && f->second >= 0 && f->second < 16 ? f->second : -1;
+    };
+    const int32_t pos_at = place("in_position"), nrm_at = place("in_normal");
+    if (pos_at < 0 || nrm_at < 0) return nullptr;
+    const auto& pa = attribs[pos_at];
+    const auto& na = attribs[nrm_at];
+    const GLBufferObject* vbo = lookup_buffer_fast(pa.vbo_id);
+    const GLBufferObject* ebo = lookup_buffer_fast(m_bound_element_buffer);
+    if (!vbo || !ebo || pa.type != 0x1402 || na.type != 0x1402 || pa.stride <= 0) return nullptr;
+    const size_t stride = static_cast<size_t>(pa.stride), first = reinterpret_cast<uint64_t>(indices);
+    for (const auto& a : attribs)
+        if (a.enabled && (a.vbo_id != pa.vbo_id || a.stride != pa.stride || a.pointer >= stride)) return nullptr;
+    if (first + static_cast<size_t>(count) * 2 > ebo->data.size()) return nullptr;
+
+    const uint64_t key = (car.body->car * 0x9E3779B97F4A7C15ull) ^ (static_cast<uint64_t>(pa.vbo_id) << 40) ^
+                         (static_cast<uint64_t>(m_bound_element_buffer) << 20) ^ (first * 0x9E3779B1ull) ^ (static_cast<uint64_t>(count) << 48);
+    ++m_dented_draws;
+    if (m_dented.size() > 768 && !m_dented.count(key)) {  // the cars that are gone
+        for (auto d = m_dented.begin(); d != m_dented.end();) {
+            if (m_dented_draws - d->second.used < 4096) { ++d; continue; }
+            if (d->second.vbo) m_dented_free.emplace_back(d->second.vbo, d->second.ebo);
+            d = m_dented.erase(d);
+        }
+    }
+    DentedMesh& mesh = m_dented[key];
+    const bool fresh = mesh.body_version == 0;
+    mesh.used = m_dented_draws;
+    if (mesh.body_version == car.body->version && mesh.vbo_version == vbo->version && mesh.ebo_version == ebo->version)
+        return mesh.count ? &mesh : nullptr;
+    mesh.body_version = car.body->version, mesh.vbo_version = vbo->version, mesh.ebo_version = ebo->version, mesh.count = 0;
+
+    if (fresh) {  // stored position -> world -> car
+        float world[16];
+        std::memcpy(world, prog.uniform_staging.data() + prog.world_off, sizeof(world));
+        const auto& m = car.matrix;
+        for (int c = 0; c < 4; ++c)
+            for (int r = 0; r < 3; ++r) {
+                double sum = 0;
+                for (int k = 0; k < 3; ++k) sum += (static_cast<double>(world[c * 4 + k]) - (c == 3 ? m[12 + k] : 0.0)) * m[r * 4 + k];
+                mesh.to_car[c * 4 + r] = c == 3 ? sum : sum / 32767.0;
+            }
+        static const bool s_diag = std::getenv("LCS_DIAG_DENT") != nullptr;
+        if (s_diag) std::printf("[Dents] car %llu, mesh %u: %d triangles, at %.2f %.2f %.2f in the car, %.2f m a unit\n",
+                                static_cast<unsigned long long>(car.body->car), pa.vbo_id, count / 3, mesh.to_car[12], mesh.to_car[13], mesh.to_car[14], mesh.to_car[0] * 32767.0);
+    }
+    const auto& t = mesh.to_car;
+    if (std::fabs(t[12]) + std::fabs(t[13]) + std::fabs(t[14]) > 30.0) return nullptr;
+    const double c0 = t[5] * t[10] - t[6] * t[9], c1 = t[6] * t[8] - t[4] * t[10], c2 = t[4] * t[9] - t[5] * t[8];
+    const double det = t[0] * c0 + t[1] * c1 + t[2] * c2;
+    if (std::fabs(det) < 1e-24) return nullptr;
+    const double back[9] = {c0 / det, (t[9] * t[2] - t[10] * t[1]) / det, (t[1] * t[6] - t[2] * t[5]) / det,  // its inverse, by columns
+                            c1 / det, (t[10] * t[0] - t[8] * t[2]) / det, (t[2] * t[4] - t[0] * t[6]) / det,
+                            c2 / det, (t[8] * t[1] - t[9] * t[0]) / det, (t[0] * t[5] - t[1] * t[4]) / det};
+    const auto turn = [&](const double* m, int step, Vec v) {
+        return Vec{static_cast<float>(m[0] * v.x + m[step] * v.y + m[step * 2] * v.z), static_cast<float>(m[1] * v.x + m[step + 1] * v.y + m[step * 2 + 1] * v.z),
+                   static_cast<float>(m[2] * v.x + m[step + 2] * v.y + m[step * 2 + 2] * v.z)};
+    };
+    const Vec origin{static_cast<float>(t[12]), static_cast<float>(t[13]), static_cast<float>(t[14])};
+
+    std::vector<uint8_t> verts;
+    std::vector<Vec> pos;
+    std::vector<uint32_t> tri;
+    std::unordered_map<uint32_t, uint32_t> own;
+    for (int32_t i = 0; i < count; ++i) {
+        uint16_t v = 0;
+        std::memcpy(&v, ebo->data.data() + first + static_cast<size_t>(i) * 2, 2);
+        const auto [slot, added] = own.emplace(v, static_cast<uint32_t>(pos.size()));
+        if (added) {
+            const size_t from = v * stride;
+            if (from + stride > vbo->data.size()) return nullptr;
+            verts.insert(verts.end(), vbo->data.begin() + from, vbo->data.begin() + from + stride);
+            int16_t p[3];
+            std::memcpy(p, vbo->data.data() + from + pa.pointer, 6);
+            pos.push_back(turn(t.data(), 4, {float(p[0]), float(p[1]), float(p[2])}) + origin);
+        }
+        tri.push_back(slot->second);
+    }
+    const auto& dents = car.body->dents;
+    const auto cut = [&](Vec a, Vec b) {  // longer than 22 cm and near a dent; the same from either end
+        if (std::tie(b.x, b.y, b.z) < std::tie(a.x, a.y, a.z)) std::swap(a, b);
+        const Vec ab = b - a;
+        const float len2 = dot(ab, ab);
+        if (len2 < 0.22f * 0.22f) return false;
+        for (const auto& d : dents) {
+            const Vec to = d.at - a, off = to - ab * std::clamp(dot(to, ab) / len2, 0.0f, 1.0f);
+            const float limit = d.radius * 1.6f;
+            if (dot(off, off) < limit * limit) return true;
+        }
+        return false;
+    };
+    for (int pass = 0; pass < 5; ++pass) {
+        std::unordered_map<uint64_t, uint32_t> halves;
+        const auto half = [&](uint32_t a, uint32_t b) {
+            const auto [slot, added] = halves.emplace(static_cast<uint64_t>(std::min(a, b)) << 32 | std::max(a, b), static_cast<uint32_t>(pos.size()));
+            if (added) {
+                std::vector<uint8_t> v(verts.begin() + a * stride, verts.begin() + (a + 1) * stride);
+                const uint8_t* other = verts.data() + b * stride;
+                for (const auto& at : attribs) {
+                    if (!at.enabled) continue;
+                    for (int32_t k = 0; k < at.size; ++k) {
+                        const auto mix = [&](auto one) {
+                            auto two = one;
+                            const size_t o = at.pointer + static_cast<size_t>(k) * sizeof(one);
+                            if (o + sizeof(one) > stride) return;
+                            std::memcpy(&one, v.data() + o, sizeof(one));
+                            std::memcpy(&two, other + o, sizeof(two));
+                            one = static_cast<decltype(one)>((one + two) / 2);
+                            std::memcpy(v.data() + o, &one, sizeof(one));
+                        };
+                        if (at.type == 0x1401) mix(uint8_t{});
+                        else if (at.type == 0x1400) mix(int8_t{});
+                        else if (at.type == 0x1402) mix(int16_t{});
+                        else if (at.type == 0x1403) mix(uint16_t{});
+                        else if (at.type == 0x1406) mix(float{});
+                    }
+                }
+                verts.insert(verts.end(), v.begin(), v.end());
+                pos.push_back((pos[a] + pos[b]) * 0.5f);
+            }
+            return slot->second;
+        };
+        std::vector<uint32_t> out;
+        bool any = false;
+        for (size_t i = 0; i < tri.size(); i += 3) {
+            uint32_t a = tri[i], b = tri[i + 1], c = tri[i + 2];
+            bool ab = cut(pos[a], pos[b]), bc = cut(pos[b], pos[c]), ca = cut(pos[c], pos[a]);
+            const int n = ab + bc + ca;
+            if (n) any = true;
+            // turned so that the one cut edge, or the first of two, is ab
+            while (n == 1 ? !ab : n == 2 ? ca : false) {
+                const uint32_t v = a;
+                a = b, b = c, c = v;
+                const bool e = ab;
+                ab = bc, bc = ca, ca = e;
+            }
+            if (n == 0) out.insert(out.end(), {a, b, c});
+            else if (n == 1) { const uint32_t m = half(a, b); out.insert(out.end(), {a, m, c, m, b, c}); }
+            else if (n == 2) { const uint32_t m = half(a, b), o = half(b, c); out.insert(out.end(), {m, b, o, a, m, o, a, o, c}); }
+            else { const uint32_t m = half(a, b), o = half(b, c), q = half(c, a); out.insert(out.end(), {a, m, q, m, b, o, q, o, c, m, o, q}); }
+        }
+        if (!any || pos.size() > 65000u) break;
+        tri.swap(out);
+    }
+    if (pos.size() > 65535u) return nullptr;
+    bool bent = false;
+    for (size_t v = 0; v < pos.size(); ++v) {
+        const Vec to = lcs::game::dents::moved(dents, pos[v]);
+        if (dot(to - pos[v], to - pos[v]) < 1e-8f) continue;
+        bent = true;
+        const auto put = [&](size_t offset, Vec value) {
+            const int16_t s[3] = {static_cast<int16_t>(std::clamp(value.x, -32767.0f, 32767.0f)), static_cast<int16_t>(std::clamp(value.y, -32767.0f, 32767.0f)),
+                                  static_cast<int16_t>(std::clamp(value.z, -32767.0f, 32767.0f))};
+            std::memcpy(verts.data() + v * stride + offset, s, 6);
+        };
+        put(pa.pointer, turn(back, 3, to - origin));
+        int16_t n[3];
+        std::memcpy(n, verts.data() + v * stride + na.pointer, 6);
+        const Vec normal = lcs::game::gore::unit(turn(t.data(), 4, {float(n[0]), float(n[1]), float(n[2])}) * 32767.0f, {0, 0, 1});
+        put(na.pointer, lcs::game::gore::unit(turn(back, 3, lcs::game::dents::bent_normal(dents, pos[v], normal)) * (1.0f / 32767.0f), {0, 0, 1}) * 127.0f);
+    }
+    if (!bent) return nullptr;
+
+    if (!mesh.vbo) {
+        if (!m_dented_free.empty()) {
+            std::tie(mesh.vbo, mesh.ebo) = m_dented_free.back();
+            m_dented_free.pop_back();
+        } else {
+            mesh.vbo = m_dented_next++, mesh.ebo = m_dented_next++;
+        }
+    }
+    const auto fill = [&](uint32_t id, uint32_t target, const void* data, size_t size) {
+        const std::lock_guard<std::mutex> lock(m_mutex);
+        GLBufferObject& b = m_buffers[id];
+        b.id = id, b.target = target, b.usage = 0x88E4;
+        b.data.assign(static_cast<const uint8_t*>(data), static_cast<const uint8_t*>(data) + size);
+        ++b.version;
+    };
+    std::vector<uint16_t> list(tri.begin(), tri.end());
+    fill(mesh.vbo, 0x8892, verts.data(), verts.size());
+    fill(mesh.ebo, kGLElementArrayBuffer, list.data(), list.size() * 2);
+    ++m_buffer_table_epoch;
+    mesh.count = static_cast<int32_t>(list.size());
+    return &mesh;
+}
+
+template <class Draw> void RenderBridge::draw_dented(int32_t& count, uint32_t index_type, const void*& indices, Draw&& draw) {
+    const DentedMesh* mesh = dent_car_mesh(count, index_type, indices);
+    if (!mesh) return draw();
+    GLVaoObject& vao = m_vaos[m_bound_vao];
+    const GLVaoObject saved = vao;
+    const uint32_t saved_ebo = m_bound_element_buffer;
+    for (auto& a : vao.attribs)
+        if (a.enabled) a.vbo_id = mesh->vbo;
+    vao.element_buffer = m_bound_element_buffer = mesh->ebo;
+    vao.cached_valid = false;
+    count = mesh->count, indices = nullptr;
+    draw();
+    vao = saved;
+    m_bound_element_buffer = saved_ebo;
+}
+
 // Hubcaps (wheel_*_q) hold a quarter of the wheel face with the hub in the texture's corner, and
 // every wedge of the hub (one per bolt) maps the sector from -180 degrees to -180 + 360 / wedges
 // around it. The texture does not match itself across that sector, so each wedge edge showed as a
@@ -2210,6 +2435,7 @@ void RenderBridge::gl_link_program(uint32_t program) {
             if (kv.first > max_loc) max_loc = kv.first;
         }
         prog.loc_to_member_vec.assign(static_cast<size_t>(max_loc) + 1, -1);
+        prog.texture_params_off = -1;
         prog.world_off = prog.view_off = prog.proj_off = prog.skin_bones_off = -1;
         prog.light0_dir_off = prog.light0_col_off = prog.ambient_off = -1;
         bool fogged = false;
@@ -2217,6 +2443,7 @@ void RenderBridge::gl_link_program(uint32_t program) {
             if (m.is_sampler) continue;
             const int32_t off = static_cast<int32_t>(m.byte_offset);
             if (m.name == "vc_ins_mat4_transform") prog.world_off = off;
+            else if (m.name == "vc_ins_vec4_texture_params") prog.texture_params_off = off;
             else if (m.name == "vc_scn_mat4_view") prog.view_off = off;
             else if (m.name == "vc_scn_mat4_projection") prog.proj_off = off;
             else if (m.name == "vc_ins_mat4_transforms") prog.skin_bones_off = off;
@@ -3803,7 +4030,7 @@ void RenderBridge::gl_draw_elements(uint32_t mode, int32_t count, uint32_t type,
     if (hubcap_tex) m_bound_textures[0] = hubcap_tex;
     DisplayLight light;
     const bool relit = apply_display_light(light);
-    dispatch_d3d12_draw(mode, 0, count, true, type, indices);
+    draw_dented(count, type, indices, [&] { dispatch_d3d12_draw(mode, 0, count, true, type, indices); });
     if (relit) restore_display_light(light);
     m_bound_textures[0] = saved_tex0;
 }
@@ -3867,7 +4094,7 @@ void RenderBridge::draw_elements_batched_compact(uint32_t mode, int32_t count, u
     if (hubcap_tex) m_bound_textures[0] = hubcap_tex;
     DisplayLight light;
     const bool relit = apply_display_light(light);
-    dispatch_d3d12_draw(mode, 0, count, true, type, indices, uniform_copy_bytes);
+    draw_dented(count, type, indices, [&] { dispatch_d3d12_draw(mode, 0, count, true, type, indices, uniform_copy_bytes); });
     if (relit) restore_display_light(light);
     m_bound_textures[0] = saved_tex0;
 }

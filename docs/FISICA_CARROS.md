@@ -54,23 +54,25 @@ Não precisamos da Jolt nem da gaiola para o resultado que aparece na tela. A id
 
 1. **Lista de amassados por carro.** Um hook nas funções de colisão guarda, no espaço do carro: ponto, direção,
    profundidade e raio. Até 16 por carro; batidas próximas se juntam, com resistência crescente e limite.
-2. **O shader dobra a lataria.** O vertex shader desloca cada vértice pela soma dos amassados daquele carro e corrige a
-   normal, para a luz mostrar o vinco. A malha continua compartilhada: não há cópia de vértices por carro.
-3. **Malha mais densa, uma vez por modelo**, no nosso renderer, como `round_wheel_mesh` já faz com as rodas.
-4. **Qual carro é este desenho?** O desenho passa por uma fila, então não serve uma variável global. Candidato: os dois
-   últimos valores de `vc_ins_vec4_texture_params`, que os três vertex shaders de modelos não usam. `C_Batch::Render`
-   grava zeros nos dois últimos valores da constante 25 quando há textura. A confirmar: que a constante 25 é esse
-   uniform, as peças sem textura e os carros desenhados em lote.
-   Cada porta ou para-choque tem a própria matriz: os amassados precisam ir ao shader em coordenadas do mundo, refeitas
-   a cada quadro a partir da matriz do carro.
+2. **O renderer dobra a lataria.** Só o carro amassado ganha uma cópia da malha: triângulos cortados perto da batida,
+   vértices deslocados pela soma dos amassados e normais refeitas, para a luz mostrar o vinco. Os outros carros do modelo
+   continuam na malha compartilhada. A cópia só é refeita quando o carro bate de novo. A primeira ideia, dobrar no
+   shader, pedia mudar os shaders dos modelos no Vulkan e no D3D12 e uma malha densa para todos.
+3. **Qual carro é este desenho?** O desenho passa por uma fila (`BatchedModel::C_DeferredBatchManager`). O número do carro
+   viaja no lote, no espaço do último osso, que os carros não usam, e chega no terceiro valor de
+   `vc_ins_vec4_texture_params` (constante 25). `CEntity::Render` só desenha na hora as peças sem vidro; a carroceria e
+   as portas saem logo depois, em `RenderAlphaElements`.
+4. **Coordenadas.** Os amassados ficam no espaço do carro. O jogo desenha em mundo + `gCurrentViewOffs`; cada peça volta
+   ao espaço do carro pela matriz dela.
 5. O dano original continua (peças soltas, fumaça, explosão, missões). O amassado some em `Fix`, na oficina e quando o
    veículo é apagado, porque a vaga do pool é reaproveitada.
 
 ### Ordem sugerida
 
-1. Protótipo: medir os vértices por carro e desenhar um amassado fixo em um carro, com outro do mesmo modelo ao lado
-   intacto. É o maior risco (itens 2 a 4); se falhar, a saída é uma cópia da malha só para os carros amassados.
-2. Amassado real pelo ponto de contato, com `enhance.*` próprio no menu.
+1. Protótipo (30/12/2026, `enhance.car_dents=1`, desligado por padrão e fora do menu): amassado fixo e batida real contra
+   uma parede funcionam no Vulkan. `LCS_DIAG_DENT=1` põe três amassados no primeiro carro; `=2` só registra as batidas.
+   Falta ver um carro igual intacto ao lado, o D3D12, a sombra, os vetores de movimento e o custo no trânsito.
+2. Ajustar profundidade e largura jogando, e pôr a opção no menu.
 3. Tiros, golpes e explosões; rodas tortas; vidros.
 4. Colisão que acompanha a lataria e física completa: só se ainda fizer falta. Mexem na direção e nas missões.
 

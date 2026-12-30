@@ -103,6 +103,7 @@ struct RuntimeSettings {
     int dismemberment = 1;        // 1 = heads and limbs come off (lcs_gore.h)
     int executions = 1;           // 1 = executions from behind, with the player\'s own copy of the Ultra Violence mod; nothing without it (lcs_execution.h)
 
+    int car_dents = 0;            // 1 = a crash dents a car's body where it was hit (lcs_car_dents.h); being made, not in the menu
     int aim_walk = 1;             // 1 = free aiming on foot, the stick walks in every direction; 0 = stands still (lcs_aim_walk.h)
     int aim_health = 1;           // 1 = an arrow over whoever is aimed at, green to red
 

@@ -1038,7 +1038,8 @@ struct LcsBatchedFast::Impl {
         const float uv19[4] = {
             *reinterpret_cast<const float*>(b + 0x30ULL),
             *reinterpret_cast<const float*>(b + 0x34ULL),
-            0.0f, 0.0f
+            num_bones ? 0.0f : *reinterpret_cast<const float*>(b + 0xc50ULL), // a dented car's number (lcs_car_dents.cpp)
+            0.0f
         };
         set_vs_vec4(hs, pv, 0x19u, uv19);
 

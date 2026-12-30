@@ -60,6 +60,7 @@ struct GLProgramObject {
     // cbuffer byte offsets (-1: none) of the world, view and projection matrices, of the key light's
     // direction and colour, and of the bones of the lit views' skinned programs (bone palette and
     // fog; RenderBridge::note_character_draw, apply_display_light)
+    int32_t texture_params_off = -1;
     int32_t world_off = -1, view_off = -1, proj_off = -1, skin_bones_off = -1;
     int32_t light0_dir_off = -1, light0_col_off = -1, ambient_off = -1;
     uint32_t uniform_compact_bytes = 0;
@@ -479,6 +480,19 @@ private:
     };
     std::unordered_map<uint64_t, WheelRoundEntry> m_wheel_rounded;  // per wheel mesh draw
     void diag_tyre_mesh(int32_t count, uint32_t index_type, const void* indices);
+    // The bent copy of a dented car's part (game/lcs_car_dents.h): bound for one draw.
+    struct DentedMesh {
+        uint32_t vbo = 0, ebo = 0;       // names of our own buffers
+        uint64_t vbo_version = 0, ebo_version = 0, body_version = 0, used = 0;
+        std::array<double, 16> to_car{}; // from the stored positions, when it was first drawn dented
+        int32_t count = 0;               // 0: out of every dent's reach
+    };
+    std::unordered_map<uint64_t, DentedMesh> m_dented;  // by car and mesh draw
+    std::vector<std::pair<uint32_t, uint32_t>> m_dented_free;
+    uint64_t m_dented_draws = 0;
+    uint32_t m_dented_next = 0x7d000000u;               // far from the game's names
+    const DentedMesh* dent_car_mesh(int32_t count, uint32_t index_type, const void* indices);
+    template <class Draw> void draw_dented(int32_t& count, uint32_t index_type, const void*& indices, Draw&& draw);
     bool round_wheel_mesh(int32_t& count, uint32_t index_type, const void*& indices);
     // Hubcaps (wheel_*_q): see hubcap_texture_for_draw.
     struct HubcapSource {

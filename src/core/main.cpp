@@ -65,6 +65,7 @@
 #include "game/lcs_vehicle_shots.h"
 #include "game/lcs_execution.h"
 #include "game/lcs_gore.h"
+#include "game/lcs_car_dents.h"
 #include "game/lcs_camera_test.h"
 #include "game/lcs_left_car_test.h"
 #include "game/lcs_mission_test.h"
@@ -2045,6 +2046,7 @@ int main(int argc, char* argv[]) {
     lcs::game::install_tyres(image_game, cpu);
     lcs::game::install_aim_walk(image_game, cpu);
     lcs::game::install_vehicle_shots(image_game, cpu);
+    lcs::game::install_car_dents(image_game, cpu);
     lcs::game::execution::install(image_game, cpu);
     lcs::game::save_thumbs::install(image_game, cpu);  // after physics timing: wraps its CHud::Draw wrapper
     lcs::subtitles::install_hooks(image_game, cpu);
@@ -4311,7 +4313,9 @@ int main(int argc, char* argv[]) {
                             }
                             // LCS_DIAG_DRIVE_SIDESHOT=beta: before driving, hold the car camera's heading
                             // (Beta) and capture scratch/drive_side.bmp (close-ups of the wheels).
-                            if (const char* e = std::getenv("LCS_DIAG_DRIVE_SIDESHOT"); e && s_vframes >= 100 && s_vframes < 150) {
+                            // LCS_DIAG_DRIVE_SIDESHOT_AT=n: at that frame instead (150), to see the car after a crash
+                                static const int s_side_at = std::getenv("LCS_DIAG_DRIVE_SIDESHOT_AT") ? std::atoi(std::getenv("LCS_DIAG_DRIVE_SIDESHOT_AT")) : 150;
+                                if (const char* e = std::getenv("LCS_DIAG_DRIVE_SIDESHOT"); e && s_vframes >= s_side_at - 50 && s_vframes < s_side_at) {
                                 static const uint64_t s_cam_side = image_game.find_symbol("TheCamera");
                                 if (s_cam_side) {
                                     const uint8_t idx = *reinterpret_cast<const uint8_t*>(s_cam_side + 0x8fULL);
@@ -4332,7 +4336,7 @@ int main(int argc, char* argv[]) {
                                         if (r == 4) set_hold_vk('V', false);
                                     }
                                 }
-                                if (s_vframes == 145) cap_frame("scratch/drive_side.bmp");
+                                if (s_vframes == s_side_at - 5) cap_frame("scratch/drive_side.bmp");
                             }
                             // LCS_DIAG_DRIVE_TAXI=1 (with _MODEL=taxi:151): stay parked in the taxi with its
                             // sub-mission help re-armed (script globals 2015 / 1082), capture it

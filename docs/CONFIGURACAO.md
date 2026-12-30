@@ -94,6 +94,7 @@ e gravadas no perfil de controles `gtalcs/controls.ini` a cada troca.
 | `enhance.driveby_rate` | 0..1 | Tiro de dentro do veículo: 0 = ritmo do PS2 (múltiplos de 1/30 s: Uzi a cada 67 ms); 1 = cadência da própria arma (padrão; Uzi a cada 59 ms, no quadro seguinte) |
 | `enhance.dismemberment` | 0..1 | 1 = cabeça, braço ou perna sai de quem morre por uma lâmina, uma explosão ou vários tiros no mesmo lugar, contando os dados no corpo caído: python e rifles de precisão 2, pistola 3, fuzis 4, submetralhadoras e metralhadoras 5, escopetas 8 chumbos (padrão); 0 = original, em que só a cabeça some |
 | `enhance.executions` | 0..1 | Execuções do mod Ultra Violence. Por trás de alguém desprevenido, mirar nessa pessoa e atacar de perto faz uma execução; mirar por 2 s ou 5 s antes de atacar mostra as mais violentas. Sem mirar, o ataque é o normal. O mod não acompanha o jogo: no launcher, MODS, Baixar abre a página dele, e o launcher o instala quando o arquivo aparece em Downloads. Sem o mod, nada muda no jogo |
+| `enhance.car_dents` | 0..1 | 1 = a batida amassa a lataria no lugar atingido. Em desenvolvimento, desligado por padrão e fora do menu |
 | `enhance.aim_walk` | 0..1 | 1 = com a mira livre, a pé e de pé, o personagem anda para todos os lados sem deixar de olhar para a mira. 0 = parado enquanto mira, como no jogo original |
 | `enhance.aim_health` | 0..1 | 1 = seta sobre a cabeça de quem está na mira livre, de verde (vida cheia) a vermelha, até 100 m e só com a pessoa à vista |
 | `enhance.subtitle_font` | 0..1 | Original / Oswald |

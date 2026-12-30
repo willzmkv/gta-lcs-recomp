@@ -131,6 +131,7 @@ set(SOURCES
     src/game/lcs_vehicle_shots.cpp
     src/game/lcs_execution.cpp
     src/game/lcs_gore.cpp
+    src/game/lcs_car_dents.cpp
     src/game/lcs_camera_test.cpp
     src/game/lcs_left_car_test.cpp
     src/game/lcs_mission_test.cpp
