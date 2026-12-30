@@ -379,14 +379,19 @@ void LCSFreeAim::watch_aim(uint64_t ped) {
     static float s_left = 0; // let go, and aiming still
     const uint64_t cam = get_active_cam();
     const bool aiming_camera = cam && *reinterpret_cast<const int16_t*>(cam + kCamModeOffset) == 11;
+    const bool no_weapon = std::exchange(m_no_weapon, false); // the detector asks what the player wants, not what the aim makes of it
     const bool wants = m_want_aim && is_player_on_foot_with_gun(ped) && drawn_view(ped, view);
+    m_no_weapon = no_weapon;
+    lcs::input::InputSystem::instance().queue_joy_axis(0, 2, m_want_aim ? 0.6f : 0.0f); // the stick itself, for the camera of the game
     s_left = !m_want_aim && (m_active || aiming_camera || *reinterpret_cast<const uint8_t*>(ped + kPedFreeAimActive)) ? s_left + m_dt_sec : 0;
-    s_still = wants && m_yaw == s_yaw ? s_still + m_dt_sec : 0;
+    s_still = wants && m_active && m_yaw == s_yaw ? s_still + m_dt_sec : 0;
     s_unseen = wants && std::fabs(wrap_pi(view.yaw - s_seen)) < 1e-5f ? s_unseen + m_dt_sec : 0;
     s_yaw = m_yaw, s_seen = view.yaw;
-    const bool stuck = s_still > 0.2f || s_unseen > 0.2f || s_left > 0.5f;
+    static float s_out = 0; // asked for, and not aiming
+    s_out = wants && !m_active ? s_out + m_dt_sec : 0;
+    const bool stuck = s_out > 2.5f || s_still > 0.2f || s_unseen > 0.2f || s_left > 0.5f;
     if (stuck != s_told)
-        std::cout << "[AimStuck] " << (stuck ? "stuck" : "turns again") << ": aim still " << s_still << " s, camera still " << s_unseen << " s, let go " << s_left << " s ago, active " << m_active
+        std::cout << "[AimStuck] " << (stuck ? "stuck" : "turns again") << ": aim still " << s_still << " s, camera still " << s_unseen << " s, asked for " << s_out << " s ago, let go " << s_left << " s ago, active " << m_active
                   << ", ped's flag " << int(*reinterpret_cast<const uint8_t*>(ped + kPedFreeAimActive)) << ", state " << *reinterpret_cast<const uint32_t*>(ped + kPedPedStateOffset)
                   << ", move state " << *reinterpret_cast<const uint32_t*>(ped + 0x3e4) << ", ducking " << (*reinterpret_cast<const uint64_t*>(ped + 0x1c0) >> 36 & 1)
                   << ", weapon " << *reinterpret_cast<const uint32_t*>(ped + kPedWeaponsOffset + *reinterpret_cast<const uint8_t*>(ped + kPedCurWeaponSlot) * kPedWeaponStride)
@@ -944,7 +949,12 @@ bool LCSFreeAim::install(const lcs::cpu::ElfImage& image_game, lcs::cpu::Dynarmi
 
     // 5a. CPad::GetSprint(): the game does not aim while he sprints. Asked for both, he aims.
     install_pre_override(kGotGetSprint, "_ZN4CPad9GetSprintEv", "__aim_no_sprint",
-        [this](const uint64_t*) -> uint64_t { return m_enabled && m_want_aim && is_player_on_foot_with_gun(get_player_ped()) ? 1 : 0; });
+        [this](const uint64_t*) -> uint64_t { 
+            const bool no_weapon = std::exchange(m_no_weapon, false); // sprinting is one reason for it: it must not keep itself
+            const bool aims = m_enabled && m_want_aim && is_player_on_foot_with_gun(get_player_ped());
+            m_no_weapon = no_weapon;
+            return aims ? 1 : 0;
+        });
 
     // 5b. CPlayerPed::ProcessControl(): keep player stationary and facing the reticle while Free Aim is active.
     install_pre_override(kVtblPlayerProcessCtrl, "_ZN10CPlayerPed14ProcessControlEv", "__aim_ped_ctrl",
@@ -954,10 +964,26 @@ bool LCSFreeAim::install(const lcs::cpu::ElfImage& image_game, lcs::cpu::Dynarmi
             // Jumping, falling or knocked over, the game asks for no weapon. The aim went on turning by itself then, the
             // camera stood still, and at the end it jumped to where the aim had gone: until he can shoot again there is none.
             m_no_weapon = !std::exchange(m_weapon_asked, false);
-            if (m_no_weapon && m_active) exit_free_aim(ped);
+            if (m_no_weapon && m_active) {
+                // ProcessPlayerWeapon would have undone it. Left as it was, the aiming camera stays asked for and nothing turns.
+                static const uint64_t clear = m_load_bias + 0x45cc5cULL; // CPlayerPed::ClearWeaponTarget
+                m_cpu->call_nested(clear, {ped});
+                exit_free_aim(ped);
+            }
             aim_walk::frame(ped, m_enabled && m_active && m_want_aim);
             watch_aim(ped);
+            vehicle_shots::frame();
             vehicle_shots::test_frame();
+            static const bool s_first_person = std::getenv("LCS_DIAG_VEHICLE_SHOTS") != nullptr;
+            const uint64_t cam = s_first_person ? get_active_cam() : 0;
+            CameraBlend::View view{};
+            if (const int mode = cam ? *reinterpret_cast<const int16_t*>(cam + kCamModeOffset) : 0; (mode == 7 || mode == 8) && drawn_view(ped, view)) {
+                float eye[3], yaw = view.yaw, pitch = view.pitch;
+                for (int i = 0; i < 3; ++i) eye[i] = *reinterpret_cast<const float*>(ped + 0x40 + 4 * i) + view.pos[i];
+                vehicle_shots::test_aim(ped, eye, yaw, pitch);
+                *reinterpret_cast<float*>(cam + kCamVertAngleOffset) = pitch;
+                *reinterpret_cast<float*>(cam + kCamBetaOffset) = wrap_2pi(yaw);
+            }
             if (!m_enabled || !m_active) return 0;
 
             if (!aim_walk::walking()) {
@@ -1047,8 +1073,15 @@ bool LCSFreeAim::install(const lcs::cpu::ElfImage& image_game, lcs::cpu::Dynarmi
                 *reinterpret_cast<float*>(cam + kCamBetaSpeedOffset) = 0.0f;
             }
 
-            const float turn = m_look_turn;
-            const float tilt = m_look_tilt;
+            float turn = m_look_turn;
+            float tilt = m_look_tilt;
+            if (m_enabled && (mode == 7 || mode == 8)) {
+                // Through a scope or a rocket launcher's sight the game aims with the left stick alone: the right one,
+                // which aims every other gun, did nothing. Slower the more it zooms, as the game's.
+                const float step = kStickRateRadPerSec * m_stick_speed * m_dt_sec * *reinterpret_cast<const float*>(cam + 0xc4) / 70.0f;
+                turn -= m_stick_rx * step;
+                tilt -= (m_stick_invert_y ? -m_stick_ry : m_stick_ry) * step;
+            }
             m_look_turn = 0.0f;
             m_look_tilt = 0.0f;
 
