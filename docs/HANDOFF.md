@@ -48,8 +48,8 @@ Controles ligados ao PC mexem na câmera mesmo com a janela oculta: para medir, 
 
 - Objeto de missão que não sumia (a carne da Dead Meat, MAC4): `DELETE_OBJECT` (comando 0x10d, `libGame+0x3e29f0`)
   ignora handle acima de 0x1dd00 (vaga 477), e a nossa lista de objetos tem 950. O limite agora segue o tamanho da lista
-  (`lcs_distance.cpp`). O jogo grava os objetos de missão no save: carne deixada na rua antes desta correção e salva
-  continua lá. A van sumir é do script original (`DELETE_CAR` em 0c9afd).
+  (`lcs_distance.cpp`). A carne (modelo 4024) não estava nos saves 1, 5 e 9 do usuário,
+  gravados perto da hora do defeito. A van sumir é do script original (`DELETE_CAR` em 0c9afd).
 - Linha no meio do rosto do Casa: a costura do espelhamento usa u = 128/255 x 2 = 1,004 e, com a textura em repetição,
   pegava o lado oposto. `RenderBridge::clamp_character_edges` prende na borda, por eixo, a textura dos personagens cuja
   malha não passa do fim dela. Quem usa o segundo ladrilho (1 a 2) segue como antes.

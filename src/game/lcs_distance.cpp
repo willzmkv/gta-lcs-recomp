@@ -1614,7 +1614,7 @@ void LcsDistance::on_pools_initialise_post() {
         });
     }
     // DELETE_OBJECT (script command 0x10d) ignores a handle past 0x1dd00: slot 477, two over the original pool. What a
-    // mission made in a later slot stayed in the world for good (the meat of Dead Meat, MAC4, lying in the road).
+    // mission made in a later slot stayed after the mission (the meat of Dead Meat, MAC4, lying in the road).
     if (const int32_t objects = pool_size(kGotObjectPoolRva); objects > 475) {
         const uint64_t va = m_load_bias + 0x3e29f0ULL;
         const uint32_t original[2] = {0x529ba009u, 0x72a00029u};  // mov w9, #0xdd00; movk w9, #1, lsl #16
