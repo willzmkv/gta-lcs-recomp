@@ -15,6 +15,7 @@ partir das suas cópias de Android (2.4.379) e de iPad. **Nenhum arquivo do jogo
 - Agachar: andar, rolar, mirar e atirar agachado.
 - Desmembramento por lâminas, explosões e vários tiros no mesmo lugar. Dá para desligar.
 - Execuções por trás, com o mod *Ultra Violence*. Ele não acompanha o port: o launcher abre a página e instala o que você baixar.
+- Lataria que amassa no lugar da batida, com peças que soltam. Em teste; dá para desligar.
 - Tiros estouram pneus, atingem quem está dentro dos carros e derrubam helicópteros.
 
 **Direção, câmera e menus**
@@ -51,6 +52,7 @@ PC from your own Android (2.4.379) and iPad copies. **This download has no file 
 - Dismemberment by blades, explosions and several shots to the same place. It can be turned off.
 - Executions from behind, with the *Ultra Violence* mod. It does not come with the port: the launcher opens its page and
   installs what you download.
+- Bodywork that dents where it was hit, with parts that come loose. Being tested; it can be turned off.
 - Bullets burst tyres, hit people inside cars and bring helicopters down.
 
 **Driving, camera and menus**

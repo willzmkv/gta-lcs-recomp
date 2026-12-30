@@ -69,7 +69,7 @@ Não precisamos da Jolt nem da gaiola para o resultado que aparece na tela. A id
 
 ### Ordem sugerida
 
-1. Protótipo (30/12/2026): `enhance.car_dents=1`, no menu como "Lataria amassada", desligado por padrão. `LCS_DIAG_DENT=1`
+1. Protótipo (30/12/2026): `enhance.car_dents=1`, no menu como "Lataria amassada", ligado por padrão (decisão do usuário, 30/12/2026). `LCS_DIAG_DENT=1`
    põe três amassados no primeiro carro; `=2` só registra as batidas. Visto no jogo:
    - Batida contra parede, grade e outro carro, no Vulkan; amassado fixo também no D3D12 (Proton).
    - Outro carro do mesmo modelo continua intacto. O passe de sombra desenha a malha amassada.

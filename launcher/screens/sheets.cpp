@@ -371,6 +371,25 @@ namespace screens
                 inspector.badge = there ? tr("INSTALADO", "INSTALLED") : tr("CONTEÚDO VIOLENTO, DE FÃS", "VIOLENT FAN CONTENT");
             }
             y += rowH;
+            {
+                // the port's own, no mod needed; the same mod's name brings people here
+                int on = cfg.s.dismemberment ? 1 : 0;
+                bool over = false;
+                if (ui::vcCycleRow("#mod-gore", {tableR.x, y, tableR.w, rowH}, rowIdx++, tr("Desmembramento", "Dismemberment"),
+                                   {tr("Desligado", "Off"), tr("Ligado", "On")}, on, &over))
+                {
+                    cfg.s.dismemberment = on;
+                    app.saveGameConfig();
+                }
+                if (over)
+                {
+                    inspector.title = tr("DESMEMBRAMENTO", "DISMEMBERMENT");
+                    inspector.desc = tr("Cabeças e membros são arrancados por tiros, lâminas e explosões. Já vem no jogo: não precisa baixar nada.",
+                                        "Heads and limbs come off to shots, blades and explosions. It is part of the game: there is nothing to download.");
+                    inspector.badge = cfg.s.dismemberment ? tr("ATIVO", "ENABLED") : tr("DESATIVADO", "DISABLED");
+                }
+                y += rowH;
+            }
         }
 
         // Unified Mod rows: [BOTÃO DE TOGGLE] - [NOME DO MOD] - [SLIDER ROSA]

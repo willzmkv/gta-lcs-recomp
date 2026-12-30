@@ -17,7 +17,7 @@
 //       [--theme light|dark]            the palette (dark when not given, whatever launcher.ini or Windows say)
 //       [--clock S]                     Home's moving scene S seconds in (its jets, clouds, windows...), plus the run's time
 //       [--step N]                      the old page numbers: 0-3 the setup steps, 4 Saves, 5 Settings, 6 Help
-//       [--action build --every S] [--file APK_OR_IPA] [--wait S] [--pick-build-dir PATH]
+//       [--action build|executions --every S] [--file APK_OR_IPA] [--wait S] [--pick-build-dir PATH]
 //   LCSLauncher.exe --stats             the window with a frame-time overlay (also Ctrl+Shift+F11)
 //   LCSLauncher.exe --after-update PID  (the Restart button after an update) wait for the old launcher to end, then
 //                                       the window
@@ -543,6 +543,11 @@ namespace
                     startedAction = true; // as if the folder dialog had answered
                     app.startBuildDirCheck(pathFrom(shots->pickBuildDir));
                 }
+                if (shots->action == "executions" && !startedAction && app.doctorDone && !app.doctorCached)
+                {
+                    startedAction = true;
+                    app.enableExecutions(); // what Mods > Executions > Download does; the picture waits for the mod
+                }
                 if (shots->action == "build" && !startedAction && app.doctorDone && !app.doctorCached)
                 {
                     startedAction = true;
@@ -565,7 +570,7 @@ namespace
                     continue;
                 }
                 const bool settled = app.doctorDone && !app.doctorRunning && now >= shots->wait && (shots->then.empty() || switched);
-                const bool actionDone = shots->action.empty() ? settled : startedAction && !app.busy() && settled;
+                const bool actionDone = shots->action.empty() ? settled : startedAction && !app.busy() && !app.settings.awaitExecutions && settled;
                 const bool periodic = shots->every > 0 && now - lastShot >= shots->every;
                 if (shots->frames == 0 && (periodic || actionDone))
                 {
