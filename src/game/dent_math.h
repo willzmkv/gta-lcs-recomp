@@ -22,8 +22,8 @@ inline constexpr float kDeepest = 0.55f;
 // Between the axles people sit, and the frame holds.
 inline float deepest_at(Vec at) { return std::fabs(at.y) < 0.9f ? 0.16f : kDeepest; }
 
-// One more hit. Near an older dent it deepens that one, less the deeper it already is.
-inline void add(std::vector<Dent>& dents, Dent hit) {
+// One more hit. Near an older dent it deepens that one, less the deeper it already is. False: nothing to see changed.
+inline bool add(std::vector<Dent>& dents, Dent hit) {
     Dent* closest = nullptr;
     float best = 0.4f;
     for (Dent& d : dents) {
@@ -32,15 +32,16 @@ inline void add(std::vector<Dent>& dents, Dent hit) {
     }
     if (!closest && dents.size() >= kMostDents) { // full: the shallowest makes room
         closest = &*std::min_element(dents.begin(), dents.end(), [](const Dent& a, const Dent& b) { return a.depth < b.depth; });
-        if (closest->depth >= hit.depth) return;
+        if (closest->depth >= hit.depth) return false;
         *closest = {};
     }
     if (!closest) closest = &dents.emplace_back();
     if (closest->depth <= 0) closest->at = hit.at, closest->push = hit.push;
-    const float most = deepest_at(closest->at);
+    const float most = deepest_at(closest->at), before = closest->depth;
     closest->depth = std::min(most, closest->depth + hit.depth * std::max(0.0f, 1.0f - closest->depth / most));
     // Wide enough that the metal never folds through itself: see moved().
     closest->radius = std::max({closest->radius, hit.radius, closest->depth * 1.1f});
+    return closest->depth - before > 0.005f;
 }
 
 // How far a point of the body is within reach: 1 at the middle, 0 from the edge on.

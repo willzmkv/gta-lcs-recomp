@@ -88,7 +88,7 @@ void dent(uint64_t car, Dent hit) {
     Car* known_car = known(car);
     auto body = std::make_shared<Body>(known_car && known_car->body ? *known_car->body : Body{});
     if (!body->car) body->car = ++g_ever;
-    add(body->dents, hit);
+    if (!add(body->dents, hit)) return; // scraping along a wall: the mesh is not made again
     body->version = ++g_versions;
     g_cars[car] = {owner_of(car), at<uint16_t>(car + 0x7c), std::move(body)};
 }
@@ -107,7 +107,7 @@ void on_hit(uint64_t car, uint64_t other, uint64_t point, float impulse) {
     const uint32_t kind = other ? at<uint32_t>(other + 0x58) >> 1 & 7 : 1;
     Dent hit{where, push, std::min(0.4f, (speed - 1.5f) * 0.03f), kind == 1 ? 0.75f : kind == 3 ? 0.3f : 0.55f};
     dent(car, hit);
-    if (g_test) std::printf("[Dents] %.1f m/s at %.2f %.2f %.2f way %.2f %.2f %.2f by kind %u: %.2f m, %zu dents\n", speed, where.x, where.y, where.z,
+    if (g_test && known(car)) std::printf("[Dents] %.1f m/s at %.2f %.2f %.2f way %.2f %.2f %.2f by kind %u: %.2f m, %zu dents\n", speed, where.x, where.y, where.z,
                             push.x, push.y, push.z, kind, hit.depth, g_cars[car].body->dents.size());
 }
 
@@ -159,7 +159,7 @@ uint64_t on_render(const uint64_t* a) { // the number of this draw, as a float's
 }
 
 // CEntity::Render(x0) of a vehicle: `var` holds what `pre` returns from then on. It only lists the parts with glass (the
-// body, the doors); RenderAlphaElements draws them right after, and then `var` is cleared. Everything else goes straight on.
+// body, the doors); RenderAlphaElements draws them right after, and then `var` is cleared. Everything else clears it and goes straight on.
 constexpr uint32_t kRenderStub[20] = {
     0xb9405810u, // 0x00: ldr w16, [x0, #0x58]
     0x121f0a10u, // 0x04: and w16, w16, #0xe
@@ -176,9 +176,11 @@ constexpr uint32_t kRenderStub[20] = {
     0xd63f0200u, // 0x30: blr x16
     0xa8c27bfdu, // 0x34: ldp x29, x30, [sp], #0x20
     0xd65f03c0u, // 0x38: ret
-    0x580000f0u, // 0x3c: ldr x16, #0x58 (orig)
-    0xd61f0200u, // 0x40: br x16
-    0xd503201fu, 0xd503201fu, 0xd503201fu, // nop
+    0x58000130u, // 0x3c: ldr x16, #0x60 (var)
+    0xb900021fu, // 0x40: str wzr, [x16]
+    0x580000b0u, // 0x44: ldr x16, #0x58 (orig)
+    0xd61f0200u, // 0x48: br x16
+    0xd503201fu, // 0x4c: nop
 };
 constexpr uint32_t kAlphaStub[8] = {
     0xa9bf7bfdu, // 0x00: stp x29, x30, [sp, #-0x10]!

@@ -71,7 +71,9 @@ Não precisamos da Jolt nem da gaiola para o resultado que aparece na tela. A id
 
 1. Protótipo (30/12/2026, `enhance.car_dents=1`, desligado por padrão e fora do menu): amassado fixo e batida real contra
    uma parede funcionam no Vulkan; o fixo também no D3D12 (Proton). Outro Kuruma na mesma cena continua intacto. `LCS_DIAG_DENT=1` põe três amassados no primeiro carro; `=2` só registra as batidas.
-   Falta ver a sombra, os vetores de movimento, a oficina (`Fix`), a troca de save e o custo no trânsito.
+   A batida real só foi vista no Vulkan, e sem uma foto da mesma batida com a opção desligada: parte do estrago no bico
+   pode ser do dano original (peças trocadas).
+   Falta ver essa comparação, a sombra, os vetores de movimento, a oficina (`Fix`), a troca de save e o custo no trânsito.
 2. Ajustar profundidade e largura jogando, e pôr a opção no menu.
 3. Tiros, golpes e explosões; rodas tortas; vidros.
 4. Colisão que acompanha a lataria e física completa: só se ainda fizer falta. Mexem na direção e nas missões.

@@ -31,6 +31,9 @@ int main() {
     for (int i = 0; i < 20; ++i) add(dents, {{-0.9f, 0.1f, 0}, {1, 0, 0}, 0.4f, 0.6f});
     check(dents[0].depth > 0.1f && dents[0].depth < 0.17f, "the doors do not reach the people inside");
 
+    check(!add(dents, {{-0.9f, 0.1f, 0}, {1, 0, 0}, 0.4f, 0.6f}) && add(dents, {{0, 2.3f, 0}, {0, -1, 0}, 0.1f, 0.6f}),
+          "says whether something changed");
+
     // The metal never folds: along the push, points keep their order.
     dents.clear();
     for (int i = 0; i < 9; ++i) add(dents, {{0, 2, 0}, {0, -1, 0}, 0.4f, 0.3f});
