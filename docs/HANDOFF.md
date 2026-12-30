@@ -110,10 +110,14 @@ Correr, pular ou entrar num carro levanta. A tecla C deixou de olhar para trás 
   - Os passos são do próprio LCS: grupos de animação 0x36 a 0x38 (costas, esquerda, direita), que o jogo não usa. O jogo continua
     dono da velocidade e das paredes; o código só escolhe o grupo e vira o deslocamento para onde o analógico aponta.
   - A animação de mirar com as duas mãos (201) segura o corpo todo. Andando, os nós da raiz, da pelve e das pernas ficam sem
-    quadros e os recebem de volta ao parar; o tronco recebe ao desenhar o giro que a raiz dava, metade em cada vértebra.
+    quadros e os recebem de volta ao parar; o tronco recebe ao desenhar o giro que a raiz dava, metade em cada vértebra. Esse giro
+    é lido a cada quadro no tempo e no peso atuais da animação: lido uma vez só, quem já vinha andando ou recarregava ficava torto.
+    `CWeapon::Fire` recebe o cano já virado, senão o traço sai do lado.
+  - Quem está na mira é achado pela linha da câmera, não pela do personagem, que passa ao lado do círculo.
   - Já existiam: troca de arma bloqueada na mira, levantar com arma sem tiro agachado, câmera e reação. O ângulo de braço opcional
     do mod imita o do LCS: aqui é o nativo (pistola a até 4 graus da horizontal com a mira reta).
-  - Não testados no LCS: os consertos do mod para o cano da minigun, a recarga rápida, o pulo e a precisão da mira automática, que são do VC.
+  - Lança-foguetes mira em primeira pessoa e fica parado, como no original. A tecla de andar vale na mira.
+  - Não verificados no LCS: os consertos do mod para o cano da minigun, a recarga rápida, o pulo e a precisão da mira automática, que são do VC.
 - Aberto, anterior a isto: `LCS_BENCH_SPOTS=-1200,-620,14,270` (salto de ilha) cai em `cWorldStream::SwapToStreamedSector`.
 - Nas execuções ninguém tem a colisão do jogo: `find_room` confere o caminho dos dois e afasta a cena da parede em até 1,2 m; sem
   espaço, sai o ataque comum do jogo.

@@ -374,12 +374,16 @@ void LCSFreeAim::react_aimed_ped(uint64_t player) {
     const int32_t size = *reinterpret_cast<const int32_t*>(pool + 0x10ULL);
     if (!objs || !flags) return;
     const auto* pp = reinterpret_cast<const float*>(player + kPedPosOffset);
-    const float ox = pp[0], oy = pp[1], oz = pp[2] + kPivotHeight;
-    const float cp = std::cos(m_pitch);
-    const float dx = cp * std::cos(m_yaw), dy = cp * std::sin(m_yaw), dz = std::sin(m_pitch);
-    aim_walk::test_target(pool, player, last, ox, oy, oz, dx, dy);
+    // The camera's line, as the shot's: the camera is to a side of him, a line from him would pass beside the reticle.
+    CameraBlend::View view{};
+    if (!drawn_view(player, view)) return;
+    const float ox = pp[0] + view.pos[0], oy = pp[1] + view.pos[1], oz = pp[2] + view.pos[2];
+    const float cp = std::cos(view.pitch);
+    const float dx = cp * std::cos(view.yaw), dy = cp * std::sin(view.yaw), dz = std::sin(view.pitch);
+    const float own = -(view.pos[0] * dx + view.pos[1] * dy + view.pos[2] * dz); // how far down that line he is
+    aim_walk::test_target(pool, player, last, ox, oy, oz, dx, dy, m_pitch);
     uint64_t best = 0;
-    float best_t = 100.0f;
+    float best_t = own + 100.0f;
     for (int32_t i = 0; i < size; ++i) {
         if (*reinterpret_cast<const int8_t*>(flags + i) < 0) continue;  // free slot
         const uint64_t p = objs + static_cast<uint64_t>(i) * 0xdc0ULL;
@@ -387,7 +391,7 @@ void LCSFreeAim::react_aimed_ped(uint64_t player) {
         const auto* q = reinterpret_cast<const float*>(p + kPedPosOffset);
         const float vx = q[0] - ox, vy = q[1] - oy, vz = q[2] + 0.2f - oz;
         const float t = vx * dx + vy * dy + vz * dz;  // along the aim
-        if (t < 0.5f || t >= best_t) continue;
+        if (t < own + 0.5f || t >= best_t) continue;
         const float ex = vx - t * dx, ey = vy - t * dy, ez = vz - t * dz;
         if (ex * ex + ey * ey + ez * ez * 0.25f > 0.36f) continue;  // a body: 0.6 m across, 1.2 m tall
         best = p;
@@ -397,7 +401,7 @@ void LCSFreeAim::react_aimed_ped(uint64_t player) {
     const float eye[3] = {ox, oy, oz};
     float reached = 0;
     if (line_free(eye, reinterpret_cast<const float*>(best + kPedPosOffset), true, reached)) m_aimed_ped = best;
-    if (best_t >= 40.0f) return;
+    if (best_t >= own + 40.0f) return;
     const bool sees = (m_cpu->call_nested_f(m_fn_can_see_entity, {best, player}, {2.0943952f}) & 1) != 0;
     if (sees) m_cpu->call_nested(m_fn_react_point_gun, {best, player});
     // LCS_DIAG_AIMREACT=1: the ped under the reticle, whether it sees Toni, its state ([AimReact])

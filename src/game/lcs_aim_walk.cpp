@@ -51,7 +51,8 @@ uint64_t g_get_pad = 0, g_left_right = 0, g_up_down = 0, g_time_step = 0;
 uint64_t g_association = 0, g_of_group = 0, g_add = 0; // RslAnimBlendElementGroupGetAssociation, CAnimManager's
 uint64_t g_state = 0, g_screen = 0, g_polygon = 0, g_height = 0, g_hud = 0, g_hud_on = 0;
 uint64_t g_teleport = 0; // CPed::Teleport
-uint64_t g_node = 0; // CAnimBlendNode::Update
+uint64_t g_node = 0, g_find_key = 0; // CAnimBlendNode::Update, FindKeyFrame
+uint64_t g_fire = 0, g_player = 0; // CWeapon::Fire, FindPlayerPed
 uint64_t g_real_move = 0, g_anim_groups = 0, g_render = 0;
 
 struct Walk {
@@ -79,61 +80,103 @@ void set_group(uint64_t ped, int group) {
     }
 }
 
-// The aiming clip of a pistol moves the arm alone; that of a two-handed weapon holds the whole body, legs and place too.
-// While he walks its nodes for the root, the pelvis and the legs have no keys, as the pistol's have none, and get them back.
+// The aiming clip of a pistol moves the arm alone; those of a two-handed weapon, the reload too, hold the whole body, legs and
+// place as well. While he walks their nodes for the root, the pelvis and the legs have no keys, as the pistol's have none, and
+// get them back.
 constexpr int kLegs[] = {0, 1, 16, 17, 18, 19, 20, 21, 22, 23};
-struct Held {
-    uint64_t clip = 0, nodes = 0, keys[std::size(kLegs)] = {};
-    Vec pelvis[3]; // its axes in the ped's space, as the clip has them
-};
+struct Turn { float x = 0, y = 0, z = 0, w = 1; };
+struct Held { uint64_t clip = 0, nodes = 0, keys[std::size(kLegs)] = {}; };
 std::vector<Held> g_held;
+struct { Turn pelvis; float part = 0; } g_aimed; // where those clips have the pelvis in the ped's space, and how much they count
+
 template <class F> void aiming_clips(uint64_t ped, F&& f) {
     const uint64_t clump = at<uint64_t>(ped + 0x70), data = clump ? at<uint64_t>(clump + 0x30) : 0;
     for (uint64_t a = data ? at<uint64_t>(data) : 0; a; a = at<uint64_t>(a))
         if (const int id = at<int16_t>(a + 0x44); (at<uint16_t>(a + 0x10) & 0x10) && id >= 0xc9 && id <= 0xcb && at<int32_t>(a + 0x20) == 24) f(a);
 }
-struct Turn { float x = 0, y = 0, z = 0, w = 1; };
-Turn turn_of(uint64_t node) { // what the clip has there now
-    alignas(16) float place[4] = {};
-    alignas(16) Turn q{0, 0, 0, 0};
-    if (at<uint64_t>(node + 0x20)) g_cpu->call_nested_f(g_node, {node, reinterpret_cast<uint64_t>(place), reinterpret_cast<uint64_t>(&q)}, {1.0f});
+Turn times(const Turn& a, const Turn& b) {
+    return {a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y, a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+            a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w, a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z};
+}
+Turn unit(const Turn& q) {
     const float length = std::sqrt(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w);
     return length < 0.01f ? Turn{} : Turn{q.x / length, q.y / length, q.z / length, q.w / length};
 }
-Vec turned(const Turn& q, const Vec& v) {
-    const Vec t{2 * (q.y * v.z - q.z * v.y), 2 * (q.z * v.x - q.x * v.z), 2 * (q.x * v.y - q.y * v.x)};
-    return {v.x + q.w * t.x + q.y * t.z - q.z * t.y, v.y + q.w * t.y + q.z * t.x - q.x * t.z, v.z + q.w * t.z + q.x * t.y - q.y * t.x};
+// What a node without its keys would have at this time of its clip.
+Turn turn_at(uint64_t node, uint64_t keys, float time) {
+    alignas(16) float place[4] = {};
+    alignas(16) Turn q{0, 0, 0, 0};
+    if (!keys) return {};
+    at<uint64_t>(node + 0x20) = keys;
+    g_cpu->call_nested_f(g_find_key, {node}, {time});
+    g_cpu->call_nested_f(g_node, {node, reinterpret_cast<uint64_t>(place), reinterpret_cast<uint64_t>(&q)}, {1.0f});
+    at<uint64_t>(node + 0x20) = 0;
+    return unit(q);
 }
-bool free_legs(uint64_t ped) { // true: a clip has let go of them now
+bool free_legs(uint64_t ped) { // once a frame; true: a clip has let go of them now
     bool any = false;
+    std::vector<Held> live;
+    Turn sum{0, 0, 0, 0};
+    float part = 0;
     aiming_clips(ped, [&](uint64_t a) {
         Held h{at<uint64_t>(a + 0x30), at<uint64_t>(a + 0x28)};
-        bool has = false;
-        if (at<uint64_t>(h.nodes + 0x20)) {
-            const Turn root = turn_of(h.nodes), pelvis = turn_of(h.nodes + 0x30);
-            const Vec axes[3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
-            for (int i = 0; i < 3; ++i) h.pelvis[i] = turned(root, turned(pelvis, axes[i]));
+        bool fresh = false;
+        for (size_t i = 0; i < std::size(kLegs); ++i)
+            fresh |= (h.keys[i] = std::exchange(at<uint64_t>(h.nodes + kLegs[i] * 0x30 + 0x20), 0)) != 0;
+        if (!fresh) {
+            const auto was = std::find_if(g_held.begin(), g_held.end(), [&](const Held& o) { return o.nodes == h.nodes && o.clip == h.clip; });
+            if (was == g_held.end()) return; // a pistol's
+            h = *was;
         }
-        for (size_t i = 0; i < std::size(kLegs); ++i) {
-            uint64_t& keys = at<uint64_t>(h.nodes + kLegs[i] * 0x30 + 0x20);
-            has |= (h.keys[i] = std::exchange(keys, 0)) != 0;
-        }
-        if (!has) return;
-        std::erase_if(g_held, [&](const Held& o) { return o.nodes == h.nodes; });
-        g_held.push_back(h);
-        any = true;
+        any |= fresh;
+        live.push_back(h);
+        if (!h.keys[0]) return;
+        float& weight = at<float>(a + 0x18); // the game multiplies by it
+        float& step = at<float>(a + 0x14); // and goes on by it
+        const float w = std::exchange(weight, 1.0f), by = std::exchange(step, 0.0f), time = at<float>(a + 0x3c);
+        const Turn root = turn_at(h.nodes, h.keys[0], time), pelvis = times(root, turn_at(h.nodes + 0x30, h.keys[1], time));
+        weight = w, step = by;
+        const float way = sum.x * pelvis.x + sum.y * pelvis.y + sum.z * pelvis.z + sum.w * pelvis.w < 0 ? -w : w;
+        sum = {sum.x + way * pelvis.x, sum.y + way * pelvis.y, sum.z + way * pelvis.z, sum.w + way * pelvis.w};
+        part += w;
     });
+    g_held = std::move(live);
+    g_aimed = {unit(sum), std::min(part, 1.0f)};
     return any;
 }
 void hold_legs(uint64_t ped) {
+    g_aimed = {};
     if (g_held.empty()) return;
     aiming_clips(ped, [&](uint64_t a) { // only what is still there: the game frees them
-        for (const Held& h : g_held)
-            if (h.nodes == at<uint64_t>(a + 0x28) && h.clip == at<uint64_t>(a + 0x30))
-                for (size_t i = 0; i < std::size(kLegs); ++i)
-                    if (uint64_t& keys = at<uint64_t>(h.nodes + kLegs[i] * 0x30 + 0x20); !keys) keys = h.keys[i];
+        for (const Held& h : g_held) {
+            if (h.nodes != at<uint64_t>(a + 0x28) || h.clip != at<uint64_t>(a + 0x30)) continue;
+            for (size_t i = 0; i < std::size(kLegs); ++i) {
+                const uint64_t node = h.nodes + kLegs[i] * 0x30;
+                if (at<uint64_t>(node + 0x20) || !h.keys[i]) continue;
+                at<uint64_t>(node + 0x20) = h.keys[i];
+                g_cpu->call_nested_f(g_find_key, {node}, {at<float>(a + 0x3c)}); // the clip went on without them
+            }
+        }
     });
     g_held.clear();
+}
+
+// The last turn of the chest: the game shoots from where the weapon was before it.
+struct {
+    bool on = false;
+    Vec axis, joints[2]; // from the ped's place
+    float sine = 0, cosine = 1;
+    Vec turned(const Vec& v) const {
+        const float along = (axis.x * v.x + axis.y * v.y + axis.z * v.z) * (1 - cosine);
+        return {v.x * cosine + (axis.y * v.z - axis.z * v.y) * sine + axis.x * along, v.y * cosine + (axis.z * v.x - axis.x * v.z) * sine + axis.y * along,
+                v.z * cosine + (axis.x * v.y - axis.y * v.x) * sine + axis.z * along};
+    }
+} g_chest;
+void move_muzzle(uint64_t ped, float* p) {
+    const float* at_ped = &at<float>(ped + 0x40);
+    Vec v{p[0] - at_ped[0], p[1] - at_ped[1], p[2] - at_ped[2]};
+    for (const Vec& joint : g_chest.joints) v = joint + g_chest.turned(v - joint);
+    p[0] = at_ped[0] + v.x, p[1] = at_ped[1] + v.y, p[2] = at_ped[2] + v.z;
 }
 
 void draw_health() {
@@ -190,6 +233,7 @@ void frame(uint64_t ped, bool aiming) {
     const float step = std::clamp(at<float>(g_time_step), 0.0f, 3.0f) * 0.07f; // as the game's own walk
     const bool freed = free_legs(ped);
     if (g_walk.speed == 0 || group != g_walk.group || freed) fade_player_pose();
+    if (g_walk.speed == 0) g_walk.speed = std::clamp(at<float>(ped + 0xc28), 0.0f, kRun); // on the move already
     g_walk.speed += std::clamp(want - g_walk.speed, -step, step);
 }
 
@@ -203,36 +247,40 @@ void move(uint64_t ped) {
 
 // The clip turns him aside by the root, and the arms with it: without that, the weapon would point to the side. The chest gets
 // the turn of the clip back, half at each of the two joints of the spine.
-void turn_chest(float* m, const gore::Skeleton& s, float heading) {
+void turn_chest(float* m, const gore::Skeleton& s, float heading, const float* place) {
+    g_chest.on = false;
     const int pelvis = s.index(1), spine = s.index(2), chest = s.index(3);
-    if (g_walk.speed <= 0 || g_held.empty() || pelvis < 0 || spine < 0 || chest < 0) return;
+    if (g_walk.speed <= 0 || g_aimed.part <= 0 || pelvis < 0 || spine < 0 || chest < 0) return;
     const float sn = std::sin(heading), cs = std::cos(heading);
     const auto world = [&](const Vec& v) { return Vec{cs * v.x - sn * v.y, sn * v.x + cs * v.y, v.z}; };
-    float c[3][3] = {}; // from the pelvis as it is to the pelvis of the clip
+    const Turn& q = g_aimed.pelvis;
+    const Vec axes[3] = {{1 - 2 * (q.y * q.y + q.z * q.z), 2 * (q.x * q.y + q.w * q.z), 2 * (q.x * q.z - q.w * q.y)},
+                         {2 * (q.x * q.y - q.w * q.z), 1 - 2 * (q.x * q.x + q.z * q.z), 2 * (q.y * q.z + q.w * q.x)},
+                         {2 * (q.x * q.z + q.w * q.y), 2 * (q.y * q.z - q.w * q.x), 1 - 2 * (q.x * q.x + q.y * q.y)}};
+    float c[3][3] = {}; // from the pelvis as it is to the pelvis of the clips
     for (int row = 0; row < 3; ++row) {
-        const Vec to = world(g_held.back().pelvis[row]);
+        const Vec to = world(axes[row]);
         const float* now = m + pelvis * 16 + row * 4;
         const float t[3] = {to.x, to.y, to.z};
         for (int i = 0; i < 3; ++i)
             for (int j = 0; j < 3; ++j) c[i][j] += t[i] * now[j];
     }
     const Vec axis{c[2][1] - c[1][2], c[0][2] - c[2][0], c[1][0] - c[0][1]};
-    const float sine = std::hypot(axis.x, axis.y, axis.z), half = std::atan2(sine, c[0][0] + c[1][1] + c[2][2] - 1) / 2;
+    const float sine = std::hypot(axis.x, axis.y, axis.z), half = std::atan2(sine, c[0][0] + c[1][1] + c[2][2] - 1) * g_aimed.part / 2;
     if (sine < 1e-4f) return;
-    const Vec k{axis.x / sine, axis.y / sine, axis.z / sine};
-    const float sh = std::sin(half), ch = std::cos(half);
+    g_chest.on = true;
+    g_chest.axis = {axis.x / sine, axis.y / sine, axis.z / sine};
+    g_chest.sine = std::sin(half), g_chest.cosine = std::cos(half);
+    Vec* kept = g_chest.joints;
     for (const int joint : {spine, chest}) {
-        const float at[3] = {m[joint * 16 + 12], m[joint * 16 + 13], m[joint * 16 + 14]};
+        const Vec at{m[joint * 16 + 12], m[joint * 16 + 13], m[joint * 16 + 14]};
+        *kept++ = at - Vec{place[0], place[1], place[2]};
         for (int i = 0; i < s.count; ++i) {
             if (i != joint && !s.under(i, joint)) continue;
             for (int row = 0; row < 4; ++row) {
                 float* p = m + i * 16 + row * 4;
-                const float o = row == 3 ? 1.0f : 0.0f;
-                const Vec v{p[0] - o * at[0], p[1] - o * at[1], p[2] - o * at[2]};
-                const float along = (k.x * v.x + k.y * v.y + k.z * v.z) * (1 - ch);
-                p[0] = o * at[0] + v.x * ch + (k.y * v.z - k.z * v.y) * sh + k.x * along;
-                p[1] = o * at[1] + v.y * ch + (k.z * v.x - k.x * v.z) * sh + k.y * along;
-                p[2] = o * at[2] + v.z * ch + (k.x * v.y - k.y * v.x) * sh + k.z * along;
+                const Vec v{p[0], p[1], p[2]}, now = row == 3 ? at + g_chest.turned(v - at) : g_chest.turned(v);
+                p[0] = now.x, p[1] = now.y, p[2] = now.z;
             }
         }
     }
@@ -240,12 +288,12 @@ void turn_chest(float* m, const gore::Skeleton& s, float heading) {
 
 // LCS_DIAG_AIM_HEALTH: somebody stands on the aim line, with less and less health, further and further ([AimHealth],
 // scratch/health_<n>.bmp). Goes with LCS_DIAG_CROUCH=weapon:s.
-void test_target(uint64_t pool, uint64_t player, uint64_t aimed, float x, float y, float z, float to_x, float to_y) {
+void test_target(uint64_t pool, uint64_t player, uint64_t aimed, float x, float y, float z, float to_x, float to_y, float& pitch) {
     static const bool s_on = std::getenv("LCS_DIAG_AIM_HEALTH") != nullptr;
     static uint64_t s_ped = 0;
     static float s_time = 0;
     static size_t s_shown = 0;
-    static constexpr struct { float away, health; } kCases[] = {{6, 1}, {6, 0.6f}, {6, 0.3f}, {6, 0.05f}, {6, 0}, {20, 1}, {38, 0.3f}, {90, 1}};
+    static constexpr struct { float away, health; } kCases[] = {{6, 1}, {6, 0.6f}, {6, 0.3f}, {6, 0.05f}, {20, 1}, {38, 0.3f}, {90, 1}, {6, 0}};
     if (!s_on || !g_cpu) return;
     for (int i = 0; !s_ped && i < at<int32_t>(pool + 0x10); ++i)
         if (const uint64_t p = at<uint64_t>(pool) + 0xdc0ULL * i; !(at<uint8_t>(at<uint64_t>(pool + 8) + i) & 0x80) && p != player && !at<uint8_t>(p + 0x618) && at<float>(p + 0x5a0) > 0) s_ped = p;
@@ -255,6 +303,7 @@ void test_target(uint64_t pool, uint64_t player, uint64_t aimed, float x, float 
     const auto& c = kCases[step];
     alignas(16) const float to[4] = {x + to_x * c.away, y + to_y * c.away, z - 0.6f, 1};
     g_cpu->call_nested(g_teleport, {s_ped, reinterpret_cast<uint64_t>(to)});
+    pitch = std::atan2(at<float>(s_ped + 0x48) + 0.2f - z, c.away); // the street may rise
     at<float>(s_ped + 0x5a0) = c.health * at<float>(s_ped + 0x91c);
     if (s_shown > step || s_time < 0.45f * static_cast<float>(step) + 0.3f) return;
     std::cout << "[AimHealth] " << step << ": " << c.away << " m, health " << at<float>(s_ped + 0x5a0) << " of " << at<float>(s_ped + 0x91c) << ", aimed at " << (aimed == s_ped) << "\n" << std::flush;
@@ -275,12 +324,13 @@ void install_aim_walk(const lcs::cpu::ElfImage& image_game, lcs::cpu::DynarmicCo
              {&g_state, "_Z17RslRenderStateSet14RslRenderStatePv"}, {&g_screen, "_ZN7CSprite15CalcScreenCoorsERK7CVectorPS0_PfS4_bb"},
              {&g_hud, "_ZN4CHud19m_Wants_To_Draw_HudE"}, {&g_hud_on, "_ZN12CMenuManager14m_PrefsDrawHUDE"},
              {&g_polygon, "_ZN9CSprite2d13Draw2DPolygonEffffffffRK5CRGBA"}, {&g_height, "_ZN7Display15GetScreenHeightEv"},
-             {&g_teleport, "_ZN4CPed8TeleportE7CVector"}, {&g_node, "_ZN14CAnimBlendNode6UpdateER7CVectorR11CQuaternionf"},
+             {&g_teleport, "_ZN4CPed8TeleportE7CVector"}, {&g_find_key, "_ZN14CAnimBlendNode12FindKeyFrameEf"}, {&g_node, "_ZN14CAnimBlendNode6UpdateER7CVectorR11CQuaternionf"},
+             {&g_fire, "_ZN7CWeapon4FireEP7CEntityP7CVector"}, {&g_player, "_Z13FindPlayerPedv"},
              {&g_real_move, "_ZN10CPlayerPed15SetRealMoveAnimEv"}, {&g_anim_groups, "_ZN10CPlayerPed17ProcessAnimGroupsEv"},
              {&g_render, "_ZN14CWeaponEffects6RenderEv"}})
         found = (*address = image_game.find_symbol(name)) != 0 && found;
     auto& hle = lcs::cpu::HLEManager::instance();
-    const struct { uint64_t slot, original; } hooks[] = {{bias + 0x806440, g_real_move}, {bias + 0x8064b0, g_anim_groups}, {bias + 0x8077a0, g_render}};
+    const struct { uint64_t slot, original; } hooks[] = {{bias + 0x806440, g_real_move}, {bias + 0x8064b0, g_anim_groups}, {bias + 0x8077a0, g_render}, {bias + 0x806348, g_fire}};
     for (const auto& h : hooks) found = found && at<uint64_t>(h.slot) == h.original;
     if (!found) {
         std::cerr << "[AimWalk] Symbols not found: free aim stands still.\n";
@@ -301,6 +351,11 @@ void install_aim_walk(const lcs::cpu::ElfImage& image_game, lcs::cpu::DynarmicCo
             g_cpu->call_nested(g_render, {});
             draw_health();
             return 0;
+        }),
+        hle.register_function("__lcs_aim_fire", [](const uint64_t* a) -> uint64_t {
+            const uint64_t weapon = a[0], ped = a[1], muzzle = a[2];
+            if (muzzle && aim_walk::walking() && g_chest.on && ped == g_cpu->call_nested(g_player, {})) move_muzzle(ped, &at<float>(muzzle));
+            return g_cpu->call_nested(g_fire, {weapon, ped, muzzle});
         }),
     };
     for (size_t i = 0; i < std::size(hooks); ++i) {
