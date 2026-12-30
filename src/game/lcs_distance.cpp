@@ -1613,6 +1613,19 @@ void LcsDistance::on_pools_initialise_post() {
             {0x40036cULL, 0x71008d1fu, (cars + 1) >> 1},
         });
     }
+    // DELETE_OBJECT (script command 0x10d) ignores a handle past 0x1dd00: slot 477, two over the original pool. What a
+    // mission made in a later slot stayed in the world for good (the meat of Dead Meat, MAC4, lying in the road).
+    if (const int32_t objects = pool_size(kGotObjectPoolRva); objects > 475) {
+        const uint64_t va = m_load_bias + 0x3e29f0ULL;
+        const uint32_t original[2] = {0x529ba009u, 0x72a00029u};  // mov w9, #0xdd00; movk w9, #1, lsl #16
+        const uint32_t limit = static_cast<uint32_t>(objects + 2) << 8;
+        const uint32_t want[2] = {0x52800009u | (limit & 0xffffu) << 5, 0x72a00009u | (limit >> 16) << 5};
+        if (std::memcmp(reinterpret_cast<const void*>(va), original, sizeof(original)) == 0) {
+            patch_mem(*cpu, va, want, sizeof(want));
+        } else if (std::memcmp(reinterpret_cast<const void*>(va), want, sizeof(want)) != 0) {
+            std::cout << "  [Distance] DELETE_OBJECT is not as expected; mission objects past slot 477 will stay.\n";
+        }
+    }
     if (wanted) {
         std::cout << "  [Distance] Ped / vehicle pointer checks over " << peds << " / " << cars << " slots ("
                   << patched << "/" << wanted << ").\n";
