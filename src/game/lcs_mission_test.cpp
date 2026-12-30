@@ -1,11 +1,13 @@
 #include "game/lcs_mission_test.h"
 
 #include "game/lcs_trainer.h"
+#include "graphics/gfx_backend.h"
 
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <string>
 
 namespace lcs::game {
 
@@ -15,7 +17,7 @@ constexpr uint64_t kGotMissionOffsets = 0x7fb340ULL; // CTheScripts::MultiScript
 constexpr uint64_t kGotMissionSpace = 0x7fb328ULL;   // where in the script space a mission is loaded
 constexpr uint64_t kGotActiveScripts = 0x7fb2e0ULL;
 constexpr uint64_t kGotScriptSpace = 0x7fadc8ULL;
-constexpr uint64_t kGotVehiclePool = 0x7f9720ULL;
+constexpr uint64_t kGotVehiclePool = 0x7f9720ULL, kGotObjectPool = 0x7f9a40ULL;
 constexpr uint64_t kScriptIp = 0x20, kScriptIsMission = 0x216;
 constexpr uint32_t kLargestMission = 0x5c40;
 
@@ -31,6 +33,8 @@ void tick_mission_test(const lcs::cpu::ElfImage& image_game, lcs::cpu::DynarmicC
     if (s_mission < 0 || s_mission > 117) return;
     static const int s_slot = env_int("LCS_DIAG_MISSION_SLOT", 8), s_car = env_int("LCS_DIAG_MISSION_CAR", -1),
                      s_veh_slot = env_int("LCS_DIAG_MISSION_VEHSLOT", -1),
+                     s_object = env_int("LCS_DIAG_MISSION_OBJECT", -1), s_obj_slot = env_int("LCS_DIAG_MISSION_OBJSLOT", -1),
+                     s_shots = env_int("LCS_DIAG_MISSION_SHOTS", 0),
                      s_seconds = env_int("LCS_DIAG_MISSION_SECONDS", 120);
     static int s_stage = 0;
     static float s_time = 0.0f, s_report = 0.0f;
@@ -88,6 +92,15 @@ void tick_mission_test(const lcs::cpu::ElfImage& image_game, lcs::cpu::DynarmicC
         std::printf("  [MissionTest] %.1f s: script moved from %06x to %06x\n", s_time, ip, to);
     }
 
+    if (s_obj_slot >= 0) { // the streamed world takes slots all the time
+        int32_t& next = *reinterpret_cast<int32_t*>(*reinterpret_cast<const uint64_t*>(got(kGotObjectPool)) + 0x14);
+        if (next < s_obj_slot) next = s_obj_slot;
+    }
+    static int s_shot = 0;
+    if (s_shots > 0 && s_time >= static_cast<float>((s_shot + 1) * s_shots)) {
+        lcs::graphics::gfx::request_screenshot(("scratch/mission_" + std::to_string(s_shot++) + ".bmp").c_str());
+    }
+
     s_report += dt;
     const bool ended = !script && s_time > 2.0f;
     if ((ip != s_ip_was && s_report >= 0.5f) || ended) {
@@ -97,6 +110,13 @@ void tick_mission_test(const lcs::cpu::ElfImage& image_game, lcs::cpu::DynarmicC
         if (s_car >= 0) {
             const uint32_t handle = *reinterpret_cast<const uint32_t*>(space + s_car * 4);
             std::printf(", car %08x slot %d", handle, static_cast<int32_t>(handle) >> 8);
+        }
+        if (s_object >= 0) {
+            const int32_t handle = *reinterpret_cast<const int32_t*>(space + s_object * 4), slot = handle >> 8;
+            const uint64_t pool = *reinterpret_cast<const uint64_t*>(got(kGotObjectPool));
+            const bool there = slot >= 0 && slot < *reinterpret_cast<const int32_t*>(pool + 0x10) &&
+                               reinterpret_cast<const uint8_t*>(*reinterpret_cast<const uint64_t*>(pool + 8))[slot] == (handle & 0xff);
+            std::printf(", object %08x slot %d %s", handle, slot, there ? "there" : "gone");
         }
         std::printf("%s\n", ended ? ", mission over" : "");
         std::fflush(stdout);
