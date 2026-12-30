@@ -34,9 +34,12 @@ inline constexpr size_t kMostDents = 16;
 inline constexpr float kDeepest = 0.65f;
 
 // Between the axles people sit, and the frame holds.
-inline float deepest_at(Vec at) { return 0.16f + (kDeepest - 0.16f) * smooth((std::fabs(at.y) - 0.9f) / 0.45f); }
-// How far behind the place that was hit the metal still gives. Long enough that it never folds through itself.
-inline float length_of(const Dent& d) { return 0.25f + 2.5f * d.depth; }
+inline float deepest_at(Vec at) { return 0.2f + (kDeepest - 0.2f) * smooth((std::fabs(at.y) - 0.9f) / 0.45f); }
+// How far behind the place that was hit the metal still gives: short, a crash crushes what is before the wheels and leaves
+// their arches; long enough that it never folds through itself.
+inline float length_of(const Dent& d) { return 0.15f + 1.5f * d.depth; }
+// From -1 to 1 and back once in every unit, with sharp turns: a crease.
+inline float zigzag(float v) { return std::fabs(v - std::floor(v) - 0.5f) * 4.0f - 1.0f; }
 
 // One more hit. Near an older dent it deepens that one, less the deeper it already is. False: nothing to see changed.
 inline bool add(std::vector<Dent>& dents, Dent hit) {
@@ -79,7 +82,7 @@ inline float reach(const Dent& d, Vec p) {
     const float q = (aside * aside + over * over) / (d.radius * d.radius);
     if (q >= 1.0f || t >= l) return 0.0f;
     // What stood out before the place is pressed back to it; behind it the metal gives less and less.
-    const float along = t >= 0 ? (1.0f - t / l) * (1.0f - t / l) : (1.0f + 2.0f * std::min(-t, 0.25f) / l) * (1.0f - smooth((-t - 0.25f) / l));
+    const float along = t >= 0 ? std::pow(1.0f - t / l, 1.5f) : (1.0f + 1.5f * std::min(-t, 0.25f) / l) * (1.0f - smooth((-t - 0.25f) / l));
     return (1.0f - q) * (1.0f - q) * along;
 }
 // Whether a dent may move something between two points. Never says no to one it does.
@@ -95,7 +98,8 @@ inline bool touches(const Dent& d, Vec a, Vec b) {
 
 inline Vec moved(const std::vector<Dent>& dents, Vec p) {
     Vec sum;
-    float deepest = 0, lift = 0;
+    float deepest = 0, lift = 0, torn = 0;
+    Vec creased;
     for (const Dent& d : dents) {
         const float k = reach(d, p);
         if (k <= 0) continue;
@@ -107,15 +111,21 @@ inline Vec moved(const std::vector<Dent>& dents, Vec p) {
         // Pushed together from the end, the bonnet or the boot lid buckles up in the middle.
         const float t = dot(p - d.at, d.push) / length_of(d);
         if (t > 0 && std::fabs(d.push.y) > 0.6f) {
-            const float bow = 16.0f * t * t * (1.0f - t) * (1.0f - t), side = k / ((1.0f - t) * (1.0f - t));
-            lift = std::max(lift, 0.3f * d.depth * bow * side * smooth((p.z - 0.05f) / 0.2f) * smooth((0.6f - p.z) / 0.25f));
+            const float bow = 16.0f * t * t * (1.0f - t) * (1.0f - t), side = k / std::pow(1.0f - t, 1.5f);
+            lift = std::max(lift, 0.3f * d.depth * bow * side * smooth((p.z - 0.05f) / 0.2f) * smooth((0.45f - p.z) / 0.15f));
+        }
+        // What is crushed is creased: across the push, up and to the sides.
+        const float along = dot(p, d.push), crease = std::min(0.05f, 0.12f * d.depth) * std::min(1.0f, 2.5f * k);
+        if (crease > torn) {
+            torn = crease;
+            creased = a.up * (crease * zigzag(along * 2.1f + x * 0.9f + d.at.x)) + a.side * (crease * zigzag(along * 1.8f - z * 1.3f + d.at.x * 2.0f));
         }
     }
     if (deepest <= 0) return p;
     // Dents over one another do not add up.
     const float most = std::min(deepest, deepest_at(p)), size = gore::length(sum);
     if (size > most) sum = sum * (most / size);
-    return p + sum + Vec{0, 0, lift};
+    return p + sum + creased + Vec{0, 0, lift};
 }
 
 // The normal of the bent surface: the plane square to it, moved.

@@ -78,6 +78,11 @@ Não precisamos da Jolt nem da gaiola para o resultado que aparece na tela. A id
    - Cada peça refeita custa de 0,07 a 0,5 ms na CPU, só quando o carro bate; o limite é cerca de 2 ms por quadro, e o que
      sobra fica para o quadro seguinte.
    Falta ver os vetores de movimento com FSR, a troca de save jogando e uma sessão longa no trânsito.
+   Largura da batida (30/12/2026): antes, cada contato fazia uma cova redonda; um caminhão reto na parede toca em dois
+   pontos perto do centro e ficava em V. Agora o amassado guarda a faixa onde as caixas de colisão dos dois se cruzam:
+   parede achata a frente toda, poste marca V, meia frente amassa só de um lado. O metal cede até `0,15 + 1,5 × profundidade`
+   atrás do plano, na frente do eixo, com vincos, e o capô empena. Veículo pesado amassa menos. `LCS_DIAG_DENT=3` a `6`
+   põem parede, poste, meia parede e lateral no primeiro veículo, sem precisar bater.
 2. Ajustar profundidade e largura jogando.
 3. Tiros e golpes; rodas tortas; vidros.
 4. Colisão que acompanha a lataria e física completa: só se ainda fizer falta. Mexem na direção e nas missões.

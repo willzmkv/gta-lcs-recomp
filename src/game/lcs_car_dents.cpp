@@ -81,7 +81,7 @@ Vec into(uint64_t car, Vec v) { return {dot(v, row(car, 0)), dot(v, row(car, 1))
 // How far the box round an entity reaches, across a push into the car, from the place that was hit.
 void span_of(uint64_t car, uint64_t entity, const Dent& hit, float (&low)[2], float (&high)[2]) {
     const uint64_t models = at<uint64_t>(g_models), model = models ? at<uint64_t>(models + at<int16_t>(entity + kModelIndex) * 8ull) : 0;
-    const uint64_t shape = model ? at<uint64_t>(model + 0x30) : 0; // CColModel: a sphere, then the box
+    const uint64_t shape = model ? at<uint64_t>(model + 0x30) : 0; // CColModel: a sphere, then the two ends of the box, 16 bytes each
     low[0] = low[1] = high[0] = high[1] = 0;
     if (!shape) return;
     const float* box = &at<float>(shape + 0x10);
@@ -173,8 +173,8 @@ void test_dents(uint64_t car) {
     if (std::exchange(s_done, true)) return;
     if (const int kind = std::atoi(std::getenv("LCS_DIAG_DENT")); kind >= 3) {
         const uint64_t models = at<uint64_t>(g_models), shape = at<uint64_t>(at<uint64_t>(models + at<int16_t>(car + kModelIndex) * 8ull) + 0x30);
-        Dent hit{{0, at<float>(shape + 0x20), -0.1f}, {0, -1, 0}, 0.5f, 0.4f};
-        if (kind == 6) hit.at = {at<float>(shape + 0x1c), 0.3f, 0}, hit.push = {-1, 0, 0};
+        Dent hit{{0, at<float>(shape + 0x24), -0.1f}, {0, -1, 0}, 0.5f, 0.4f};
+        if (kind == 6) hit.at = {at<float>(shape + 0x20), 0.3f, 0}, hit.push = {-1, 0, 0};
         float low[2], high[2];
         span_of(car, car, hit, low, high);
         hit.left = low[0], hit.right = high[0], hit.down = low[1], hit.up = high[1];

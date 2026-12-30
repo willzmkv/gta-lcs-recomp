@@ -1498,7 +1498,11 @@ const RenderBridge::DentedMesh* RenderBridge::dent_car_mesh(int32_t count, uint3
     struct Clock {
         double& ms;
         std::chrono::steady_clock::time_point from = std::chrono::steady_clock::now();
-        ~Clock() { ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count(); }
+        ~Clock() {
+            const double took = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count();
+            ms += took;
+            if (static const bool s_diag = std::getenv("LCS_DIAG_DENT") != nullptr; s_diag) std::printf("[Dents] made in %.2f ms\n", took);
+        }
     } const clock{m_dented_ms};
     mesh.body_version = car.body->version, mesh.vbo_version = vbo->version, mesh.ebo_version = ebo->version, mesh.count = 0;
 
@@ -1549,11 +1553,11 @@ const RenderBridge::DentedMesh* RenderBridge::dent_car_mesh(int32_t count, uint3
         tri.push_back(slot->second);
     }
     const auto& dents = car.body->dents;
-    const auto cut = [&](Vec a, Vec b) {  // longer than 22 cm and near a dent; the same from either end
+    const auto cut = [&](Vec a, Vec b) {  // longer than 15 cm and near a dent; the same from either end
         if (std::tie(b.x, b.y, b.z) < std::tie(a.x, a.y, a.z)) std::swap(a, b);
         const Vec ab = b - a;
         const float len2 = dot(ab, ab);
-        if (len2 < 0.22f * 0.22f) return false;
+        if (len2 < 0.15f * 0.15f) return false;
         for (const auto& d : dents)
             if (lcs::game::dents::touches(d, a, b)) return true;
         return false;
