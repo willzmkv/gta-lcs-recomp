@@ -127,7 +127,10 @@ bool test_held() {
         {10100, "firing 1"}, {10500, "firing 2"}, {10800, "firing 3"}, {11100, "firing 4"}, {11500, "firing 5"}, {12000, "firing 6"}, {12600, "firing 7"}, {13200, "hold"}, {13500, "after"}, {13600, "stop"}, {14200, "still"},
     };
     static constexpr Step kHolding[] = {{2000, "weapon"}, {3000, "aim"}, {5500, "fire"}, {8500, "rest"}, {9000, "gets in"}, {9200, "gets in no more"}, {60000, "rest"}}; // LCS_DIAG_VEHICLE_SHOTS aims
-    static const std::span<const Step> s_steps = g_test_way == 'h' ? std::span<const Step>(kHolding).first(std::strncmp(std::getenv("LCS_DIAG_VEHICLE_SHOTS") ? std::getenv("LCS_DIAG_VEHICLE_SHOTS") : "", "heli", 4) ? std::size(kHolding) : 3) : g_test_way == 'r' ? std::span<const Step>(kRunning) : g_test_way == 'w' ? std::span<const Step>(kWalking) : g_test_way == 'm' ? std::span<const Step>(kMoving) : g_test_way == 'a' || g_test_way == 'b' || g_test_way == 's' ? std::span<const Step>(kAiming) : std::span<const Step>(kSteps);
+    static const char* const s_vehicles = std::getenv("LCS_DIAG_VEHICLE_SHOTS");
+    // Through a scope or a rocket launcher's sight, shot by shot.
+    static constexpr Step kSight[] = {{2000, "weapon"}, {3000, "aim"}, {7500, "fire"}, {7700, "hold"}, {9500, "fire"}, {9700, "hold"}, {11500, "fire"}, {11700, "hold"}, {13500, "fire"}, {13700, "hold"}, {16000, "fire"}, {16200, "hold"}, {18000, "fire"}, {18200, "hold"}, {20000, "fire"}, {20200, "hold"}, {22000, "fire"}, {22200, "hold"}, {60000, "rest"}};
+    static const std::span<const Step> s_steps = g_test_way == 'h' && g_test_weapon >= 28 && g_test_weapon <= 30 ? std::span<const Step>(kSight) : g_test_way == 'h' ? std::span<const Step>(kHolding).first(!s_vehicles || std::strncmp(s_vehicles, "heli", 4) ? std::size(kHolding) : 3) : g_test_way == 'r' ? std::span<const Step>(kRunning) : g_test_way == 'w' ? std::span<const Step>(kWalking) : g_test_way == 'm' ? std::span<const Step>(kMoving) : g_test_way == 'a' || g_test_way == 'b' || g_test_way == 's' ? std::span<const Step>(kAiming) : std::span<const Step>(kSteps);
     if (s_next < s_steps.size() && time - s_start >= s_steps[s_next].at) { // one a frame: a press must be seen
         const std::string what = s_steps[s_next++].what;
         if (what[0] == '=') {
