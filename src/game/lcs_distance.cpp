@@ -176,15 +176,16 @@ float map_slider_curve(int val, float min_s, float mid_s, float max_s) {
 // world.fps_target. The budget changes only values the game reads as data; what is written into its code
 // (update_330m_patches) keeps the player's own values, because each new patch makes the JIT compile that code again.
 FrameBudget g_frame_budget;
+SteadyBudget g_prop_budget;
 thread_local bool t_players_values = false;
 
-int budgeted_setting(int value, int floor) {
-    return t_players_values ? value : budgeted(value, floor, g_frame_budget.value());
+int budgeted_setting(int value, int floor, float budget) {
+    return t_players_values ? value : budgeted(value, floor, budget);
 }
-int view_distance_now()   { return budgeted_setting(lcs::settings::get().view_distance, 35); }
-int detail_distance_now() { return budgeted_setting(lcs::settings::get().detail_distance, 30); }
-int traffic_density_now() { return budgeted_setting(lcs::settings::get().traffic_density, 25); }
-int ped_density_now()     { return budgeted_setting(lcs::settings::get().ped_density, 25); }
+int view_distance_now()   { return lcs::settings::get().view_distance; } // never under the budget: a skyline that goes and comes back is seen at once
+int detail_distance_now() { return budgeted_setting(lcs::settings::get().detail_distance, 50, g_prop_budget.value()); }
+int traffic_density_now() { return budgeted_setting(lcs::settings::get().traffic_density, 25, g_frame_budget.value()); }
+int ped_density_now()     { return budgeted_setting(lcs::settings::get().ped_density, 25, g_frame_budget.value()); }
 
 float compute_view_scale() {
     return map_slider_curve(view_distance_now(), 0.55f, 1.35f, 3.60f);
@@ -1651,8 +1652,9 @@ void LcsDistance::on_get_lod_settings_post(uint64_t orig_ret_ptr) {
 }
 
 void LcsDistance::frame_time(double period_ms, int limit_fps, bool playing) {
-    if (playing) g_frame_budget.step(period_ms, lcs::settings::get().fps_target, limit_fps);
+    if (playing) g_prop_budget.step(g_frame_budget.step(period_ms, lcs::settings::get().fps_target, limit_fps), period_ms);
     else g_frame_budget.skip();
+    if (lcs::settings::get().fps_target <= 0) g_prop_budget.reset();
 }
 
 float LcsDistance::frame_budget() const { return g_frame_budget.value(); }

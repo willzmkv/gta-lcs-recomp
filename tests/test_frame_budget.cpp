@@ -63,6 +63,20 @@ LCS_TEST(budgeted_percentages) {
     EXPECT_TRUE(budgeted(20, 30, 0.0f) == 20);
 }
 
+LCS_TEST(props_do_not_swing_with_the_budget) {
+    lcs::game::SteadyBudget b;
+    int changes = 0;
+    float last = 1.0f;
+    for (int i = 0; i < 6000; ++i) { // a minute and a half of a budget that swings every two seconds
+        const float now = b.step(i / 130 % 2 ? 0.6f : 0.4f, 15.0);
+        changes += now != last;
+        last = now;
+    }
+    EXPECT_TRUE(changes == 1 && last == 0.4f);
+    for (int i = 0; i < 2100; ++i) last = b.step(1.0f, 15.0);
+    EXPECT_TRUE(last > 0.6f && last < 0.7f);
+}
+
 int main() {
     return ::lcs::test::run_all();
 }

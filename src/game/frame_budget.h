@@ -54,6 +54,28 @@ private:
     bool   m_raised = false;
 };
 
+// The same budget for what is seen to come and go, the distance of the props: it follows down, but goes up again only after
+// the budget has been above it for half a minute without a break. Following both ways, half a street blinked.
+class SteadyBudget {
+public:
+    float step(float budget, double period_ms) {
+        if (budget <= m_value) {
+            m_above_ms = 0.0;
+            if (budget < m_value - 0.099f || budget <= 0.0f) m_value = budget; // not for every small step
+        } else if (period_ms > 0.0 && period_ms <= 250.0 && (m_above_ms += period_ms) >= 30000.0) {
+            m_value = std::min(budget, m_value + 0.25f);
+            m_above_ms = 0.0;
+        }
+        return m_value;
+    }
+    void reset() { *this = SteadyBudget{}; }
+    float value() const { return m_value; }
+
+private:
+    float  m_value = 1.0f;
+    double m_above_ms = 0.0;
+};
+
 // The player's percentage under the budget: from its own value down to `floor`, never above what the player chose.
 inline int budgeted(int value, int floor, float budget) {
     if (value <= floor) return value;
