@@ -278,6 +278,24 @@ namespace
                           has("display.timing=1") && has("world.streaming_memory=128"),
                       "GameConfig: old spellings under the game's keys, the game's keys kept, the others dropped");
 
+                // the mouse's three live in the game's controls profile too: read from there, written there, the rest kept
+                {
+                    const fs::path profile = tmpDir / "gtalcs" / "controls.ini";
+                    fs::create_directories(profile.parent_path(), ec);
+                    std::ofstream(profile, std::ios::binary) << "[Options]\nFreeAim=1\n\n[Mouse]\nMouseSensitivity=1.5\nInvertY=0\n\n[Keybinds]\nJump=32\n";
+                    GameConfig mouse;
+                    mouse.loadIni(tmpIni);
+                    const bool read = mouse.s.mouse_sensitivity == 150 && mouse.s.mouse_free_aim == 1 && mouse.s.mouse_invert_y == 0;
+                    mouse.s.mouse_sensitivity = 205;
+                    mouse.s.mouse_free_aim = 0;
+                    mouse.s.mouse_invert_y = 1;
+                    mouse.saveIni(tmpIni);
+                    std::ifstream in(profile, std::ios::binary);
+                    const std::string text((std::istreambuf_iterator<char>(in)), {});
+                    check(read && text == "[Options]\nFreeAim=0\n\n[Mouse]\nMouseSensitivity=2.05\nInvertY=1\n\n[Keybinds]\nJump=32\n",
+                          "GameConfig: the mouse options go to the game's controls profile, where the game reads them");
+                }
+
                 const fs::path modGood = tmpDir / "mod_good";
                 const fs::path modBad = tmpDir / "mod_bad";
                 fs::create_directories(modGood, ec);

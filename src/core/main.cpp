@@ -1441,6 +1441,33 @@ int main(int argc, char* argv[]) {
     };
     resolve_project_root();
 
+    // lcs.ini first (the launcher writes it), for what lcs.conf and controls.ini do not say: a new install has neither
+    {
+        auto& c = lcs::core::g_config;
+        auto& controls = lcs::input::PCControls::instance().options_mut();
+        auto& mouse = lcs::input::MouseAim::instance().config();
+        lcs::settings::RuntimeSettings s;
+        s.display_window = c.fullscreen ? 0 : 1;
+        s.display_vsync = c.vsync ? 1 : 0;
+        s.display_fps = c.max_fps;
+        s.brightness = c.brightness;
+        s.contrast = c.contrast;
+        s.saturation = c.saturation;
+        s.mouse_free_aim = controls.free_aim ? 1 : 0;
+        s.mouse_invert_y = mouse.invert_y ? 1 : 0;
+        s.mouse_sensitivity = static_cast<int>(std::lround(mouse.sensitivity * 100.0f));
+        if (lcs::settings::read_ini("lcs.ini", s)) {
+            c.fullscreen = s.display_window == 0;
+            c.vsync = s.display_vsync != 0;
+            c.max_fps = s.display_fps;
+            c.brightness = s.brightness;
+            c.contrast = s.contrast;
+            c.saturation = s.saturation;
+            controls.free_aim = s.mouse_free_aim != 0;
+            mouse.invert_y = s.mouse_invert_y != 0;
+            mouse.sensitivity = static_cast<float>(s.mouse_sensitivity) / 100.0f;
+        }
+    }
     lcs::core::load_config("gtalcs/lcs.conf");
     lcs::input::PCControls::instance().load_or_create("gtalcs/controls.ini");
 
@@ -2311,6 +2338,12 @@ int main(int argc, char* argv[]) {
             if (const char* diag_sub = std::getenv("LCS_DIAG_SUB_LANG"); diag_sub && *diag_sub) {
                 st.game_language = std::clamp(std::atoi(diag_sub), 0, 7);
             }
+        }
+        {
+            const auto& st = lcs::settings::get();
+            std::cout << "[Settings] window " << st.display_window << ", vsync " << st.display_vsync << ", fps " << st.display_fps
+                      << ", mouse " << st.mouse_sensitivity << "%, invert Y " << st.mouse_invert_y << ", free aim "
+                      << st.mouse_free_aim << "\n";
         }
         lcs::settings::apply_live();
         apply_bench_set();

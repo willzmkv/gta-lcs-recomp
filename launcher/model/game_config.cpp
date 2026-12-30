@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -74,6 +75,8 @@ namespace launcher
         // it starts (main.cpp, after lcs.ini; its menu writes both): read from there, and written back there when
         // they change. Only an existing lcs.conf, and only the lines that differ, are touched.
         fs::path confPath(const fs::path &iniPath) { return iniPath.parent_path() / "gtalcs" / "lcs.conf"; }
+        // and the mouse's three from its controls profile, the same way
+        fs::path controlsPath(const fs::path &iniPath) { return iniPath.parent_path() / "gtalcs" / "controls.ini"; }
 
         std::vector<std::pair<std::string, std::string>> confValues(const lcs::settings::RuntimeSettings &s)
         {
@@ -83,6 +86,15 @@ namespace launcher
                     {"brightness", std::to_string(s.brightness)},
                     {"contrast", std::to_string(s.contrast)},
                     {"saturation", std::to_string(s.saturation)}};
+        }
+
+        std::vector<std::pair<std::string, std::string>> controlsValues(const lcs::settings::RuntimeSettings &s)
+        {
+            std::ostringstream sensitivity;
+            sensitivity << float(s.mouse_sensitivity) / 100.0f; // written as src/input/pc_controls.cpp writes it
+            return {{"FreeAim", s.mouse_free_aim ? "1" : "0"},
+                    {"MouseSensitivity", sensitivity.str()},
+                    {"InvertY", s.mouse_invert_y ? "1" : "0"}};
         }
 
         void readConf(const fs::path &path, lcs::settings::RuntimeSettings &s)
@@ -103,15 +115,19 @@ namespace launcher
                 else if (key == "brightness") lcs::settings::set_key(s, "graphics.brightness", value);
                 else if (key == "contrast") lcs::settings::set_key(s, "graphics.contrast", value);
                 else if (key == "saturation") lcs::settings::set_key(s, "graphics.saturation", value);
+                else if (key == "FreeAim") s.mouse_free_aim = on ? 1 : 0;
+                else if (key == "InvertY") s.mouse_invert_y = on ? 1 : 0;
+                else if (key == "MouseSensitivity" && std::atof(value.c_str()) > 0)
+                    s.mouse_sensitivity = std::clamp(int(std::lround(std::atof(value.c_str()) * 100)), 10, 400);
             }
         }
 
-        bool syncConf(const fs::path &path, const lcs::settings::RuntimeSettings &s)
+        // addMissing: a key the file lacks goes at its end (not in the controls profile, which has sections)
+        bool syncConf(const fs::path &path, const std::vector<std::pair<std::string, std::string>> &want, bool addMissing)
         {
             std::error_code ec;
             if (!fs::is_regular_file(path, ec))
                 return true;
-            const auto want = confValues(s);
             std::vector<std::string> lines;
             std::set<std::string> seen;
             bool changed = false;
@@ -146,7 +162,7 @@ namespace launcher
                 }
             }
             for (const auto &[k, v] : want)
-                if (!seen.count(k))
+                if (addMissing && !seen.count(k))
                 {
                     lines.push_back(k + "=" + v);
                     changed = true;
@@ -169,10 +185,12 @@ namespace launcher
         {
             graphicsConfigured = false;
             readConf(confPath(iniPath), s);
+            readConf(controlsPath(iniPath), s);
             return false;
         }
         graphicsConfigured = keysRead > 0;
         readConf(confPath(iniPath), s);
+        readConf(controlsPath(iniPath), s);
         // the mods' own switches (mods.<name>), beside the game's mods.enabled
         std::ifstream in(iniPath);
         std::string line;
@@ -199,7 +217,8 @@ namespace launcher
             fs::create_directories(iniPath.parent_path(), ec);
         if (!lcs::settings::write_ini(iniPath, s))
             return false;
-        syncConf(confPath(iniPath), s);
+        syncConf(confPath(iniPath), confValues(s), true);
+        syncConf(controlsPath(iniPath), controlsValues(s), false);
 
         // then each mod's switch, in place or appended
         std::map<std::string, std::string> modKeys;
