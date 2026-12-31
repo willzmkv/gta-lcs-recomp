@@ -66,7 +66,7 @@ The logo says *Franken'Liberty* because the game is stitched together from three
 > Saves are in `gtalcs/userdata`. The launcher backs them up when you ask (**Backup now**).
 
 > [!NOTE]
-> Nobody has played the story from start to finish on this version yet, so keep copies of your saves. The Windows version was tested on Linux through Proton, and not on a Windows PC yet.
+> The Windows version was tested on Linux through Proton, and not on a Windows PC yet.
 
 ---
 
