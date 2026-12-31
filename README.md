@@ -36,7 +36,7 @@ The logo says *Franken'Liberty* because the game is stitched together from three
 
 > [!IMPORTANT]
 > **No game code or copyrighted game data is included in this repository or in the downloads.**
-> You supply your own copies: the **Android** game, version **2.4.379** (arm64-v8a), and the **iPad** `.ipa`. The launcher builds the port and puts the game together locally on your PC.
+> You supply your own copies: the **Android** game, version **2.4.379** (arm64-v8a), and the iOS `.ipa`, version **1.14** (build 1.21). The launcher builds the port and puts the game together locally on your PC.
 
 ---
 
@@ -50,7 +50,7 @@ The logo says *Franken'Liberty* because the game is stitched together from three
 | **RAM** | 8 GB or more |
 | **GPU** | Direct3D 12 or **Vulkan 1.3**, with an up-to-date driver (Linux: Vulkan only) |
 | **Storage** | About 6 GB for the game, plus 8 GB on the Windows drive if Microsoft's compiler isn't installed yet |
-| **Game** | Android **2.4.379** arm64-v8a (`.apk`, `.apks`, `.apkm` or `.xapk`) **and** the iPad `.ipa` |
+| **Game** | Android **2.4.379** arm64-v8a (`.apk`, `.apks`, `.apkm` or `.xapk`) **and** the iOS `.ipa`, version **1.14** (build **1.21**, `com.rockstargames.gtalcs`, minimum iOS 8.0). It is one app for iPhone and iPad |
 
 ### Quick Start
 1. Download the port from [**Releases**](https://github.com/willzmkv/gta-lcs-recomp/releases/latest):
@@ -196,6 +196,7 @@ All other keys are listed, and can be changed, in **Settings → Controls**.
 | Symptom | Fix |
 |---|---|
 | The launcher refuses the Android file | Only version **2.4.379**, 64-bit (`arm64-v8a`), works. |
+| The launcher refuses the `.ipa` | Use version **1.14** (build **1.21**), complete and unmodified, about 2 GB. The app is the same for iPhone and iPad. If it is still refused, report the exact message. |
 | "Windows protected your PC" | The launcher has no paid signature. Check that the file came from this page (its SHA-256 is next to the download), then use *More info → Run anyway*. |
 | FSR shows as unavailable | AMD's library is downloaded during the build: build again with internet. FSR 4.1 only exists on some AMD cards. |
 | Executions show "mod not installed" | Install *Ultra Violence* from the launcher's **Mods** screen, then open the game again. |

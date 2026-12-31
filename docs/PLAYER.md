@@ -14,7 +14,8 @@ WHAT YOU NEED
   installed yet.
 - Internet the first time, to download the compiler and the FSR library.
 - The game's Android file, version 2.4.379, 64-bit (arm64-v8a): .apk, .apks, .apkm or .xapk.
-- The .ipa file of the iPad version.
+- The game's .ipa file for iOS, version 1.14 (build 1.21, minimum iOS 8.0), complete and unmodified: about 2 GB.
+  It is one app for iPhone and iPad.
 
 Python is included. The C++ compiler isn't: it is free, but Microsoft is who distributes it. The launcher
 downloads the official installer and opens it with the right options; Windows asks for your permission.
@@ -60,7 +61,7 @@ WHAT WE KNOW
 - The Windows version was tested on Linux, through Proton, and not on a Windows PC yet.
 - FSR 3.1 and 4.1 (Graphics menu) use a library from AMD that is downloaded while the game is being built. With no
   internet at that point the rest works and the option shows as unavailable. FSR 4.1 only exists on some AMD cards.
-- Other versions of the game don't work: the port was made for 2.4.379.
+- Other versions of the game don't work: the port was made for 2.4.379 on Android and 1.14 on iOS.
 - The first time you play, the game may stutter a little while it prepares the effects for your graphics card.
 
 
